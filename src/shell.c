@@ -1,6 +1,7 @@
 /* LexCore - lexsh : le premier shell de LexOS */
 #include <stdint.h>
 #include "shell.h"
+#include "journal.h"
 #include "console.h"
 #include "entree.h"
 #include "fichiers.h"
@@ -95,6 +96,22 @@ static void charger_clavier(void) {
         clavier_choisir(nom);
 }
 
+static void cmd_trace(const char *arg) {
+    static const char *const niveaux[] = { "non", "manques", "tout" };
+    if (*arg) {
+        int n = -1;
+        for (int i = 0; i < 3; i++) if (egal(arg, niveaux[i])) n = i;
+        if (egal(arg, "oui")) n = JOURNAL_TOUT;
+        if (n < 0) { kprintf("trace : \"%s\" inconnu (non, manques ou tout)\n", arg); return; }
+        journal_niveau = n;
+    }
+    kprintf("  Journal des appels systeme : %s\n", niveaux[journal_niveau]);
+    if (!*arg)
+        kputs("    trace non       silence\n"
+              "    trace manques   appels inconnus et options pas encore la (defaut)\n"
+              "    trace tout      chaque appel des programmes, avec son resultat\n");
+}
+
 static void cmd_clavier(const char *arg) {
     static const char *const noms[] = { "ca", "fr", "us" };
     if (!*arg) {
@@ -127,6 +144,7 @@ static void cmd_aide(void) {
           "  disque          informations du disque\n"
           "  effacer         effacer l'ecran\n"
           "  clavier [ca|fr|us]  voir ou changer la disposition du clavier\n"
+          "  trace [non|manques|tout]  journal des appels systeme (strace maison)\n"
           "  redemarrer      redemarrer la machine\n"
           "  <programme>     lancer un programme de /bin (ls /bin pour la liste)\n");
 }
@@ -188,6 +206,7 @@ static void executer(char *ligne) {
     else if (egal(ligne, "disque"))     cmd_disque();
     else if (egal(ligne, "effacer"))    console_effacer();
     else if (egal(ligne, "clavier"))    cmd_clavier(arg);
+    else if (egal(ligne, "trace"))      cmd_trace(arg);
     else if (egal(ligne, "redemarrer")) outb(0x64, 0xFE);
     else lancer(ligne, arg);
 }

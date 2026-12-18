@@ -6,6 +6,7 @@
 #include "memoire.h"
 #include "multiboot.h"
 #include "tache.h"
+#include "partage.h"
 #include "disque.h"
 #include "fichiers.h"
 #include "entree.h"
@@ -16,7 +17,38 @@
 #include "clavier.h"
 #include "entree.h"
 
-#define LEXCORE_VERSION "0.14"
+#define LEXCORE_VERSION "0.15"
+
+/* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
+struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
+
+static void noter_nom(const char *nom, const struct fichier_info *info, void *ctx) {
+    struct liste_noms *l = ctx;
+    if ((nom[0] == '.' && !nom[1]) || (nom[0] == '.' && nom[1] == '.' && !nom[2]) || l->n >= l->max) return;
+    uint32_t k = 0;
+    for (; nom[k] && k < 63; k++) l->noms[l->n][k] = nom[k];
+    l->noms[l->n][k] = 0;
+    l->dossiers[l->n++] = (uint8_t)info->dossier;
+}
+
+static uint32_t vider_dossier(const char *dossier) {
+    struct liste_noms l = { kmalloc(64 * 64), kmalloc(64), 0, 64 };
+    uint32_t effaces = 0;
+    if (l.noms && l.dossiers && fs_lister(dossier, noter_nom, &l) >= 0) {
+        char chemin[256];
+        for (uint32_t i = 0; i < l.n; i++) {
+            uint32_t p = 0;
+            for (const char *c = dossier; *c && p < 190; c++) chemin[p++] = *c;
+            chemin[p++] = '/';
+            for (const char *c = l.noms[i]; *c; c++) chemin[p++] = *c;
+            chemin[p] = 0;
+            if (l.dossiers[i]) effaces += vider_dossier(chemin);
+            if (fs_supprimer(chemin, l.dossiers[i]) == 0) effaces++;
+        }
+    }
+    kfree(l.noms); kfree(l.dossiers);
+    return effaces;
+}
 
 static int echecs;
 
@@ -188,8 +220,14 @@ static int essais_disque(void) {
     kfree(ecrit); kfree(relu);
     verifier(ok_rw, "Disque : ecrire puis relire un secteur");
 
+    struct fichier_info f_tmp;
     if (fs_monter() < 0) { verifier(0, "ext2 : monter le systeme de fichiers"); return -1; }
     ok("ext2 : systeme de fichiers monte");
+    /* /tmp et /dev/shm sont vides a chaque demarrage, comme le tmpfs de Linux
+     * (ici sur le disque : un vrai tmpfs en memoire viendra plus tard) */
+    uint32_t restes = vider_dossier("/tmp") + vider_dossier("/dev/shm");
+    verifier(fs_chercher("/tmp", &f_tmp) == 0 && f_tmp.dossier, "ext2 : /tmp et /dev/shm remis a neuf");
+    if (restes) kprintf("       (%u restes d'un demarrage precedent effaces)\n", restes);
 
     fs_lister("/", compter, 0);
     verifier(compte_entrees >= 5, "ext2 : lister la racine");
@@ -318,6 +356,9 @@ static void essais_linux(void) {
     verifier(lancer_et_attendre("/bin/fichiers") == 0, "Linux : creer, ecrire, renommer, lister, supprimer (glibc)");
     verifier(lancer_et_attendre("/bin/tubes") == 0, "Linux : tubes, dup2, fcntl, dossier courant (glibc)");
     verifier(lancer_et_attendre("/bin/dynamique") == 0, "Linux : programme dynamique (ld-linux.so.2, libc.so.6, libm.so.6)");
+    verifier(lancer_et_attendre("/bin/peripheriques") == 0, "Linux : /dev/null, /dev/zero, /dev/urandom, /tmp");
+    verifier(lancer_et_attendre("/bin/partage") == 0, "Linux : memoire partagee (MAP_SHARED, fork, fichier, msync)");
+    verifier(partage_nombre() == 0, "memoire partagee : tout est rendu a la fin");
     verifier(lancer_et_attendre("/bin/threads") == 0, "Linux : threads (pthread, mutex, cond, TLS, futex)");
     verifier(lancer_et_attendre("/bin/signaux") == 0, "Linux : signaux (sigaction, kill, SIGPIPE, SIGSEGV, EINTR, SA_RESTART)");
     essais_clavier();

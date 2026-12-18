@@ -2,6 +2,7 @@
  * Une tache noyau tourne dans l'anneau 0 avec l'espace memoire du noyau.
  * Un processus tourne dans l'anneau 3 avec son propre espace memoire. */
 #include "tache.h"
+#include "partage.h"
 #include "interruptions.h"
 #include "memoire.h"
 #include "console.h"
@@ -280,6 +281,10 @@ static void finir_thread(int code) {
     }
     dernier_code = code;
     if (p) descripteurs_fermer(p, 0);          /* les tubes voient la fin */
+    if (courante->repertoire) {                /* sa memoire partagee : les autres la gardent */
+        pages_retirer_partagees(courante->repertoire);
+        partage_ramasser();
+    }
     /* ses propres zombies ne seront jamais lus : on les oublie */
     for (struct zombie **z = &zombies; *z; ) {
         if ((*z)->ppid == courante->tgid) { struct zombie *x = *z; *z = x->suivant; kfree(x); }
@@ -370,6 +375,12 @@ void tache_sortir(void) {
 
 uint32_t tache_id(void)     { return courante->id; }
 uint32_t tache_tgid(void)   { return courante->tgid; }
+const char *tache_nom(void) { return courante->nom; }
+void tache_nommer(const char *nom) {
+    uint32_t i = 0;
+    for (; nom[i] && i < sizeof courante->nom - 1; i++) courante->nom[i] = nom[i];
+    courante->nom[i] = 0;
+}
 struct masque_thread *tache_masque(void) { return &courante->masque; }
 void     tache_effacer_tid(uint32_t adresse) { courante->effacer_tid = adresse; }
 void     tache_tls_definir(uint32_t base, uint32_t limite) {

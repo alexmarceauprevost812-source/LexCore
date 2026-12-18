@@ -8,6 +8,9 @@
 
 static uint32_t carte[PAGES_MAX / 32];             /* 128 Ko dans .bss */
 static uint32_t libres, totales, limite, indice_recherche;
+/* Pages partagees (MAP_SHARED, fork) : nombre de proprietaires EN PLUS du premier.
+ * pmm_liberer ne rend vraiment la page qu'au dernier. */
+static uint16_t proprietaires[RAM_MAX / TAILLE_PAGE];
 extern char _fin_noyau[];                          /* defini dans linker.ld */
 
 static inline void marquer(uint32_t p)   { carte[p / 32] |=  (1u << (p % 32)); }
@@ -74,8 +77,27 @@ static uint32_t pmm_allouer_interne(void) {
     return 0;
 }
 
+void pmm_prendre(uint32_t adresse) {
+    uint32_t p = adresse / TAILLE_PAGE;
+    if (p >= RAM_MAX / TAILLE_PAGE) return;
+    uint32_t f = irq_couper();
+    proprietaires[p]++;
+    irq_restaurer(f);
+}
+
+uint32_t pmm_autres_proprietaires(uint32_t adresse) {
+    uint32_t p = adresse / TAILLE_PAGE;
+    return p < RAM_MAX / TAILLE_PAGE ? proprietaires[p] : 0;
+}
+
 void pmm_liberer(uint32_t adresse) {
     uint32_t p = adresse / TAILLE_PAGE;
+    if (p < RAM_MAX / TAILLE_PAGE && proprietaires[p]) {
+        uint32_t f = irq_couper();
+        proprietaires[p]--;                    /* quelqu'un d'autre la garde encore */
+        irq_restaurer(f);
+        return;
+    }
     if (!occupee(p)) {
         kprintf("pmm : double liberation de %08x\n", adresse);
         return;

@@ -26,6 +26,7 @@ int fs_actualiser(struct fichier_info *f);              /* relire taille et date
  * (-2 ENOENT, -17 EEXIST, -20 ENOTDIR, -21 EISDIR, -28 ENOSPC, -39 ENOTEMPTY...). */
 int fs_ecrire(struct fichier_info *f, uint32_t decalage, const void *tampon, uint32_t taille);
 int fs_tronquer(struct fichier_info *f, uint32_t taille);
+int fs_dater(struct fichier_info *f, uint32_t acces, uint32_t modification);   /* touch, utimensat */
 int fs_creer(const char *chemin, int dossier, struct fichier_info *info);
 int fs_supprimer(const char *chemin, int dossier);
 int fs_renommer(const char *ancien, const char *nouveau);

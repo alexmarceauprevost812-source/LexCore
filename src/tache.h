@@ -39,6 +39,8 @@ void     tache_attendre(uint32_t id);
 int      tache_dernier_code(void);
 uint32_t tache_id(void);                         /* numero du thread (gettid) */
 uint32_t tache_tgid(void);                       /* numero du processus (getpid) */
+const char *tache_nom(void);                     /* nom du thread en cours (prctl PR_GET_NAME) */
+void tache_nommer(const char *nom);              /* prctl PR_SET_NAME, 15 caracteres au plus */
 void     tache_terminer_thread(int code);        /* exit : ce thread seulement */
 int      tache_doit_mourir(void);                /* un autre thread a fait exit_group */
 void     tache_effacer_tid(uint32_t adresse);    /* set_tid_address */

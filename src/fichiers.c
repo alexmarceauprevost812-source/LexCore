@@ -2,6 +2,7 @@
  * Superbloc -> descripteurs de groupes -> table des inodes -> blocs de donnees.
  * Gere les blocs directs, simple et double indirection (fichiers jusqu'a ~64 Mo en blocs de 1 Ko). */
 #include "fichiers.h"
+#include "partage.h"
 #include "disque.h"
 #include "memoire.h"
 #include "temps.h"
@@ -655,6 +656,7 @@ int fs_creer(const char *chemin, int dossier, struct fichier_info *info) {
 
     uint32_t numero = allouer_inode(dossier);
     if (!numero) { ecrire_meta(); return -E_NOSPC; }
+    partage_inode_neuf(numero);                /* un ancien partage de ce numero n'est plus ce fichier */
 
     /* inode neuf : tout l'inode sur disque est remis a zero */
     uint32_t g = (numero - 1) / sb.inodes_par_groupe;
@@ -731,6 +733,7 @@ int fs_supprimer(const char *chemin, int dossier) {
         ino.liens--;
     }
     if (ino.liens == 0) {
+        partage_oublier(f.inode);              /* sa memoire partagee ne retourne plus au disque */
         liberer_depuis(&ino, 0);
         ino.taille = 0;
         ino.suppression = temps_unix();
@@ -805,6 +808,16 @@ int fs_entree_suivante(const struct fichier_info *dossier, uint32_t *pos, char *
 }
 
 uint32_t fs_inodes_libres(void) { return sb.inodes_libres; }
+
+int fs_dater(struct fichier_info *f, uint32_t acces, uint32_t modification) {
+    struct inode ino;
+    if (!monte || lire_inode(f->inode, &ino) < 0) return -E_IO;
+    ino.acces = acces;
+    ino.modification = modification;
+    if (ecrire_inode(f->inode, &ino) < 0) return -E_IO;
+    remplir_info(f->inode, &ino, f);
+    return 0;
+}
 
 int fs_actualiser(struct fichier_info *f) {
     struct inode ino;

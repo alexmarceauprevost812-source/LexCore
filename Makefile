@@ -100,6 +100,8 @@ $(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS)
 	for outil in $$($(BUSYBOX) --list); do \
 	  [ -e build/racine/bin/$$outil ] || ln build/racine/bin/busybox build/racine/bin/$$outil; done
 	mkdir -p build/racine/essais && seq 1 10000 > build/racine/essais/grand.txt
+	mkdir -p build/racine/tmp build/racine/dev/shm && chmod 1777 build/racine/tmp build/racine/dev/shm
+	touch build/racine/dev/null build/racine/dev/zero build/racine/dev/random build/racine/dev/urandom
 	dd if=/dev/zero of=$@ bs=1M count=0 seek=256 status=none
 	mke2fs -q -F -t ext2 -b 1024 -d build/racine $@ 260096
 	@echo "==> $@ construit"
@@ -126,8 +128,9 @@ test: all
 	   "sleep 30" "^C" \
 	   "bonjour.exe un \"deux trois\"" \
 	   "clavier" "clavier fr" "clavier ca" \
+	   "trace tout" "args un deux" "trace manques" \
 	   "sh -i" "bonjour.exe lance par BusyBox && echo code=\$$?" "dynamique | tail -1" "echo Ça marche : é è à ç ô ï É" "echo cafx\\0177é" \
-	   "echo «Québec» | wc -c" "echo Bonjour de BusyBox sur \$$(uname -s)" \
+	   "echo cache > /dev/null && echo rien vu" "head -c 1000 /dev/zero | wc -c" "touch /tmp/reste && ls /tmp" "echo «Québec» | wc -c" "echo Bonjour de BusyBox sur \$$(uname -s)" \
 	   "cat /lexos/portail.txt | grep -i windows | tr a-z A-Z" "seq 1 1000 | grep 7 | wc -l" PAUSE=3 \
 	   "sleep 30" PAUSE=1 "^C" "echo code=\$$?" \
 	   "seq 1 99999999 | wc -l" PAUSE=1 "^C" "echo le shell est toujours la" \

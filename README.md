@@ -31,7 +31,7 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.14 (threads : pthread, futex, TLS par thread)
+## État actuel : v0.15 (mémoire partagée et journal des appels système)
 
 Un programme C ordinaire compilé pour Linux avec `gcc -m32 -static` (glibc) démarre et tourne sur LexCore sans aucune modification : `printf`, `malloc`, `fopen`, `fscanf`, virgule flottante, etc. Ils peuvent aussi lancer d'autres programmes avec `fork`, `execve` et `waitpid` : `lsh`, un mini-shell Linux ordinaire, tourne sur LexCore. Et ils peuvent créer, écrire, renommer et supprimer des fichiers et des dossiers : le disque ext2 reste parfaitement sain aux yeux de `e2fsck`, l'outil officiel de Linux. Voir `linux/`.
 
@@ -46,6 +46,28 @@ MONDE WINDOWS: LES .EXE ROULENT DIRECTEMENT SUR LEXCORE, SANS REDEMARRER.
 ~ # seq 1 1000 | grep 7 | wc -l
 271
 ```
+
+**La mémoire partagée fonctionne** (`mmap` avec `MAP_SHARED`), comme s'en servent wineserver et les programmes Wine pour se parler :
+- anonyme : après `fork`, parent et enfant voient la même mémoire (et un verrou `pthread` `PTHREAD_PROCESS_SHARED` y marche entre deux processus) ;
+- fichier : tous les processus qui associent le même fichier voient les mêmes pages ; `msync` ou le dernier `munmap` remet le contenu dans le fichier ;
+- un fichier supprimé mais encore ouvert reste partageable par son descripteur (les fichiers temporaires de wineserver).
+- `shm_open` : de la mémoire partagée nommée dans `/dev/shm`.
+
+**`/dev/null`, `/dev/zero`, `/dev/urandom`** sont faits par le noyau (lire, écrire, `stat`, `mmap` de `/dev/zero`) : `> /dev/null` marche enfin dans BusyBox. **`/tmp`** (1777) et **`/dev/shm`** sont vidés à chaque démarrage, comme le `tmpfs` de Linux ; ils sont encore sur le disque, un vrai `tmpfs` en mémoire viendra plus tard. LexCore ne vérifie pas encore les permissions des fichiers (un seul utilisateur).
+
+Chaque page physique compte ses propriétaires : elle n'est rendue qu'au dernier. Limite : `read`/`write` sur un fichier associé ne voient les changements faits en mémoire qu'après `msync` ou le dernier `munmap`.
+
+**Le journal des appels système** (`trace` dans lexsh), notre `strace` maison pour l'étape 2d :
+```
+lexcore> trace tout          chaque appel des programmes, avec son résultat
+[trace] args 128 : brk(0, 2D, 3F) = 80EC000
+[trace] args 128 : set_thread_area(BFFFFE60, 0, 3F) = 0
+[trace] args 128 : rseq(80EC320, 20, 0) = -38
+lexcore> trace manques       (par défaut) appels inconnus et options pas encore là
+[trace] partage 27 : appel systeme Linux 180 inconnu de LexCore
+lexcore> trace non           silence
+```
+Il a trouvé ses premiers manques tout seul : `pread64` (ajouté avec `pwrite64`) et `utimensat` (dont `touch` a besoin). `prctl` donne et change aussi le nom du processus (`PR_SET_NAME`), ce que fait Wine.
 
 **Les threads fonctionnent** : `pthread_create`, `pthread_join`, verrous, conditions, attentes avec délai, variables `__thread`. Un thread est une tâche LexCore qui partage la mémoire, les fichiers et les signaux de son processus, avec sa propre pile, son propre TLS (`%gs`) et son propre masque de signaux, comme sous Linux. `futex` (la brique de base des verrous de la glibc) endort vraiment le thread jusqu'à son réveil, sans attente active. `exit()` dans n'importe quel thread, ou un signal mortel, arrête tout le processus. `pthread_exit` et `tgkill` (qui vérifie que le thread appartient bien au processus) sont essayés aussi.
 
@@ -70,7 +92,7 @@ Limites honnêtes : un seul processeur (les threads alternent, ils ne roulent pa
   charge : /lib/ld-linux.so.2       a 0xaffc8000
 ```
 
-Limites honnêtes : `mprotect` est vérifié mais ne protège pas encore les pages (lecture seule, non exécutable) ; `mmap` d'un fichier fait une copie privée, donc un `MAP_SHARED` en écriture est refusé.
+Limites honnêtes : `mprotect` est vérifié mais ne protège pas encore les pages (lecture seule, non exécutable).
 
 **Le premier programme Windows roule directement sur LexCore.** `bonjour.exe` est un vrai `.exe` (format PE 32 bits, compilé par mingw-w64, il roule aussi tel quel sur Windows). Le Portail le reconnaît à son en-tête `MZ`, le charge (sections, relocations, importations) et relie ses appels à `kernel32.dll` à des fonctions recréées par LexCore. Il se lance depuis `lexsh` ou depuis le shell Linux de BusyBox, comme n'importe quel programme :
 
@@ -115,7 +137,9 @@ code=130
 | `src/terminal.c` | **Terminal** (tty) : `termios`, mode ligne / brut, Ctrl+C, groupes de processus au premier plan | ✅ |
 | `src/temps.c` | Heure réelle (horloge CMOS du PC) pour dater les fichiers | ✅ |
 | `src/entree.c` | Touches du clavier et du port série | ✅ |
-| `src/shell.c` | `lexsh` : `aide`, `ls`, `cat`, `taches`, `mem`, `disque` | ✅ |
+| `src/shell.c` | `lexsh` : `aide`, `ls`, `cat`, `taches`, `mem`, `disque`, `clavier`, `trace` | ✅ |
+| `src/partage.c` | Mémoire partagée (`MAP_SHARED`) : pages communes entre processus, réécriture dans le fichier | ✅ |
+| `src/journal.c` | Journal des appels système (`trace`) : appels inconnus, options manquantes, ou tout | ✅ |
 | `src/portail.c` | **Portail, monde Windows** : chargeur PE 32 bits (sections, relocations, importations), ponts `int 0x81`, kernel32 minimal | 🟡 |
 | `src/processus.c` | Chargeur ELF (statique, PIE, interpréteur `ld-linux.so.2`), pile de démarrage Linux (argc, argv, envp, auxv), anneau 3 | ✅ |
 | `src/appels.c` | **Couche de compatibilité Linux** : ~100 appels système i386 (`fork`/`clone`, `execve`, `waitpid`/`wait4`, `pipe`, `dup2`, `fcntl`, `chdir`, `open`/`write`/`unlink`/`mkdir`/`rename`/`getdents64`, `brk`, `mmap2`, TLS, `uname`, `stat64`, horloge…) | ✅ |
@@ -152,7 +176,7 @@ Depuis Windows (PowerShell) :
 7. 🟡 Portail LexOS, monde Windows (voir [Architecture du Portail](#architecture-du-portail)) :
    - étape 0 ✅ vision au clair ;
    - étape 1 ✅ premier `.exe` natif (chargeur PE, kernel32 minimal : 4 fonctions) ;
-   - étape 2 : un côté Linux assez fort pour Wine — a. bibliothèques dynamiques ✅ ; b. threads (`clone`, `futex`, TLS) ✅ ; c. `poll`/`epoll`, sockets Unix, mémoire partagée ; d. ce que `strace` montre en lançant Wine ;
+   - étape 2 : un côté Linux assez fort pour Wine — a. bibliothèques dynamiques ✅ ; b. threads (`clone`, `futex`, TLS) ✅ ; c. mémoire partagée ✅ et journal `trace` ✅, puis sockets Unix (`SCM_RIGHTS`), `poll`/`select`/`epoll`, minuteries, `MAP_FIXED` bas ; d. ce que `strace` montre en lançant Wine ;
    - étape 3 : Wine en mode console, branché au Portail ;
    - étape 4 : graphisme (framebuffer, serveur d'affichage), le Bloc-notes de Wine ;
    - étape 5 : vers les jeux (64 bits, souris, son, réseau, Vulkan, DXVK), à discuter avant de commencer.

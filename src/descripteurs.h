@@ -8,7 +8,10 @@
 #define FD_MAX       64
 #define TUBE_TAILLE  4096
 
-enum { OBJ_CONSOLE = 1, OBJ_FICHIER, OBJ_TUBE };
+enum { OBJ_CONSOLE = 1, OBJ_FICHIER, OBJ_TUBE, OBJ_PERIPH };
+
+/* Peripheriques faits par le noyau : /dev/null, /dev/zero, /dev/urandom */
+enum { PERIPH_NUL = 1, PERIPH_ZERO, PERIPH_HASARD };
 
 struct tube {
     uint8_t  donnees[TUBE_TAILLE];
@@ -22,6 +25,7 @@ struct objet {
     struct fichier_info fichier;      /* OBJ_FICHIER */
     uint32_t position;
     struct tube *tube;                /* OBJ_TUBE */
+    int peripherique;                 /* OBJ_PERIPH : PERIPH_NUL... */
     char chemin[256];                 /* chemin complet (pour openat sur un dossier, fchdir) */
 };
 

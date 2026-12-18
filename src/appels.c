@@ -2,6 +2,8 @@
  * Les numeros, les structures et les codes d'erreur sont ceux de Linux,
  * pour qu'un programme compile pour Linux (gcc + glibc) tourne tel quel. */
 #include "appels.h"
+#include "journal.h"
+#include "partage.h"
 #include "console.h"
 #include "entree.h"
 #include "memoire.h"
@@ -21,7 +23,7 @@ enum {
     SYS_FCNTL64 = 221, SYS_TGKILL = 270, SYS_FACCESSAT = 307, SYS_DUP3 = 330, SYS_PIPE2 = 331,
     SYS_FACCESSAT2 = 439, SYS_PAUSE = 29, SYS_SIGRETURN = 119, SYS_RT_SIGRETURN = 173,
     SYS_RT_SIGPENDING = 176, SYS_RT_SIGSUSPEND = 179, SYS_SIGALTSTACK = 186, SYS_TKILL = 238,
-    SYS_POLL = 168, SYS_PPOLL = 309, SYS_PPOLL64 = 414, SYS_NEWSELECT = 142, SYS_PRCTL = 172, SYS_SENDFILE = 187, SYS_SENDFILE64 = 239, SYS_UNLINK = 10, SYS_TIME = 13, SYS_RENAME = 38,
+    SYS_POLL = 168, SYS_PPOLL = 309, SYS_PPOLL64 = 414, SYS_NEWSELECT = 142, SYS_PRCTL = 172, SYS_MSYNC = 144, SYS_SENDFILE = 187, SYS_SENDFILE64 = 239, SYS_UNLINK = 10, SYS_TIME = 13, SYS_RENAME = 38,
     SYS_MKDIR = 39, SYS_RMDIR = 40, SYS_GETTIMEOFDAY = 78, SYS_TRUNCATE = 92, SYS_FTRUNCATE = 93,
     SYS_FSYNC = 118, SYS_FDATASYNC = 148, SYS_TRUNCATE64 = 193, SYS_FTRUNCATE64 = 194,
     SYS_GETDENTS64 = 220, SYS_MKDIRAT = 296, SYS_UNLINKAT = 301, SYS_RENAMEAT = 302,
@@ -30,7 +32,7 @@ enum {
     SYS_LSEEK = 19, SYS_GETPID = 20, SYS_GETUID = 24, SYS_ACCESS = 33, SYS_BRK = 45,
     SYS_GETGID = 47, SYS_GETEUID = 49, SYS_GETEGID = 50, SYS_IOCTL = 54,
     SYS_READLINK = 85, SYS_MUNMAP = 91, SYS_UNAME = 122, SYS_MPROTECT = 125,
-    SYS_LLSEEK = 140, SYS_WRITEV = 146, SYS_SCHED_YIELD = 158, SYS_NANOSLEEP = 162,
+    SYS_LLSEEK = 140, SYS_UTIMENSAT = 320, SYS_UTIMENSAT_TIME64 = 412, SYS_PREAD64 = 180, SYS_PWRITE64 = 181, SYS_WRITEV = 146, SYS_SCHED_YIELD = 158, SYS_NANOSLEEP = 162,
     SYS_RT_SIGACTION = 174, SYS_RT_SIGPROCMASK = 175, SYS_GETCWD = 183,
     SYS_UGETRLIMIT = 191, SYS_MMAP2 = 192, SYS_STAT64 = 195, SYS_FSTAT64 = 197,
     SYS_GETUID32 = 199, SYS_GETGID32 = 200, SYS_GETEUID32 = 201, SYS_GETEGID32 = 202,
@@ -116,6 +118,8 @@ static int installer(struct objet *o, int min, int fermer_exec) {
     return -EMFILE;
 }
 
+static int32_t peripherique_lire(struct objet *o, uint32_t tampon, uint32_t taille);
+
 static int32_t sys_write(int fd, uint32_t tampon, uint32_t taille) {
     struct objet *o = descripteur(fd);
     if (!o) return -EBADF;
@@ -128,6 +132,7 @@ static int32_t sys_write(int fd, uint32_t tampon, uint32_t taille) {
         if (fd == 2) console_couleur(GRIS_CLAIR, NOIR);
         return (int32_t)taille;
     }
+    if (o->type == OBJ_PERIPH) return (int32_t)taille;        /* tout est jete */
     if (o->type == OBJ_TUBE) {
         int n = tube_ecrire(o->tube, (const uint8_t *)tampon, taille, o->drapeaux & O_NONBLOCK);
         if (n == -EPIPE) signal_envoyer((int)tache_id(), SIGPIPE);   /* plus personne ne lit */
@@ -166,10 +171,27 @@ static int32_t sys_read(int fd, uint32_t tampon, uint32_t taille) {
     if (taille == 0) return 0;
     if (o->type == OBJ_CONSOLE) return terminal_lire((char *)tampon, taille, o->drapeaux & O_NONBLOCK);
     if (o->type == OBJ_TUBE) return tube_lire(o->tube, (uint8_t *)tampon, taille, o->drapeaux & O_NONBLOCK);
+    if (o->type == OBJ_PERIPH) return peripherique_lire(o, tampon, taille);
     if (o->fichier.dossier) return -EISDIR;
     int n = fs_lire(&o->fichier, o->position, (void *)tampon, taille);
     if (n < 0) return -EIO;
     o->position += (uint32_t)n;
+    return n;
+}
+
+/* pread64 / pwrite64 : a une position donnee, sans bouger celle du fichier */
+static int32_t sys_pread_pwrite(int ecrire, int fd, uint32_t tampon, uint32_t taille, uint32_t bas, uint32_t haut) {
+    struct objet *o = descripteur(fd);
+    if (!o) return -EBADF;
+    if (o->type != OBJ_FICHIER) return -ESPIPE;
+    if (haut || (int32_t)bas < 0) return -EINVAL;   /* fichiers de moins de 2 Go */
+    uint32_t garde = o->position;
+    int drapeaux = o->drapeaux;
+    o->position = bas;
+    o->drapeaux &= ~O_APPEND;
+    int32_t n = ecrire ? sys_write(fd, tampon, taille) : sys_read(fd, tampon, taille);
+    o->position = garde;
+    o->drapeaux = drapeaux;
     return n;
 }
 
@@ -206,10 +228,57 @@ static int chemin_utilisateur(int dossier_fd, uint32_t chemin_u, char *chemin) {
     return chemin_resoudre(base, brut, chemin);
 }
 
+/* ---------- Peripheriques : /dev/null, /dev/zero, /dev/urandom ---------- */
+
+static const struct { const char *chemin; int genre; uint32_t numero; } peripheriques[] = {
+    { "/dev/null",    PERIPH_NUL,    0x0103 },     /* majeur 1, mineur 3 : comme Linux */
+    { "/dev/zero",    PERIPH_ZERO,   0x0105 },
+    { "/dev/random",  PERIPH_HASARD, 0x0108 },
+    { "/dev/urandom", PERIPH_HASARD, 0x0109 },
+};
+
+static int peripherique_de(const char *chemin, uint32_t *numero) {
+    for (uint32_t i = 0; i < sizeof peripheriques / sizeof peripheriques[0]; i++) {
+        const char *a = chemin, *b = peripheriques[i].chemin;
+        while (*a && *a == *b) { a++; b++; }
+        if (!*a && !*b) {
+            if (numero) *numero = peripheriques[i].numero;
+            return peripheriques[i].genre;
+        }
+    }
+    return 0;
+}
+
+static uint32_t numero_de_genre(int genre) {
+    for (uint32_t i = 0; i < sizeof peripheriques / sizeof peripheriques[0]; i++)
+        if (peripheriques[i].genre == genre) return peripheriques[i].numero;
+    return 0;
+}
+
+static int32_t sys_getrandom(uint32_t tampon, uint32_t taille);
+
+static int32_t peripherique_lire(struct objet *o, uint32_t tampon, uint32_t taille) {
+    if (o->peripherique == PERIPH_NUL) return 0;            /* fin de fichier tout de suite */
+    if (o->peripherique == PERIPH_HASARD) return sys_getrandom(tampon, taille);
+    mettre_zero((void *)tampon, taille);
+    return (int32_t)taille;
+}
+
 static int32_t ouvrir(int dossier_fd, uint32_t chemin_u, int drapeaux) {
     char chemin[256];
     int e = chemin_utilisateur(dossier_fd, chemin_u, chemin);
     if (e < 0) return e;
+
+    int genre = peripherique_de(chemin, 0);
+    if (genre) {
+        struct objet *o = objet_nouveau(OBJ_PERIPH, drapeaux & ~(O_CREAT | O_EXCL | O_TRUNC | O_CLOEXEC));
+        if (!o) return -ENOMEM;
+        o->peripherique = genre;
+        copier_chaine(o->chemin, chemin);
+        int fd = installer(o, 0, drapeaux & O_CLOEXEC);
+        if (fd < 0) objet_lacher(o);
+        return fd;
+    }
 
     struct fichier_info f;
     if (fs_chercher(chemin, &f) < 0) {
@@ -370,6 +439,7 @@ static int32_t sys_getdents64(int fd, uint32_t tampon, uint32_t taille) {
 static int64_t deplacer(int fd, int64_t decalage, int depart) {
     struct objet *o = descripteur(fd);
     if (!o) return -EBADF;
+    if (o->type == OBJ_PERIPH) return 0;       /* comme Linux : toujours a 0 */
     if (o->type != OBJ_FICHIER) return -ESPIPE;
     if (depart == 2) fs_actualiser(&o->fichier);
     int64_t base = depart == 0 ? 0 : depart == 1 ? (int64_t)o->position
@@ -380,17 +450,17 @@ static int64_t deplacer(int fd, int64_t decalage, int depart) {
 }
 
 /* struct stat64 de Linux i386 (96 octets) */
-static void remplir_stat(uint32_t tampon, int type, const struct fichier_info *f) {
+static void remplir_stat(uint32_t tampon, int type, const struct fichier_info *f, uint32_t numero_periph) {
     uint8_t *s = (uint8_t *)tampon;
     mettre_zero(s, 96);
     int fichier = type == OBJ_FICHIER;
-    uint32_t mode = type == OBJ_CONSOLE ? 0020620 : type == OBJ_TUBE ? 0010600
+    uint32_t mode = type == OBJ_CONSOLE ? 0020620 : type == OBJ_TUBE ? 0010600 : type == OBJ_PERIPH ? 0020666
                   : f->dossier ? 0040755 : 0100755;
     uint32_t ino = fichier ? f->inode : 1;
     *(uint32_t *)(s + 12) = ino;                             /* __st_ino */
     *(uint32_t *)(s + 16) = mode;                            /* st_mode */
     *(uint32_t *)(s + 20) = 1;                               /* st_nlink */
-    *(uint64_t *)(s + 32) = type == OBJ_CONSOLE ? 0x8801 : 0;   /* st_rdev (tty) */
+    *(uint64_t *)(s + 32) = type == OBJ_CONSOLE ? 0x8801 : numero_periph;   /* st_rdev */
     *(int64_t  *)(s + 44) = fichier ? f->taille : 0;         /* st_size */
     *(uint32_t *)(s + 52) = 1024;                            /* st_blksize */
     *(uint64_t *)(s + 56) = fichier ? (f->taille + 511) / 512 : 0;   /* st_blocks */
@@ -406,7 +476,7 @@ static int32_t sys_fstat64(int fd, uint32_t tampon) {
     if (!o) return -EBADF;
     if (!memoire_ok(tampon, 96)) return -EFAULT;
     if (o->type == OBJ_FICHIER) fs_actualiser(&o->fichier);
-    remplir_stat(tampon, o->type, &o->fichier);
+    remplir_stat(tampon, o->type, &o->fichier, o->type == OBJ_PERIPH ? numero_de_genre(o->peripherique) : 0);
     return 0;
 }
 
@@ -418,9 +488,42 @@ static int32_t sys_stat64(int dossier_fd, uint32_t chemin_u, uint32_t tampon, in
     if (e < 0) return e;
     if (!memoire_ok(tampon, 96)) return -EFAULT;
     struct fichier_info f;
+    uint32_t numero;
+    if (peripherique_de(chemin, &numero)) { remplir_stat(tampon, OBJ_PERIPH, &f, numero); return 0; }
     if (fs_chercher(chemin, &f) < 0) return -ENOENT;
-    remplir_stat(tampon, OBJ_FICHIER, &f);
+    remplir_stat(tampon, OBJ_FICHIER, &f, 0);
     return 0;
+}
+
+/* utimensat : changer les dates d'un fichier (touch). times = 2 timespec, ou NULL = maintenant */
+#define UTIME_NOW  ((1u << 30) - 1)
+#define UTIME_OMIT ((1u << 30) - 2)
+static int32_t sys_utimensat(int dossier_fd, uint32_t chemin_u, uint32_t temps, int en_64bits) {
+    struct fichier_info f;
+    if (!chemin_u) {                           /* futimens(fd) */
+        struct objet *o = descripteur(dossier_fd);
+        if (!o) return -EBADF;
+        if (o->type != OBJ_FICHIER) return 0;
+        f = o->fichier;
+    } else {
+        char chemin[256];
+        int e = chemin_utilisateur(dossier_fd, chemin_u, chemin);
+        if (e < 0) return e;
+        if (peripherique_de(chemin, 0)) return 0;
+        if (fs_chercher(chemin, &f) < 0) return -ENOENT;
+    }
+    uint32_t pas = en_64bits ? 16 : 8;
+    if (temps && !memoire_ok(temps, 2 * pas)) return -EFAULT;
+    uint32_t maintenant = temps_unix(), dates[2];
+    if (fs_actualiser(&f) < 0) return -EIO;
+    uint32_t anciennes[2] = { f.modification, f.modification };   /* l'acces n'est pas garde a part */
+    for (int i = 0; i < 2; i++) {
+        if (!temps) { dates[i] = maintenant; continue; }
+        uint32_t sec = *(uint32_t *)(temps + i * pas);
+        uint32_t nsec = *(uint32_t *)(temps + i * pas + (en_64bits ? 8 : 4));
+        dates[i] = nsec == UTIME_NOW ? maintenant : nsec == UTIME_OMIT ? anciennes[i] : sec;
+    }
+    return fs_dater(&f, dates[0], dates[1]) < 0 ? -EIO : 0;
 }
 
 static int32_t sys_access(int dossier_fd, uint32_t chemin_u) {
@@ -428,6 +531,7 @@ static int32_t sys_access(int dossier_fd, uint32_t chemin_u) {
     struct fichier_info f;
     int e = chemin_utilisateur(dossier_fd, chemin_u, chemin);
     if (e < 0) return e;
+    if (peripherique_de(chemin, 0)) return 0;
     return fs_chercher(chemin, &f) < 0 ? -ENOENT : 0;
 }
 
@@ -447,6 +551,8 @@ static int32_t sys_ioctl(int fd, uint32_t commande, uint32_t arg) {
         *(uint32_t *)arg = o->tube->taille;
         return 0;
     }
+    if (commande != 0x5401 && commande != 0x5413)      /* TCGETS, TIOCGWINSZ hors terminal : isatty, normal */
+        journal_manque_nombre("ioctl", commande);
     return -ENOTTY;
 }
 
@@ -530,10 +636,9 @@ static int32_t sys_brk(uint32_t demande) {
     return (int32_t)demande;
 }
 
-/* mmap2 : memoire anonyme, ou copie privee d'un morceau de fichier.
- * C'est ainsi que ld-linux.so.2 place les bibliotheques (libc.so.6...) en memoire.
- * Le fichier est copie dans des pages neuves : un MAP_SHARED en ecriture (ou les
- * ecritures retourneraient dans le fichier) n'est pas encore possible. */
+/* mmap2 : memoire anonyme, ou morceau de fichier.
+ *   MAP_PRIVATE : une copie a soi (c'est ainsi que ld-linux.so.2 place libc.so.6).
+ *   MAP_SHARED  : les memes pages pour tous (partage.c) ; fork les partage aussi. */
 static int32_t sys_mmap2(uint32_t adresse, uint32_t taille, int protection, int drapeaux, int fd, uint32_t page_fichier) {
     struct processus_info *p = tache_processus();
     if (taille == 0 || taille > 0xFFFFF000u) return -EINVAL;
@@ -541,8 +646,9 @@ static int32_t sys_mmap2(uint32_t adresse, uint32_t taille, int protection, int 
     if (!(drapeaux & MAP_ANONYMOUS)) {
         o = descripteur(fd);
         if (!o) return -EBADF;
-        if (o->type != OBJ_FICHIER || o->fichier.dossier) return -EACCES;
-        if ((drapeaux & MAP_SHARED) && (protection & PROT_WRITE)) return -ENOSYS;
+        if (o->type == OBJ_PERIPH && o->peripherique == PERIPH_ZERO) o = 0;   /* /dev/zero : memoire anonyme */
+        else if (o->type != OBJ_FICHIER || o->fichier.dossier) return -EACCES;
+        if (o && (drapeaux & MAP_SHARED) && (protection & PROT_WRITE) && (o->drapeaux & 3) == 0) return -EACCES;   /* lecture seule */
         if (page_fichier > 0xFFFFFu) return -EINVAL;
     }
     taille = (taille + TAILLE_PAGE - 1) & ~(TAILLE_PAGE - 1);
@@ -556,6 +662,15 @@ static int32_t sys_mmap2(uint32_t adresse, uint32_t taille, int protection, int 
         if (p->mmap_bas - taille <= p->brk_actuel + TAILLE_PAGE) return -ENOMEM;
         debut = p->mmap_bas - taille;
         p->mmap_bas = debut;
+    }
+    if (drapeaux & MAP_SHARED) {
+        int e = o ? partage_fichier(tache_repertoire(), debut, taille, &o->fichier, page_fichier, protection & PROT_WRITE)
+                  : partage_anonyme(tache_repertoire(), debut, taille);
+        if (e < 0) {
+            for (uint32_t a = debut; a < debut + taille; a += TAILLE_PAGE) pages_retirer_dans(tache_repertoire(), a);
+            return -ENOMEM;
+        }
+        return (int32_t)debut;
     }
     if (processus_preparer_pages(tache_repertoire(), debut, debut + taille) < 0) return -ENOMEM;
     if (o) {                                   /* le contenu du fichier ; au-dela, des zeros */
@@ -584,7 +699,38 @@ static int32_t sys_munmap(uint32_t adresse, uint32_t taille) {
     if (adresse & 0xFFF || adresse < ESPACE_UTILISATEUR_DEBUT || adresse + taille > ESPACE_UTILISATEUR_FIN)
         return -EINVAL;
     for (uint32_t a = adresse; a < adresse + taille; a += TAILLE_PAGE) pages_retirer_dans(tache_repertoire(), a);
+    partage_ramasser();                        /* dernier a lacher un fichier partage : il est reecrit */
     return 0;
+}
+
+static int32_t sys_msync(uint32_t adresse, uint32_t taille) {
+    if (adresse & 0xFFF || adresse + taille < adresse) return -EINVAL;
+    partage_synchroniser();                    /* simple : tous les fichiers partages */
+    return 0;
+}
+
+#define PR_SET_NAME 15
+#define PR_GET_NAME 16
+static int32_t sys_prctl(int option, uint32_t arg) {
+    if (option == PR_SET_NAME) {
+        if (!memoire_ok(arg, 1)) return -EFAULT;
+        char nom[16];
+        uint32_t i = 0;
+        for (; i < 15 && memoire_ok(arg + i, 1) && ((char *)arg)[i]; i++) nom[i] = ((char *)arg)[i];
+        nom[i] = 0;
+        tache_nommer(nom);
+        return 0;
+    }
+    if (option == PR_GET_NAME) {
+        if (!memoire_ok(arg, 16)) return -EFAULT;
+        const char *nom = tache_nom();
+        uint32_t i = 0;
+        for (; nom[i] && i < 15; i++) ((char *)arg)[i] = nom[i];
+        ((char *)arg)[i] = 0;
+        return 0;
+    }
+    journal_manque_nombre("prctl, option", (uint32_t)option);
+    return -EINVAL;
 }
 
 /* ---------- Divers ---------- */
@@ -649,7 +795,8 @@ static int32_t sys_futex(uint32_t adresse, int op, uint32_t val, uint32_t delai,
         if ((adresse2 & 3) || !memoire_ok(adresse2, 4)) return -EFAULT;
         return tache_futex_deplacer(adresse, (int)val, adresse2, (int)delai);   /* delai = val2 ici */
     default:
-        return -ENOSYS;                        /* WAKE_OP, PI : pas encore */
+        journal_manque_nombre("futex, operation", op & 0x7F);   /* WAKE_OP, PI... */
+        return -ENOSYS;
     }
 }
 
@@ -716,7 +863,10 @@ static int32_t sys_nanosleep(uint32_t demande) {
 static int32_t sys_clone_thread(struct registres *r, uint32_t drapeaux, uint32_t pile, uint32_t parent_tid,
                                 uint32_t tls, uint32_t enfant_tid) {
     uint32_t partage = CLONE_VM | CLONE_THREAD | CLONE_SIGHAND | CLONE_FILES;
-    if ((drapeaux & partage) != partage) return -ENOSYS;   /* CLONE_VM sans thread (vfork partage) : pas encore */
+    if ((drapeaux & partage) != partage) {     /* CLONE_VM sans thread (vfork partage) */
+        journal_manque_nombre("clone CLONE_VM sans thread, drapeaux", drapeaux);
+        return -ENOSYS;
+    }
     if ((drapeaux & CLONE_PARENT_SETTID) && !memoire_ok(parent_tid, 4)) return -EFAULT;
     if ((drapeaux & (CLONE_CHILD_SETTID | CLONE_CHILD_CLEARTID)) && !memoire_ok(enfant_tid, 4)) return -EFAULT;
     uint32_t base = 0, limite = 0;
@@ -771,7 +921,10 @@ static int copier_tableau(uint32_t tableau, char **dest, char *zone, uint32_t *u
 
 static int32_t sys_execve(struct registres *r, uint32_t chemin_u, uint32_t argv_u, uint32_t envp_u) {
     /* Linux arreterait d'abord les autres threads : pas encore fait par LexCore */
-    if (tache_processus()->vivants > 1) return -EAGAIN;
+    if (tache_processus()->vivants > 1) {
+        journal_manque("execve depuis un processus a plusieurs threads");
+        return -EAGAIN;
+    }
     char *zone = kmalloc(EXEC_OCTETS + 2 * EXEC_ARGS * sizeof(char *));
     if (!zone) return -ENOMEM;
     char **argv = (char **)(zone + EXEC_OCTETS), **envp = argv + EXEC_ARGS;
@@ -790,6 +943,7 @@ static int32_t sys_execve(struct registres *r, uint32_t chemin_u, uint32_t argv_
         return e == -1 || e == -6 ? -ENOENT : e == -4 ? -ENOMEM : -ENOEXEC;
     }
     tache_remplacer(chemin, &c, r);            /* plus de retour vers l'ancien programme */
+    partage_ramasser();                        /* l'ancienne memoire partagee n'est peut-etre plus a personne */
     tache_processus()->monde = c.monde;        /* le Portail a peut-etre change de monde */
     tache_processus()->ligne_commande = c.ligne_commande;
     kfree(zone);
@@ -824,7 +978,7 @@ static int32_t sys_clock_nanosleep(int drapeaux, uint32_t demande, int en_64bits
 uint32_t appel_systeme(struct registres *r) {
     if (!tache_processus()) { r->eax = (uint32_t)-ENOSYS; return (uint32_t)r; }
     int32_t res;
-    uint32_t b = r->ebx, c = r->ecx, d = r->edx, s = r->esi, di = r->edi;
+    uint32_t b = r->ebx, c = r->ecx, d = r->edx, s = r->esi, di = r->edi, numero = r->eax;
     tache_noter_appel(r->eax);
     switch (r->eax) {
     case SYS_EXIT:                             /* ce thread seulement */
@@ -860,6 +1014,10 @@ uint32_t appel_systeme(struct registres *r) {
 
     case SYS_READ:          res = sys_read((int)b, c, d); break;
     case SYS_WRITE:         res = sys_write((int)b, c, d); break;
+    case SYS_UTIMENSAT:     res = sys_utimensat((int)b, c, d, 0); break;
+    case SYS_UTIMENSAT_TIME64: res = sys_utimensat((int)b, c, d, 1); break;
+    case SYS_PREAD64:       res = sys_pread_pwrite(0, (int)b, c, d, s, di); break;
+    case SYS_PWRITE64:      res = sys_pread_pwrite(1, (int)b, c, d, s, di); break;
     case SYS_WRITEV:        res = sys_writev((int)b, c, (int)d); break;
     case SYS_OPEN:          res = ouvrir(AT_FDCWD, b, (int)c); break;
     case SYS_OPENAT:        res = ouvrir((int)b, c, (int)d); break;
@@ -1012,7 +1170,8 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_SET_ROBUST_LIST: res = 0; break;
     case SYS_READLINK:
     case SYS_READLINKAT:    res = -ENOENT; break;
-    case SYS_PRCTL:         res = -EINVAL; break;      /* nom du processus, etc. : pas encore */
+    case SYS_PRCTL:         res = sys_prctl((int)b, c); break;
+    case SYS_MSYNC:         res = sys_msync(b, c); break;
     case SYS_SENDFILE:
     case SYS_SENDFILE64:                       /* BusyBox se rabat sur read + write */
     case SYS_STATX:                            /* glibc se rabat sur fstatat64 */
@@ -1020,12 +1179,11 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_ARCH_PRCTL:
     case SYS_RSEQ:          res = -ENOSYS; break;
     default:
-        console_couleur(JAUNE, NOIR);
-        kprintf("[lexcore] appel systeme Linux %u pas encore pris en charge\n", r->eax);
-        console_couleur(GRIS_CLAIR, NOIR);
+        journal_inconnu(r->eax);
         res = -ENOSYS;
         break;
     }
     r->eax = (uint32_t)res;
+    journal_appel(numero, b, c, d, res);
     return (uint32_t)r;
 }

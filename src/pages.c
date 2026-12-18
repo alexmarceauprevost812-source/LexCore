@@ -90,6 +90,15 @@ uint32_t *pages_copier_espace(uint32_t *source_phys) {
         uint32_t *table = acces(src[i] & ~0xFFFu);
         for (uint32_t j = 0; j < 1024; j++) {
             if (!(table[j] & PAGE_PRESENTE)) continue;
+            if (table[j] & PAGE_PARTAGEE) {    /* MAP_SHARED : la meme page des deux cotes */
+                uint32_t meme = table[j] & ~0xFFFu;
+                if (pages_associer_dans(copie, (i << 22) | (j << 12), meme, table[j] & 0xFFF) < 0) {
+                    pages_detruire_espace(copie);
+                    return 0;
+                }
+                pmm_prendre(meme);
+                continue;
+            }
             uint32_t phys = pmm_allouer();
             if (!phys) { pages_detruire_espace(copie); return 0; }
             uint32_t *de = acces(table[j] & ~0xFFFu), *vers = acces(phys);
@@ -114,6 +123,17 @@ void pages_detruire_espace(uint32_t *rep_phys) {
         pmm_liberer(rep[i] & ~0xFFFu);
     }
     pmm_liberer((uint32_t)rep_phys);
+}
+
+void pages_retirer_partagees(uint32_t *rep_phys) {
+    uint32_t *rep = acces((uint32_t)rep_phys);
+    for (uint32_t i = PDE_UTILISATEUR_DEBUT; i < PDE_UTILISATEUR_FIN; i++) {
+        if (!(rep[i] & PAGE_PRESENTE)) continue;
+        uint32_t *table = acces(rep[i] & ~0xFFFu);
+        for (uint32_t j = 0; j < 1024; j++)
+            if ((table[j] & PAGE_PRESENTE) && (table[j] & PAGE_PARTAGEE))
+                pages_retirer_dans(rep_phys, (i << 22) | (j << 12));
+    }
 }
 
 void pages_activer(uint32_t *rep) {
