@@ -40,7 +40,7 @@ enum {
     SYS_READLINK = 85, SYS_SYSINFO = 116, SYS_GETRUSAGE = 77, SYS_SETXATTR = 226, SYS_LSETXATTR = 227, SYS_FSETXATTR = 228, SYS_GETXATTR = 229, SYS_LGETXATTR = 230, SYS_FGETXATTR = 231, SYS_LISTXATTR = 232, SYS_LLISTXATTR = 233, SYS_FLISTXATTR = 234, SYS_SYMLINK = 83, SYS_SYMLINKAT = 304, SYS_STATFS = 99, SYS_FSTATFS = 100, SYS_STATFS64 = 268, SYS_FSTATFS64 = 269, SYS_CHMOD = 15, SYS_FCHMOD = 94, SYS_FCHMODAT = 306, SYS_MUNMAP = 91, SYS_UNAME = 122, SYS_MPROTECT = 125,
     SYS_LLSEEK = 140, SYS_PSELECT6 = 308, SYS_PSELECT6_TIME64 = 413, SYS_EPOLL_CREATE = 254, SYS_EPOLL_CTL = 255, SYS_EPOLL_WAIT = 256, SYS_EPOLL_PWAIT = 319, SYS_EPOLL_CREATE1 = 329, SYS_EPOLL_PWAIT2 = 441, SYS_EVENTFD = 323, SYS_EVENTFD2 = 328, SYS_SOCKETCALL = 102, SYS_SOCKET = 359, SYS_SOCKETPAIR = 360, SYS_BIND = 361, SYS_CONNECT = 362, SYS_LISTEN = 363, SYS_ACCEPT4 = 364, SYS_GETSOCKOPT = 365, SYS_SETSOCKOPT = 366, SYS_GETSOCKNAME = 367, SYS_GETPEERNAME = 368, SYS_SENDTO = 369, SYS_SENDMSG = 370, SYS_RECVFROM = 371, SYS_RECVMSG = 372, SYS_SHUTDOWN = 373, SYS_UTIMENSAT = 320, SYS_UTIMENSAT_TIME64 = 412, SYS_PREAD64 = 180, SYS_PWRITE64 = 181, SYS_WRITEV = 146, SYS_SCHED_YIELD = 158, SYS_NANOSLEEP = 162, SYS_ALARM = 27, SYS_SETITIMER = 104, SYS_GETITIMER = 105, SYS_CLOCK_GETRES = 266, SYS_CLOCK_GETRES64 = 406,
     SYS_RT_SIGACTION = 174, SYS_RT_SIGPROCMASK = 175, SYS_GETCWD = 183,
-    SYS_UGETRLIMIT = 191, SYS_MMAP2 = 192, SYS_STAT64 = 195, SYS_FSTAT64 = 197,
+    SYS_UGETRLIMIT = 191, SYS_SETRLIMIT = 75, SYS_GETRLIMIT = 76, SYS_MMAP2 = 192, SYS_STAT64 = 195, SYS_FSTAT64 = 197,
     SYS_GETUID32 = 199, SYS_GETGID32 = 200, SYS_GETEUID32 = 201, SYS_GETEGID32 = 202,
     SYS_GETTID = 224, SYS_SET_THREAD_AREA = 243, SYS_EXIT_GROUP = 252,
     SYS_SET_TID_ADDRESS = 258, SYS_CLOCK_GETTIME = 265, SYS_CLOCK_NANOSLEEP = 267, SYS_OPENAT = 295,
@@ -120,9 +120,15 @@ static struct objet *descripteur(int fd) {
 }
 
 /* Range l'objet dans le plus petit descripteur libre >= min */
+/* Plus haut descripteur permis + 1 : RLIMIT_NOFILE, jamais plus que la table */
+static int fds_permis(const struct processus_info *p) {
+    uint64_t l = p->limites[RLIMIT_NOFILE].douce;
+    return l < FD_MAX ? (int)l : FD_MAX;
+}
+
 static int installer(struct objet *o, int min, int fermer_exec) {
     struct processus_info *p = tache_processus();
-    for (int fd = min < 0 ? 0 : min; fd < FD_MAX; fd++)
+    for (int fd = min < 0 ? 0 : min; fd < fds_permis(p); fd++)
         if (!p->fds[fd]) { p->fds[fd] = o; p->fermer_exec[fd] = (uint8_t)(fermer_exec != 0); return fd; }
     return -EMFILE;
 }
@@ -404,9 +410,9 @@ static int32_t sys_close(int fd) {
 
 static int32_t sys_dup2(int ancien, int nouveau, int drapeaux, int dup3) {
     struct objet *o = descripteur(ancien);
-    if (!o || nouveau < 0 || nouveau >= FD_MAX) return -EBADF;
-    if (ancien == nouveau) return dup3 ? -EINVAL : nouveau;
     struct processus_info *p = tache_processus();
+    if (!o || nouveau < 0 || nouveau >= fds_permis(p)) return -EBADF;   /* RLIMIT_NOFILE, comme Linux */
+    if (ancien == nouveau) return dup3 ? -EINVAL : nouveau;
     struct objet *vieux = p->fds[nouveau];
     p->fds[nouveau] = objet_prendre(o);
     p->fermer_exec[nouveau] = (uint8_t)((drapeaux & O_CLOEXEC) != 0);
@@ -485,7 +491,7 @@ static int32_t sys_fcntl(int fd, int commande, uint32_t arg) {
     switch (commande) {
     case F_DUPFD:
     case F_DUPFD_CLOEXEC: {
-        if ((int)arg < 0 || (int)arg >= FD_MAX) return -EINVAL;
+        if ((int)arg < 0 || (int)arg >= fds_permis(p)) return -EINVAL;
         int n = installer(objet_prendre(o), (int)arg, commande == F_DUPFD_CLOEXEC);
         if (n < 0) objet_lacher(o);
         return n;
@@ -1039,12 +1045,68 @@ static int32_t sys_kill(int pid, int sig) {
 
 /* ---------- Memoire du programme ---------- */
 
+/* ---------- Limites par processus (setrlimit, getrlimit, prlimit64) ---------- */
+
+/* Changer une limite : la douce ne depasse jamais la dure. Monter la dure demande
+ * CAP_SYS_RESOURCE sous Linux : tout tourne en root ici, sauf pour NOFILE, plafonne
+ * par la taille de la table (comme nr_open). */
+static int32_t limite_changer(struct processus_info *p, uint32_t ressource, struct limite n) {
+    if (n.douce > n.dure) return -EINVAL;
+    if (ressource == RLIMIT_NOFILE && n.dure != LIMITE_INFINIE && n.dure > FD_MAX) return -EPERM;
+    if (ressource == RLIMIT_NOFILE && n.dure == LIMITE_INFINIE) return -EPERM;
+    p->limites[ressource] = n;
+    return 0;
+}
+
+/* prlimit64(pid, ressource, nouvelle, ancienne) : 0 = soi-meme */
+static int32_t sys_prlimit64(uint32_t pid, uint32_t ressource, uint32_t nouvelle, uint32_t ancienne) {
+    if (ressource >= LIMITES) return -EINVAL;
+    struct processus_info *p = pid ? tache_processus_de(pid) : tache_processus();
+    if (!p) return -ESRCH;
+    struct limite n;
+    if (nouvelle) {
+        if (!memoire_ok(nouvelle, 16)) return -EFAULT;
+        n = *(struct limite *)nouvelle;
+    }
+    if (ancienne) {
+        if (!memoire_ok(ancienne, 16)) return -EFAULT;
+        *(struct limite *)ancienne = p->limites[ressource];
+    }
+    return nouvelle ? limite_changer(p, ressource, n) : 0;
+}
+
+/* Les vieux appels 32 bits : RLIM_INFINITY vaut 0xFFFFFFFF (ou 2^31-1 pour getrlimit) */
+static uint32_t limite_32(uint64_t v, uint32_t infini) { return v >= infini ? infini : (uint32_t)v; }
+static uint64_t limite_64(uint32_t v) { return v == 0xFFFFFFFFu ? LIMITE_INFINIE : v; }
+
+static int32_t sys_getrlimit32(uint32_t ressource, uint32_t u, uint32_t infini) {
+    if (ressource >= LIMITES) return -EINVAL;
+    if (!memoire_ok(u, 8)) return -EFAULT;
+    const struct limite *l = &tache_processus()->limites[ressource];
+    ((uint32_t *)u)[0] = limite_32(l->douce, infini);
+    ((uint32_t *)u)[1] = limite_32(l->dure, infini);
+    return 0;
+}
+
+static int32_t sys_setrlimit32(uint32_t ressource, uint32_t u) {
+    if (ressource >= LIMITES) return -EINVAL;
+    if (!memoire_ok(u, 8)) return -EFAULT;
+    struct limite n = { limite_64(((uint32_t *)u)[0]), limite_64(((uint32_t *)u)[1]) };
+    return limite_changer(tache_processus(), ressource, n);
+}
+
 static int32_t sys_brk(uint32_t demande) {
     struct processus_info *p = tache_processus();
     if (demande < p->brk_debut || demande >= p->mmap_bas - TAILLE_PAGE) return (int32_t)p->brk_actuel;
     uint32_t ancien = (p->brk_actuel + TAILLE_PAGE - 1) & ~(TAILLE_PAGE - 1);
     uint32_t nouveau = (demande + TAILLE_PAGE - 1) & ~(TAILLE_PAGE - 1);
     if (nouveau > ancien) {
+        /* RLIMIT_DATA : la taille du tas ; RLIMIT_AS : tout l'espace d'adresses. brk refuse
+         * en rendant l'ancienne fin (malloc se rabat alors sur mmap, ou echoue) */
+        if ((uint64_t)(demande - p->brk_debut) > p->limites[RLIMIT_DATA].douce) return (int32_t)p->brk_actuel;
+        if (p->limites[RLIMIT_AS].douce != LIMITE_INFINIE &&
+            (uint64_t)(pages_comptees(tache_repertoire()) + (nouveau - ancien) / TAILLE_PAGE) * TAILLE_PAGE >
+            p->limites[RLIMIT_AS].douce) return (int32_t)p->brk_actuel;
         if (processus_preparer_pages(tache_repertoire(), ancien, nouveau) < 0) return (int32_t)p->brk_actuel;
     } else {
         for (uint32_t a = nouveau; a < ancien; a += TAILLE_PAGE) pages_retirer_dans(tache_repertoire(), a);
@@ -1092,6 +1154,15 @@ static int32_t sys_mmap2(uint32_t adresse, uint32_t taille, int protection, int 
         if (page_fichier > 0xFFFFFu) return -EINVAL;
     }
     taille = (taille + TAILLE_PAGE - 1) & ~(TAILLE_PAGE - 1);
+    if (p->limites[RLIMIT_AS].douce != LIMITE_INFINIE) {   /* RLIMIT_AS : compte seulement s'il y a une limite */
+        uint32_t deja = 0;                     /* MAP_FIXED remplace ce qui est deja la */
+        if ((drapeaux & MAP_FIXED) && !(adresse & 0xFFF) && adresse >= ESPACE_UTILISATEUR_DEBUT &&
+            adresse + taille <= ESPACE_UTILISATEUR_FIN && adresse + taille > adresse)
+            for (uint32_t a = adresse; a < adresse + taille; a += TAILLE_PAGE)
+                deja += (uint32_t)pages_occupee_dans(tache_repertoire(), a);
+        if ((uint64_t)(pages_comptees(tache_repertoire()) - deja + taille / TAILLE_PAGE) * TAILLE_PAGE >
+            p->limites[RLIMIT_AS].douce) return -ENOMEM;
+    }
     uint32_t debut;
     if (drapeaux & (MAP_FIXED | MAP_FIXED_NOREPLACE)) {
         if (adresse & 0xFFF) return -EINVAL;
@@ -2151,11 +2222,10 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_CLOCK_GETTIME64: res = sys_clock_gettime((int)b, c, 1); break;
     case SYS_GETRANDOM:     res = sys_getrandom(b, c); break;
     case SYS_GETCWD:        res = sys_getcwd(b, c); break;
-    case SYS_UGETRLIMIT:                       /* limites : pile 256 Ko, FD_MAX fichiers, le reste illimite */
-        if (!memoire_ok(c, 8)) { res = -EFAULT; break; }
-        ((uint32_t *)c)[0] = ((uint32_t *)c)[1] = b == 3 ? 256 * 1024 : b == 7 ? FD_MAX : 0xFFFFFFFFu;
-        res = 0;
-        break;
+    case SYS_UGETRLIMIT:    res = sys_getrlimit32(b, c, 0xFFFFFFFFu); break;
+    case SYS_GETRLIMIT:     res = sys_getrlimit32(b, c, 0x7FFFFFFFu); break;   /* l'ancien : infini = 2^31-1 */
+    case SYS_SETRLIMIT:     res = sys_setrlimit32(b, c); break;
+    case SYS_PRLIMIT64:     res = sys_prlimit64(b, c, d, s); break;
     case SYS_NANOSLEEP:     res = sys_nanosleep(b, c); break;
     case SYS_CLOCK_NANOSLEEP:   res = sys_clock_nanosleep((int)b, (int)c, d, s, 0); break;
     case SYS_CLOCK_NANOSLEEP64: res = sys_clock_nanosleep((int)b, (int)c, d, s, 1); break;
@@ -2240,7 +2310,6 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_SENDFILE:
     case SYS_SENDFILE64:                       /* BusyBox se rabat sur read + write */
     case SYS_STATX:                            /* glibc se rabat sur fstatat64 */
-    case SYS_PRLIMIT64:
     case SYS_ARCH_PRCTL:
     case SYS_RSEQ:          res = -ENOSYS; break;
     default:

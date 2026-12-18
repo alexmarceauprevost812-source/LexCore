@@ -64,6 +64,7 @@ void      pages_retirer_partagees(uint32_t *rep);   /* fin d'un processus : lach
  * lecture ou ecriture (faute de page, ou un appel systeme qui la touche) les cree. */
 int       pages_reserver_dans(uint32_t *rep, uint32_t virt);
 int       pages_occupee_dans(uint32_t *rep, uint32_t virt);   /* associee ou promise */
+uint32_t  pages_comptees(uint32_t *rep);                       /* pages d'un programme, associees ou promises */
 int       pages_remplir(uint32_t *rep, uint32_t virt);        /* 1 = creee, 0 = pas promise, -1 = plus de RAM */
 
 /* Tas du noyau */

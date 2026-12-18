@@ -8,6 +8,20 @@
 #include "signaux.h"
 
 /* Ce que le noyau retient pour chaque processus */
+/* Limites par processus (setrlimit / prlimit), memes numeros que Linux.
+ * "douce" : ce qui est applique ; "dure" : plafond que la douce ne peut depasser.
+ * Heritees au fork, gardees par execve, comme Linux. */
+#define RLIMIT_CPU     0                /* secondes de processeur : SIGXCPU, puis SIGKILL a la dure */
+#define RLIMIT_DATA    2                /* taille du tas (brk) */
+#define RLIMIT_STACK   3
+#define RLIMIT_CORE    4
+#define RLIMIT_NOFILE  7                /* descripteurs ouverts : EMFILE au-dela */
+#define RLIMIT_MEMLOCK 8
+#define RLIMIT_AS      9                /* espace d'adresses : mmap et brk rendent ENOMEM au-dela */
+#define LIMITES        16
+#define LIMITE_INFINIE 0xFFFFFFFFFFFFFFFFull
+struct limite { uint64_t douce, dure; };
+
 struct processus_info {
     uint32_t brk_debut, brk_actuel;     /* tas du programme (appel brk) */
     uint32_t mmap_bas;                  /* les zones mmap descendent a partir d'ici */
@@ -27,7 +41,12 @@ struct processus_info {
     char exe[256];                      /* chemin du programme : /proc/self/exe */
     struct carte { uint32_t debut, fin, inode, decalage; } cartes[CARTES_MAX];   /* fichiers mappes (mmap) */
     uint32_t nb_cartes;                 /* total ecrit ; les CARTES_MAX dernieres sont gardees */
+    struct limite limites[LIMITES];     /* setrlimit / prlimit */
+    uint32_t tics_cpu;                  /* processeur use par tous ses threads (tics de 10 ms) : RLIMIT_CPU */
 };
+
+/* Valeurs de depart des limites (le premier processus ; les autres en heritent) */
+void processus_limites_defaut(struct processus_info *p);
 
 /* Resultat du chargement d'un ELF dans un espace memoire neuf */
 struct chargement {

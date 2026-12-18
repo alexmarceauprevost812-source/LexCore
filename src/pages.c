@@ -108,6 +108,18 @@ uint32_t pages_traduire_dans(uint32_t *rep_phys, uint32_t virt) {
 
 uint32_t pages_traduire(uint32_t virt) { return pages_traduire_dans(noyau_rep, virt); }
 
+/* Pages d'un programme associees ou promises (pour RLIMIT_AS) : on parcourt
+ * seulement les tables qui existent sous 0xC0000000 */
+uint32_t pages_comptees(uint32_t *rep_phys) {
+    uint32_t *rep = acces((uint32_t)rep_phys), n = 0;
+    for (uint32_t i = 0; i < PDE_UTILISATEUR_FIN; i++) {
+        if (!(rep[i] & PAGE_PRESENTE)) continue;
+        uint32_t *table = acces(rep[i] & ~0xFFFu);
+        for (int j = 0; j < 1024; j++) if (table[j]) n++;
+    }
+    return n;
+}
+
 uint32_t *pages_noyau(void) { return noyau_rep; }
 
 uint32_t *pages_creer_espace(void) {

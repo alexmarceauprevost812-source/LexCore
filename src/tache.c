@@ -560,6 +560,15 @@ void tache_tic(struct registres *r) {
         uint32_t case_ = (r->eip - 0xC0100000u) >> 6;   /* ou travaille le noyau, par tranches de 64 octets */
         if (case_ < ECHANTILLONS) echantillons[case_]++;
     }
+    /* RLIMIT_CPU : SIGXCPU a la limite douce puis chaque seconde, SIGKILL a la dure (comme Linux) */
+    if (courante != inactive && courante->proc && courante->etat != TERMINEE) {
+        struct processus_info *p = courante->proc;
+        uint32_t secondes = ++p->tics_cpu / 100;
+        if (p->tics_cpu % 100 == 0) {
+            if ((uint64_t)secondes >= p->limites[RLIMIT_CPU].dure) signal_envoyer_a(p, courante->id, 9);
+            else if ((uint64_t)secondes >= p->limites[RLIMIT_CPU].douce) signal_envoyer_a(p, courante->id, 24);
+        }
+    }
     uint32_t maintenant = horloge_ticks();
     struct tache *t = courante;
     for (uint32_t i = 0; i < nombre; i++, t = t->suivante) {
@@ -628,6 +637,7 @@ int tache_fork(struct registres *r) {
     proc->refs = proc->vivants = 1;            /* seul le thread qui appelle fork est copie */
     proc->en_sortie = 0;
     for (int i = 0; i < 3; i++) proc->minuteries[i].valeur = proc->minuteries[i].intervalle = 0;   /* pas heritees */
+    proc->tics_cpu = 0;                        /* les limites sont heritees, pas le temps deja use */
     descripteurs_dupliquer(proc);              /* l'enfant partage les fichiers et tubes ouverts */
     t->proc = proc;
     for (int i = 0; i < TLS_ENTREES; i++) t->tls[i] = courante->tls[i];

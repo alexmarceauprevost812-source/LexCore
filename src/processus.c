@@ -364,6 +364,7 @@ int processus_lancer(const char *chemin, char *const argv[]) {
     for (int i = 0; i < 3; i++) proc->fds[i] = i ? objet_prendre(console) : console;
     proc->cwd[0] = '/';
     proc->masque_creation = 022;
+    processus_limites_defaut(proc);
     for (int i = 0; i < 255 && c.exe[i]; i++) proc->exe[i] = c.exe[i];
     processus_reinitialiser_memoire(proc, &c);
     proc->monde = c.monde;
@@ -387,4 +388,15 @@ const char *processus_erreur(int code) {
     case -8: return "c'est un dossier";
     default: return "erreur inconnue";
     }
+}
+
+void processus_limites_defaut(struct processus_info *p) {
+    for (int i = 0; i < LIMITES; i++) p->limites[i].douce = p->limites[i].dure = LIMITE_INFINIE;
+    p->limites[RLIMIT_STACK].douce = p->limites[RLIMIT_STACK].dure = 256 * 1024;   /* la vraie pile */
+    p->limites[RLIMIT_CORE].douce = p->limites[RLIMIT_CORE].dure = 0;              /* pas de core dump */
+    p->limites[RLIMIT_NOFILE].douce = p->limites[RLIMIT_NOFILE].dure = FD_MAX;
+    p->limites[RLIMIT_MEMLOCK].douce = p->limites[RLIMIT_MEMLOCK].dure = 64 * 1024;
+    p->limites[13].douce = p->limites[13].dure = 0;                                /* NICE */
+    p->limites[14].douce = p->limites[14].dure = 0;                                /* RTPRIO */
+    p->tics_cpu = 0;
 }

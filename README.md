@@ -37,7 +37,22 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.24 (blindage : les fichiers orphelins libérés au démarrage)
+## État actuel : v0.25 (blindage : les limites par processus)
+
+**Un programme qui s'emballe ne peut plus prendre toute la machine.** `setrlimit`, `getrlimit` et `prlimit64` existent pour de vrai : chaque processus a ses limites (avant, `getrlimit` rendait des valeurs fixes et `setrlimit` n'existait pas). Comme sous Linux, elles sont héritées au `fork` et gardées par `execve`, et la limite douce ne peut jamais dépasser la dure.
+
+| Limite | Ce que LexCore fait respecter |
+|---|---|
+| `RLIMIT_NOFILE` (fichiers ouverts) | `EMFILE` au-delà ; `dup2` et `F_DUPFD` au-delà sont refusés |
+| `RLIMIT_AS` (espace d'adresses) | `mmap` et `brk` rendent `ENOMEM` (le compte des pages ne se fait que si une limite est posée : rien ne ralentit par défaut) |
+| `RLIMIT_DATA` (tas) | `brk` refuse de grandir |
+| `RLIMIT_CPU` (secondes de processeur) | `SIGXCPU` à la limite douce, puis chaque seconde ; `SIGKILL` à la dure |
+
+**Nouvel essai `/bin/limites`** (10 vérifications) : chaque limite est posée dans un enfant, puis dépassée. BusyBox (`ulimit -n`) confirme qu'elle passe par `execve`.
+
+Limites honnêtes : `RLIMIT_DATA` ne compte que le tas (`brk`), alors que Linux compte aussi la mémoire privée de `mmap` ; tous les programmes tournent encore en root, donc ils peuvent remonter leur limite dure (ça changera avec l'utilisateur à part pour Wine) ; `RLIMIT_NPROC` et `RLIMIT_FSIZE` sont gardées et rendues, mais pas encore appliquées.
+
+### v0.24 : blindage, les fichiers orphelins libérés au démarrage
 
 **Couper la machine ne laisse plus de place perdue sur le disque.** Un fichier effacé pendant qu'il est encore ouvert (`wineserver` le fait pour ses fichiers temporaires) garde son inode et ses blocs jusqu'à sa dernière fermeture. Si la machine est coupée avant, cette fermeture n'arrive jamais : le fichier n'a plus de nom, mais sa place reste prise, et e2fsck s'en plaint (« Deleted inode has zero dtime »).
 
@@ -354,7 +369,7 @@ Depuis Windows (PowerShell) :
    - étape 1 ✅ premier `.exe` natif (chargeur PE, kernel32 minimal : 4 fonctions) ;
    - étape 2 : un côté Linux assez fort pour Wine — a. bibliothèques dynamiques ✅ ; b. threads (`clone`, `futex`, TLS) ✅ ; c. mémoire partagée ✅, journal `trace` ✅, sockets Unix avec `SCM_RIGHTS` ✅, `poll`/`select`/`epoll`/`eventfd` ✅, minuteries et `MAP_FIXED` bas ✅ ; d. ce que Wine demande : verrous, permissions, `/proc/self/exe` ✅, `wine --version` et `wineserver` ✅ ;
    - étape 3 ✅ Wine en mode console, branché au Portail : `wineboot -i` ✅, `bonjour.exe` et `cmd /c echo` par Wine ✅, le Portail confie les `.exe` à Wine ✅ (le chargeur maison reste en secours) ;
-   - étape 3b, blindage (en cours : Portail strict ✅, audit des pointeurs ✅, copie qui rend `EFAULT` ✅, orphelins libérés au démarrage ✅) : que les deux mondes ne puissent pas se nuire. Limites par processus (mémoire, processeur, fichiers ouverts) que LexCore fait respecter ; permissions de fichiers appliquées et un utilisateur à part pour Wine ; un Portail qui refuse proprement tout fichier douteux (ELF ou `.exe` tronqué, invalide, piégé), avec un essai pour chaque cas; au démarrage, libérer les fichiers « orphelins » (effacés mais encore ouverts quand la machine a été coupée), comme Linux ;
+   - étape 3b, blindage (en cours : Portail strict ✅, audit des pointeurs ✅, copie qui rend `EFAULT` ✅, orphelins libérés au démarrage ✅, limites par processus ✅) : que les deux mondes ne puissent pas se nuire. Limites par processus (mémoire, processeur, fichiers ouverts) que LexCore fait respecter ; permissions de fichiers appliquées et un utilisateur à part pour Wine ; un Portail qui refuse proprement tout fichier douteux (ELF ou `.exe` tronqué, invalide, piégé), avec un essai pour chaque cas; au démarrage, libérer les fichiers « orphelins » (effacés mais encore ouverts quand la machine a été coupée), comme Linux ;
    - étape 4 : graphisme (framebuffer, serveur d'affichage), le Bloc-notes de Wine ;
    - étape 4b, vrai PC : démarrer LexCore depuis une **clé USB**, sans toucher au disque de l'ordinateur. Il faut le démarrage UEFI (GRUB), un pilote de disque moderne (AHCI, puis NVMe) et le clavier USB. Une partition sur le disque, seulement quand tout marche sur la clé ;
    - étape 5 : vers les jeux (64 bits, souris, son, réseau, Vulkan, DXVK), à discuter avant de commencer.
