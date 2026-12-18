@@ -272,6 +272,7 @@ int portail_charger(const char *chemin, const uint8_t *fichier, uint32_t taille_
     res->repertoire = rep;
     res->entree = base + opt->entree;
     res->brk = fin_image + TAILLE_PAGE;
+    res->mmap_bas = 0;
     res->monde = MONDE_WINDOWS;
     res->ligne_commande = fin_image + pos_ligne;
     return 0;

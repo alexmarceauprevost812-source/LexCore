@@ -24,16 +24,17 @@ struct processus_info {
 struct chargement {
     uint32_t *repertoire;
     uint32_t entree, pile, brk;
+    uint32_t mmap_bas;                  /* sous l'interpreteur s'il y en a un (0 = tout en haut) */
     uint8_t  monde;                     /* le Portail a choisi : Linux ou Windows */
     uint32_t ligne_commande;
 };
 
 /* Codes d'erreur (negatifs) :
  *   -1 introuvable  -2 format inconnu  -3 adresses interdites  -4 memoire
- *   -5 fonction Windows pas encore recreee par LexCore */
+ *   -5 fonction Windows pas encore recreee par LexCore  -6 interpreteur ELF introuvable */
 int  processus_charger(const char *chemin, char *const argv[], char *const envp[],
                        struct chargement *res);
-void processus_reinitialiser_memoire(struct processus_info *proc, uint32_t brk);
+void processus_reinitialiser_memoire(struct processus_info *proc, const struct chargement *c);
 
 /* Lance un nouveau processus ; argv peut etre 0. Renvoie son identifiant. */
 int processus_lancer(const char *chemin, char *const argv[]);

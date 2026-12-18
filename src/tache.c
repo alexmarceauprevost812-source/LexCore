@@ -398,7 +398,7 @@ void tache_remplacer(const char *nom, struct chargement *c, struct registres *r)
     copier_nom(courante->nom, nom);
     descripteurs_fermer(courante->proc, 1);    /* ceux marques FD_CLOEXEC */
     signaux_execve(&courante->proc->signaux);
-    processus_reinitialiser_memoire(courante->proc, c->brk);
+    processus_reinitialiser_memoire(courante->proc, c);
     gdt_tls(0, 0);
     if (courante->fpu) {
         for (int i = 0; i < 512; i++) courante->fpu[i] = fpu_propre[i];

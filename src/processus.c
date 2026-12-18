@@ -17,6 +17,10 @@
 #define ELF_I386     3
 #define PT_LOAD      1
 #define PT_PHDR      6
+#define PT_INTERP    3
+#define ELF_DYN      3
+#define AT_BASE      7
+#define BASE_PIE     0x56555000u               /* ou Linux i386 place un programme PIE */
 
 #define PILE_HAUT    ESPACE_UTILISATEUR_FIN     /* 0xC0000000, comme Linux */
 #define PILE_PAGES   64                         /* 256 Ko */
@@ -85,54 +89,129 @@ static uint32_t aleatoire(void) {
     return hasard ^ horloge_ticks();
 }
 
+/* Verifie l'en-tete ELF (programme ou bibliotheque partagee, i386) */
+static int elf_valide(const uint8_t *image, uint32_t taille, int dyn_seulement) {
+    const struct elf_entete *e = (const struct elf_entete *)image;
+    if (taille < sizeof *e) return 0;
+    if (e->magie != ELF_MAGIE || e->classe != ELF_32BITS || e->ordre != ELF_PETIT || e->machine != ELF_I386)
+        return 0;
+    if (e->type != ELF_DYN && (dyn_seulement || e->type != ELF_EXEC)) return 0;
+    return e->ph_taille == sizeof(struct elf_segment) &&
+           e->ph_pos + (uint32_t)e->ph_nombre * sizeof(struct elf_segment) <= taille;
+}
+
+/* Etendue des segments PT_LOAD : [*bas, haut) en adresses du fichier ELF */
+static uint32_t elf_etendue(const uint8_t *image, uint32_t *bas) {
+    const struct elf_entete *e = (const struct elf_entete *)image;
+    const struct elf_segment *seg = (const struct elf_segment *)(image + e->ph_pos);
+    uint32_t mini = 0xFFFFFFFFu, maxi = 0;
+    for (int i = 0; i < e->ph_nombre; i++, seg++) {
+        if (seg->type != PT_LOAD || !seg->taille_memoire) continue;
+        if (seg->virt < mini) mini = seg->virt;
+        if (seg->virt + seg->taille_memoire > maxi) maxi = seg->virt + seg->taille_memoire;
+    }
+    *bas = mini == 0xFFFFFFFFu ? 0 : mini & ~0xFFFu;
+    return maxi > *bas ? maxi - *bas : 0;
+}
+
+/* Copie les segments PT_LOAD dans l'espace rep, decales de "decalage" */
+struct elf_place { uint32_t entree, phdr, fin; };
+
+static int elf_placer(uint32_t *rep, const uint8_t *image, uint32_t taille, uint32_t decalage,
+                      struct elf_place *res) {
+    const struct elf_entete *e = (const struct elf_entete *)image;
+    const struct elf_segment *seg = (const struct elf_segment *)(image + e->ph_pos);
+    res->fin = res->phdr = 0;
+    for (int i = 0; i < e->ph_nombre; i++, seg++) {
+        if (seg->type == PT_PHDR) res->phdr = seg->virt + decalage;
+        if (seg->type != PT_LOAD || seg->taille_memoire == 0) continue;
+        uint32_t debut = seg->virt + decalage, fin = debut + seg->taille_memoire;
+        if (debut < ESPACE_UTILISATEUR_DEBUT || fin > MMAP_HAUT || fin < debut ||
+            seg->taille_fichier > seg->taille_memoire ||
+            seg->decalage > taille || seg->taille_fichier > taille - seg->decalage) return -3;
+        if (processus_preparer_pages(rep, debut, fin) < 0) return -4;
+        ecrire_dans(rep, debut, image + seg->decalage, seg->taille_fichier);
+        if (fin > res->fin) res->fin = fin;
+        if (!res->phdr && seg->decalage <= e->ph_pos && e->ph_pos < seg->decalage + seg->taille_fichier)
+            res->phdr = debut + (e->ph_pos - seg->decalage);
+    }
+    res->entree = e->entree + decalage;
+    if (res->entree < ESPACE_UTILISATEUR_DEBUT || !pages_traduire_dans(rep, res->entree)) return -3;
+    return 0;
+}
+
+static uint8_t *lire_fichier(const char *chemin, uint32_t *taille) {
+    struct fichier_info f;
+    if (fs_chercher(chemin, &f) < 0 || f.dossier || !f.taille) return 0;
+    uint8_t *image = kmalloc(f.taille);
+    if (!image) return 0;
+    if (fs_lire(&f, 0, image, f.taille) != (int)f.taille) { kfree(image); return 0; }
+    *taille = f.taille;
+    return image;
+}
+
 /* Charge un ELF dans un espace memoire neuf et prepare la pile de demarrage.
- * argv/envp : tableaux de chaines du noyau termines par 0 (envp peut etre 0). */
+ * argv/envp : tableaux de chaines du noyau termines par 0 (envp peut etre 0).
+ * Programme "dynamique" (PT_INTERP) : on charge aussi son interpreteur
+ * (/lib/ld-linux.so.2), qui demarre le premier et charge libc.so.6 et les autres
+ * bibliotheques avec open + mmap, exactement comme sous Linux. */
 int processus_charger(const char *chemin, char *const argv[], char *const envp[],
                       struct chargement *res) {
     struct fichier_info f;
     if (fs_chercher(chemin, &f) < 0 || f.dossier) return -1;
-    if (f.taille < sizeof(struct elf_entete)) return -2;
-
-    uint8_t *image = kmalloc(f.taille);
-    if (!image) return -4;
-    if (fs_lire(&f, 0, image, f.taille) != (int)f.taille) { kfree(image); return -1; }
+    uint32_t taille_image = 0;
+    uint8_t *image = lire_fichier(chemin, &taille_image);
+    if (!image) return f.taille ? -4 : -2;
 
     /* Le Portail : un .exe Windows part vers le monde Windows */
-    if (portail_est_windows(image, f.taille)) {
-        int r = portail_charger(chemin, image, f.taille, argv, res);
+    if (portail_est_windows(image, taille_image)) {
+        int r = portail_charger(chemin, image, taille_image, argv, res);
         kfree(image);
         return r;
     }
-
+    if (!elf_valide(image, taille_image, 0)) { kfree(image); return -2; }
     struct elf_entete *e = (struct elf_entete *)image;
-    if (e->magie != ELF_MAGIE || e->classe != ELF_32BITS || e->ordre != ELF_PETIT ||
-        e->type != ELF_EXEC || e->machine != ELF_I386 || e->ph_taille != sizeof(struct elf_segment) ||
-        e->ph_pos + (uint32_t)e->ph_nombre * sizeof(struct elf_segment) > f.taille) {
-        kfree(image);
-        return -2;
+
+    /* Programme independant de la position (PIE) : place ou Linux i386 le place */
+    uint32_t bas = 0;
+    elf_etendue(image, &bas);
+    uint32_t decalage = e->type == ELF_DYN ? BASE_PIE - bas : 0;
+
+    /* Interpreteur demande ? */
+    char interp[128];
+    interp[0] = 0;
+    const struct elf_segment *seg = (const struct elf_segment *)(image + e->ph_pos);
+    for (int i = 0; i < e->ph_nombre; i++, seg++) {
+        if (seg->type != PT_INTERP) continue;
+        if (seg->taille_fichier < 2 || seg->taille_fichier > sizeof interp ||
+            seg->decalage + seg->taille_fichier > taille_image) { kfree(image); return -2; }
+        for (uint32_t k = 0; k < seg->taille_fichier; k++) interp[k] = (char)image[seg->decalage + k];
+        interp[seg->taille_fichier - 1] = 0;
+    }
+    uint8_t *image_interp = 0;
+    uint32_t taille_interp = 0;
+    if (interp[0]) {
+        image_interp = lire_fichier(interp, &taille_interp);
+        if (!image_interp || !elf_valide(image_interp, taille_interp, 1)) {
+            kfree(image); kfree(image_interp);
+            return -6;
+        }
     }
 
     uint32_t *rep = pages_creer_espace();
-    if (!rep) { kfree(image); return -4; }
+    if (!rep) { kfree(image); kfree(image_interp); return -4; }
 
-    int erreur = 0;
-    uint32_t fin_programme = 0, adresse_phdr = 0;
-    struct elf_segment *seg = (struct elf_segment *)(image + e->ph_pos);
-    for (int i = 0; i < e->ph_nombre && !erreur; i++, seg++) {
-        if (seg->type == PT_PHDR) adresse_phdr = seg->virt;
-        if (seg->type != PT_LOAD || seg->taille_memoire == 0) continue;
-        uint32_t fin = seg->virt + seg->taille_memoire;
-        if (seg->virt < ESPACE_UTILISATEUR_DEBUT || fin > MMAP_HAUT ||
-            fin < seg->virt || seg->taille_fichier > seg->taille_memoire ||
-            seg->decalage + seg->taille_fichier > f.taille) { erreur = -3; break; }
-        if (processus_preparer_pages(rep, seg->virt, fin) < 0) { erreur = -4; break; }
-        ecrire_dans(rep, seg->virt, image + seg->decalage, seg->taille_fichier);
-        if (fin > fin_programme) fin_programme = fin;
-        if (!adresse_phdr && seg->decalage <= e->ph_pos && e->ph_pos < seg->decalage + seg->taille_fichier)
-            adresse_phdr = seg->virt + (e->ph_pos - seg->decalage);
+    struct elf_place prog, ld = { 0, 0, 0 };
+    int erreur = elf_placer(rep, image, taille_image, decalage, &prog);
+    uint32_t mmap_bas = MMAP_HAUT, base_interp = 0;
+    if (!erreur && image_interp) {
+        /* l'interpreteur va tout en haut de la zone mmap, comme sous Linux */
+        uint32_t bas_i = 0, etendue = elf_etendue(image_interp, &bas_i);
+        base_interp = (MMAP_HAUT - etendue - TAILLE_PAGE) & ~0xFFFu;
+        erreur = elf_placer(rep, image_interp, taille_interp, base_interp - bas_i, &ld);
+        mmap_bas = base_interp;
     }
-    if (!erreur && (e->entree < ESPACE_UTILISATEUR_DEBUT || !pages_traduire_dans(rep, e->entree)))
-        erreur = -3;
+    uint32_t adresse_phdr = prog.phdr, fin_programme = prog.fin;
     if (!erreur && processus_preparer_pages(rep, PILE_HAUT - PILE_PAGES * TAILLE_PAGE, PILE_HAUT) < 0)
         erreur = -4;
 
@@ -168,7 +247,8 @@ int processus_charger(const char *chemin, char *const argv[], char *const envp[]
             AT_PHENT,  sizeof(struct elf_segment),
             AT_PHNUM,  e->ph_nombre,
             AT_PAGESZ, TAILLE_PAGE,
-            AT_ENTRY,  e->entree,
+            AT_ENTRY,  prog.entree,
+            AT_BASE,   base_interp,
             AT_UID, 0, AT_EUID, 0, AT_GID, 0, AT_EGID, 0,
             AT_HWCAP,  0,
             AT_CLKTCK, 100,
@@ -189,8 +269,10 @@ int processus_charger(const char *chemin, char *const argv[], char *const envp[]
         ecrire_dans(rep, pos, auxv, sizeof auxv);
     }
 
-    res->entree = e->entree;
+    res->entree = image_interp ? ld.entree : prog.entree;
+    res->mmap_bas = mmap_bas;
     kfree(image);
+    kfree(image_interp);
     if (erreur) { pages_detruire_espace(rep); return erreur; }
 
     res->repertoire = rep;
@@ -201,9 +283,9 @@ int processus_charger(const char *chemin, char *const argv[], char *const envp[]
     return 0;
 }
 
-void processus_reinitialiser_memoire(struct processus_info *proc, uint32_t brk) {
-    proc->brk_debut = proc->brk_actuel = brk;
-    proc->mmap_bas = MMAP_HAUT;
+void processus_reinitialiser_memoire(struct processus_info *proc, const struct chargement *c) {
+    proc->brk_debut = proc->brk_actuel = c->brk;
+    proc->mmap_bas = c->mmap_bas ? c->mmap_bas : MMAP_HAUT;
     proc->tls_base = proc->tls_limite = 0;
 }
 
@@ -222,7 +304,7 @@ int processus_lancer(const char *chemin, char *const argv[]) {
     if (!console) { pages_detruire_espace(c.repertoire); kfree(proc); return -4; }
     for (int i = 0; i < 3; i++) proc->fds[i] = i ? objet_prendre(console) : console;
     proc->cwd[0] = '/';
-    processus_reinitialiser_memoire(proc, c.brk);
+    processus_reinitialiser_memoire(proc, &c);
     proc->monde = c.monde;
     proc->ligne_commande = c.ligne_commande;
 
@@ -239,6 +321,7 @@ const char *processus_erreur(int code) {
     case -3: return "adresses interdites dans le programme";
     case -4: return "plus assez de memoire";
     case -5: return "fonction Windows pas encore recreee par LexCore";
+    case -6: return "interpreteur (ld-linux.so.2) introuvable ou invalide";
     default: return "erreur inconnue";
     }
 }

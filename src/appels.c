@@ -67,7 +67,9 @@ enum { EINTR = 4, EIO = 5, EPIPE = 32, ERANGE = 34, ENAMETOOLONG = 36, ESRCH = 3
 #define F_SETLKW        7
 #define F_DUPFD_CLOEXEC 1030
 #define AT_REMOVEDIR    0x200
+#define MAP_SHARED      0x01
 #define MAP_PRIVATE     0x02
+#define PROT_WRITE      0x2
 #define MAP_FIXED       0x10
 #define MAP_ANONYMOUS   0x20
 #define CLONE_VM        0x00000100
@@ -523,10 +525,21 @@ static int32_t sys_brk(uint32_t demande) {
     return (int32_t)demande;
 }
 
-static int32_t sys_mmap2(uint32_t adresse, uint32_t taille, int drapeaux, int fd) {
+/* mmap2 : memoire anonyme, ou copie privee d'un morceau de fichier.
+ * C'est ainsi que ld-linux.so.2 place les bibliotheques (libc.so.6...) en memoire.
+ * Le fichier est copie dans des pages neuves : un MAP_SHARED en ecriture (ou les
+ * ecritures retourneraient dans le fichier) n'est pas encore possible. */
+static int32_t sys_mmap2(uint32_t adresse, uint32_t taille, int protection, int drapeaux, int fd, uint32_t page_fichier) {
     struct processus_info *p = tache_processus();
-    if (taille == 0) return -EINVAL;
-    if (!(drapeaux & MAP_ANONYMOUS) || fd != -1) return -ENOSYS;   /* fichiers : plus tard */
+    if (taille == 0 || taille > 0xFFFFF000u) return -EINVAL;
+    struct objet *o = 0;
+    if (!(drapeaux & MAP_ANONYMOUS)) {
+        o = descripteur(fd);
+        if (!o) return -EBADF;
+        if (o->type != OBJ_FICHIER || o->fichier.dossier) return -EACCES;
+        if ((drapeaux & MAP_SHARED) && (protection & PROT_WRITE)) return -ENOSYS;
+        if (page_fichier > 0xFFFFFu) return -EINVAL;
+    }
     taille = (taille + TAILLE_PAGE - 1) & ~(TAILLE_PAGE - 1);
     uint32_t debut;
     if (drapeaux & MAP_FIXED) {
@@ -540,7 +553,26 @@ static int32_t sys_mmap2(uint32_t adresse, uint32_t taille, int drapeaux, int fd
         p->mmap_bas = debut;
     }
     if (processus_preparer_pages(tache_repertoire(), debut, debut + taille) < 0) return -ENOMEM;
+    if (o) {                                   /* le contenu du fichier ; au-dela, des zeros */
+        uint32_t pos = page_fichier * TAILLE_PAGE, n = 0;
+        if (pos < o->fichier.taille) n = o->fichier.taille - pos;
+        if (n > taille) n = taille;
+        if (n && fs_lire(&o->fichier, pos, (void *)debut, n) != (int)n) {
+            for (uint32_t a = debut; a < debut + taille; a += TAILLE_PAGE) pages_retirer_dans(tache_repertoire(), a);
+            return -EIO;
+        }
+    }
     return (int32_t)debut;
+}
+
+/* mprotect : LexCore ne protege pas encore les pages en lecture seule ou contre
+ * l'execution ; on verifie la demande et on accepte (les programmes corrects
+ * fonctionnent pareil, seule la protection contre les bogues manque). */
+static int32_t sys_mprotect(uint32_t adresse, uint32_t taille) {
+    if (adresse & 0xFFF) return -EINVAL;
+    if (adresse < ESPACE_UTILISATEUR_DEBUT || adresse + taille > ESPACE_UTILISATEUR_FIN || adresse + taille < adresse)
+        return -ENOMEM;
+    return 0;
 }
 
 static int32_t sys_munmap(uint32_t adresse, uint32_t taille) {
@@ -674,7 +706,7 @@ static int32_t sys_execve(struct registres *r, uint32_t chemin_u, uint32_t argv_
     e = processus_charger(chemin, argv, envp, &c);
     if (e < 0) {
         kfree(zone);
-        return e == -1 ? -ENOENT : e == -4 ? -ENOMEM : -ENOEXEC;
+        return e == -1 || e == -6 ? -ENOENT : e == -4 ? -ENOMEM : -ENOEXEC;
     }
     tache_remplacer(chemin, &c, r);            /* plus de retour vers l'ancien programme */
     tache_processus()->monde = c.monde;        /* le Portail a peut-etre change de monde */
@@ -834,9 +866,9 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_IOCTL:         res = sys_ioctl((int)b, c, d); break;
 
     case SYS_BRK:           res = sys_brk(b); break;
-    case SYS_MMAP2:         res = sys_mmap2(b, c, (int)s, (int)di); break;
+    case SYS_MMAP2:         res = sys_mmap2(b, c, (int)d, (int)s, (int)di, r->ebp); break;
     case SYS_MUNMAP:        res = sys_munmap(b, c); break;
-    case SYS_MPROTECT:      res = 0; break;    /* pas de pages en lecture seule pour l'instant */
+    case SYS_MPROTECT:      res = sys_mprotect(b, c); break;
 
     case SYS_GETPID:
     case SYS_GETTID:

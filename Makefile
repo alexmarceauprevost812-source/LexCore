@@ -39,6 +39,16 @@ build/linux/%: linux/%.c
 	$(CC) -m32 -static -O2 $< -o $@
 	strip $@
 
+# Programmes Linux dynamiques (sans -static) : la glibc partagee de Debian
+# (paquet libc6-i386, deja necessaire a gcc -m32) est copiee sur le disque,
+# avec l'interpreteur ld-linux.so.2 qui la charge au demarrage.
+build/linux/dynamique: linux/dynamique.c
+	@mkdir -p build/linux
+	$(CC) -m32 -O2 $< -o $@ -lm
+	strip $@
+
+LIBS_I386 := ld-linux.so.2 libc.so.6 libm.so.6
+
 # BusyBox : le vrai paquet Debian i386 (statique, glibc), verifie par son empreinte.
 # Plus de 300 outils Linux dans un seul programme : sh, ls, grep, sed, awk, vi...
 BUSYBOX_DEB := busybox-static_1.37.0-6+b10_i386.deb
@@ -84,6 +94,9 @@ $(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS)
 	mkdir -p build/racine/bin && cp $(PROGS) $(LINUX) build/racine/bin/
 	cp $(BUSYBOX) build/racine/bin/busybox
 	cp $(WINDOWS) build/racine/bin/
+	mkdir -p build/racine/lib build/racine/lib32
+	for l in $(LIBS_I386); do cp -L $$($(CC) -m32 -print-file-name=$$l) build/racine/lib32/$$l; done
+	cp build/racine/lib32/ld-linux.so.2 build/racine/lib/ld-linux.so.2
 	for outil in $$($(BUSYBOX) --list); do \
 	  [ -e build/racine/bin/$$outil ] || ln build/racine/bin/busybox build/racine/bin/$$outil; done
 	mkdir -p build/racine/essais && seq 1 10000 > build/racine/essais/grand.txt
@@ -109,11 +122,11 @@ run: all
 
 # Test sans ecran : demarre, tape quelques commandes par le port serie, affiche tout
 test: all
-	sh outils/clavier-serie.sh 16 \
+	sh outils/clavier-serie.sh 24 \
 	   "sleep 30" "^C" \
 	   "bonjour.exe un \"deux trois\"" \
 	   "clavier" "clavier fr" "clavier ca" \
-	   "sh -i" "bonjour.exe lance par BusyBox && echo code=\$$?" "echo Ça marche : é è à ç ô ï É" "echo cafx\\0177é" \
+	   "sh -i" "bonjour.exe lance par BusyBox && echo code=\$$?" "dynamique | tail -1" "echo Ça marche : é è à ç ô ï É" "echo cafx\\0177é" \
 	   "echo «Québec» | wc -c" "echo Bonjour de BusyBox sur \$$(uname -s)" \
 	   "cat /lexos/portail.txt | grep -i windows | tr a-z A-Z" "seq 1 1000 | grep 7 | wc -l" PAUSE=3 \
 	   "sleep 30" PAUSE=1 "^C" "echo code=\$$?" \
@@ -121,7 +134,7 @@ test: all
 	   "cd /essais && ls -l && cat /etc/hostname" \
 	   "vi vi.txt" PAUSE=1 "iBonjour depuis vi sur LexCore" "\033" ":wq" PAUSE=1 "cat vi.txt && rm vi.txt" \
 	   "ls /bin | wc -l" "exit" "taches" "mem" | \
-	   timeout 90 $(QEMU) -display none -serial stdio || true
+	   timeout 100 $(QEMU) -display none -serial stdio || true
 	@echo "==> Verification du disque par e2fsck (l'outil officiel de Linux)"
 	e2fsck -fn $(DISQUE)
 
