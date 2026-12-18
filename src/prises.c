@@ -51,6 +51,7 @@ struct canal {
     struct morceau *tete, *queue;
     uint32_t octets;
     int lecteur, ecrivain;              /* les deux bouts encore ouverts ? */
+    uint32_t arrivees, departs;         /* fronts pour epoll : octets arrives / lus */
 };
 
 struct prise {
@@ -64,6 +65,7 @@ struct prise {
     struct prise *file[FILE_MAX];       /* ECOUTE : connexions pas encore acceptees */
     int n_file, file_max;
     struct prise *suivante_nommee;
+    uint32_t evenements;                /* connexions arrivees (ECOUTE) */
 };
 
 static struct prise *nommees;           /* prises qui ont un nom (bind) */
@@ -117,6 +119,7 @@ static void fermer_bout(struct canal *c, int lecteur) {
     if (!c) return;
     struct morceau *a_jeter = 0;
     uint32_t f = irq_couper();
+    if (lecteur) c->departs++; else c->arrivees++;   /* l'autre bout le voit */
     if (lecteur) {
         c->lecteur = 0;
         a_jeter = c->tete;                 /* plus personne ne les lira */
@@ -237,6 +240,7 @@ int prise_connecter(struct prise *p, const char *nom, uint32_t longueur, int san
             serveur->pid_pair = tache_tgid();
             p->pid_pair = ecoute->pid;
             ecoute->file[ecoute->n_file++] = serveur;
+            ecoute->evenements++;
             irq_restaurer(f);
             return 0;
         }
@@ -308,6 +312,7 @@ int prise_envoyer(struct prise *p, const uint8_t *src, uint32_t taille,
         if (c->queue) c->queue->suivant = m; else c->tete = m;
         c->queue = m;
         c->octets += n;
+        c->arrivees++;
         irq_restaurer(f);
         envoye += n;
     } while (envoye < taille);
@@ -335,6 +340,7 @@ int prise_recevoir(struct prise *p, uint8_t *dest, uint32_t taille, struct objet
                     c->tete = m->suivant;
                     if (!c->tete) c->queue = 0;
                     c->octets -= m->taille;
+                    c->departs++;
                     kfree(m);
                 }
                 irq_restaurer(f);
@@ -358,6 +364,7 @@ int prise_recevoir(struct prise *p, uint8_t *dest, uint32_t taille, struct objet
                 if (!peek) {
                     m->lu = pos;
                     c->octets -= n;
+                    c->departs++;
                     if (m->lu == m->taille) {
                         c->tete = m->suivant;
                         if (!c->tete) c->queue = 0;
@@ -408,6 +415,11 @@ uint16_t prise_etat_poll(struct prise *p) {
     }
     irq_restaurer(f);
     return r;
+}
+
+uint32_t prise_evenements(struct prise *p, int sortie) {
+    if (sortie) return p->sortie ? p->sortie->departs : 0;
+    return p->evenements + (p->entree ? p->entree->arrivees : 0);
 }
 
 uint32_t prise_octets_en_attente(struct prise *p) { return p->entree ? p->entree->octets : 0; }

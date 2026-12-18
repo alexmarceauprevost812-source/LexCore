@@ -9,5 +9,6 @@
 void terminal_recevoir(char c);                  /* une touche arrive (interruption) */
 int  terminal_lire(char *tampon, uint32_t taille, int sans_attente);
 int  terminal_ioctl(uint32_t commande, uint32_t arg);
-int  terminal_lecture_prete(void);               /* pour poll() */
+int  terminal_lecture_prete(void);    /* pour poll() */
+uint32_t terminal_evenements(void);   /* compteur de changements (epoll EPOLLET) */
 void terminal_reinitialiser(uint32_t premier_plan);   /* reglages par defaut, nouveau groupe */

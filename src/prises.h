@@ -33,6 +33,7 @@ int  prise_recevoir(struct prise *p, uint8_t *dest, uint32_t taille, struct obje
 int  prise_fermer_sens(struct prise *p, int lecture, int ecriture);   /* shutdown */
 
 uint16_t prise_etat_poll(struct prise *p);
+uint32_t prise_evenements(struct prise *p, int sortie); /* fronts pour EPOLLET (0 = lire, 1 = ecrire) */
 uint32_t prise_octets_en_attente(struct prise *p);    /* FIONREAD */
 int  prise_type(struct prise *p);
 int  prise_ecoute(struct prise *p);

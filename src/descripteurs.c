@@ -6,12 +6,50 @@
 #include "io.h"
 #include "signaux.h"
 #include "prises.h"
+#include "veille.h"
+#include "terminal.h"
 
 #define EINTR  4
 #define EAGAIN 11
 #define ENOMEM 12
 #define EPIPE  32
 #define ENAMETOOLONG 36
+
+uint16_t objet_etat(struct objet *o) {
+    uint16_t pret = 0;
+    switch (o->type) {
+    case OBJ_CONSOLE:
+        if (terminal_lecture_prete()) pret |= 0x001;
+        return pret | 0x004;
+    case OBJ_PRISE:    return prise_etat_poll(o->prise);
+    case OBJ_VEILLE:   return veille_etat(o->veille);
+    case OBJ_COMPTEUR: return compteur_etat(o->compteur);
+    case OBJ_TUBE: {
+        struct tube *t = o->tube;
+        if ((o->drapeaux & 3) == 0) {
+            if (t->taille) pret |= 0x001;
+            if (!t->ecrivains) pret |= 0x010;
+        } else {
+            if (t->taille < TUBE_TAILLE) pret |= 0x004;
+            if (!t->lecteurs) pret |= 0x008;
+        }
+        return pret;
+    }
+    default:
+        return 0x001 | 0x004;                  /* fichiers, /dev : toujours prets */
+    }
+}
+
+uint32_t objet_evenements(struct objet *o, int sortie) {
+    switch (o->type) {
+    case OBJ_CONSOLE:  return sortie ? 0 : terminal_evenements();
+    case OBJ_TUBE:     return sortie ? o->tube->departs : o->tube->arrivees;
+    case OBJ_PRISE:    return prise_evenements(o->prise, sortie);
+    case OBJ_COMPTEUR: return compteur_evenements(o->compteur, sortie);
+    case OBJ_VEILLE:   return sortie ? 0 : veille_evenements(o->veille);
+    default:           return 0;
+    }
+}
 
 struct objet *objet_nouveau(int type, int drapeaux) {
     struct objet *o = kmalloc(sizeof *o);
@@ -37,11 +75,14 @@ void objet_lacher(struct objet *o) {
     if (--o->refs > 0) { irq_restaurer(f); return; }
     if (o->type == OBJ_TUBE) {
         struct tube *t = o->tube;
-        if ((o->drapeaux & 3) == 0) t->lecteurs--; else t->ecrivains--;
+        if ((o->drapeaux & 3) == 0) { t->lecteurs--; t->departs++; } else { t->ecrivains--; t->arrivees++; }
         if (t->lecteurs == 0 && t->ecrivains == 0) kfree(t);
     }
     irq_restaurer(f);
+    veille_oublier(o);                         /* les epoll qui le surveillaient l'oublient */
     if (o->type == OBJ_PRISE) prise_detruire(o->prise);   /* peut lacher des descripteurs en vol */
+    if (o->type == OBJ_VEILLE) veille_detruire(o->veille);
+    if (o->type == OBJ_COMPTEUR) kfree(o->compteur);
     kfree(o);
 }
 
@@ -66,6 +107,7 @@ int tube_lire(struct tube *t, uint8_t *dest, uint32_t taille, int sans_attente) 
             for (uint32_t i = 0; i < n; i++) dest[i] = t->donnees[(t->debut + i) % TUBE_TAILLE];
             t->debut = (t->debut + n) % TUBE_TAILLE;
             t->taille -= n;
+            t->departs++;
             irq_restaurer(f);
             return (int)n;
         }
@@ -90,6 +132,7 @@ int tube_ecrire(struct tube *t, const uint8_t *src, uint32_t taille, int sans_at
             for (uint32_t i = 0; i < n; i++)
                 t->donnees[(t->debut + t->taille + i) % TUBE_TAILLE] = src[ecrit + i];
             t->taille += n;
+            t->arrivees++;
             ecrit += n;
             irq_restaurer(f);
             continue;

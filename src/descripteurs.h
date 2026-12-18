@@ -8,7 +8,7 @@
 #define FD_MAX       64
 #define TUBE_TAILLE  4096
 
-enum { OBJ_CONSOLE = 1, OBJ_FICHIER, OBJ_TUBE, OBJ_PERIPH, OBJ_PRISE };
+enum { OBJ_CONSOLE = 1, OBJ_FICHIER, OBJ_TUBE, OBJ_PERIPH, OBJ_PRISE, OBJ_VEILLE, OBJ_COMPTEUR };
 
 /* Peripheriques faits par le noyau : /dev/null, /dev/zero, /dev/urandom */
 enum { PERIPH_NUL = 1, PERIPH_ZERO, PERIPH_HASARD };
@@ -17,6 +17,7 @@ struct tube {
     uint8_t  donnees[TUBE_TAILLE];
     uint32_t debut, taille;
     int lecteurs, ecrivains;          /* bouts encore ouverts */
+    uint32_t arrivees, departs;       /* fronts pour epoll : donnees ecrites / lues (et fermetures) */
 };
 
 struct objet {
@@ -27,10 +28,18 @@ struct objet {
     struct tube *tube;                /* OBJ_TUBE */
     int peripherique;                 /* OBJ_PERIPH : PERIPH_NUL... */
     struct prise *prise;              /* OBJ_PRISE (prises.c) */
+    struct veille *veille;            /* OBJ_VEILLE : epoll (veille.c) */
+    struct compteur_ev *compteur;     /* OBJ_COMPTEUR : eventfd (veille.c) */
     char chemin[256];                 /* chemin complet (pour openat sur un dossier, fchdir) */
 };
 
 struct processus_info;
+
+/* Pret a lire / ecrire ? Bits de poll (POLLIN 1, POLLOUT 4, POLLERR 8, POLLHUP 0x10, POLLRDHUP 0x2000) */
+uint16_t objet_etat(struct objet *o);
+/* Compteur de fronts pour epoll EPOLLET. sortie = 0 : de quoi LIRE est arrive (EPOLLIN) ;
+ * sortie = 1 : de la PLACE pour ecrire est revenue (EPOLLOUT). */
+uint32_t objet_evenements(struct objet *o, int sortie);
 
 struct objet *objet_nouveau(int type, int drapeaux);
 struct objet *objet_prendre(struct objet *o);

@@ -71,7 +71,11 @@ static void echo(char c) {
     }
 }
 
+static uint32_t evenements_terminal;      /* change a chaque touche (EPOLLET) */
+uint32_t terminal_evenements(void) { return evenements_terminal; }
+
 void terminal_recevoir(char c) {
+    evenements_terminal++;
     if (premier_plan && (reglages.c_lflag & ISIG)) {
         int sig = 0;
         if ((uint8_t)c == reglages.c_cc[VINTR]) sig = SIGINT;

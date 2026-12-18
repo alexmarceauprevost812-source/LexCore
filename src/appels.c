@@ -5,6 +5,7 @@
 #include "journal.h"
 #include "partage.h"
 #include "prises.h"
+#include "veille.h"
 #include "console.h"
 #include "entree.h"
 #include "memoire.h"
@@ -33,7 +34,7 @@ enum {
     SYS_LSEEK = 19, SYS_GETPID = 20, SYS_GETUID = 24, SYS_ACCESS = 33, SYS_BRK = 45,
     SYS_GETGID = 47, SYS_GETEUID = 49, SYS_GETEGID = 50, SYS_IOCTL = 54,
     SYS_READLINK = 85, SYS_MUNMAP = 91, SYS_UNAME = 122, SYS_MPROTECT = 125,
-    SYS_LLSEEK = 140, SYS_SOCKETCALL = 102, SYS_SOCKET = 359, SYS_SOCKETPAIR = 360, SYS_BIND = 361, SYS_CONNECT = 362, SYS_LISTEN = 363, SYS_ACCEPT4 = 364, SYS_GETSOCKOPT = 365, SYS_SETSOCKOPT = 366, SYS_GETSOCKNAME = 367, SYS_GETPEERNAME = 368, SYS_SENDTO = 369, SYS_SENDMSG = 370, SYS_RECVFROM = 371, SYS_RECVMSG = 372, SYS_SHUTDOWN = 373, SYS_UTIMENSAT = 320, SYS_UTIMENSAT_TIME64 = 412, SYS_PREAD64 = 180, SYS_PWRITE64 = 181, SYS_WRITEV = 146, SYS_SCHED_YIELD = 158, SYS_NANOSLEEP = 162,
+    SYS_LLSEEK = 140, SYS_PSELECT6 = 308, SYS_PSELECT6_TIME64 = 413, SYS_EPOLL_CREATE = 254, SYS_EPOLL_CTL = 255, SYS_EPOLL_WAIT = 256, SYS_EPOLL_PWAIT = 319, SYS_EPOLL_CREATE1 = 329, SYS_EPOLL_PWAIT2 = 441, SYS_EVENTFD = 323, SYS_EVENTFD2 = 328, SYS_SOCKETCALL = 102, SYS_SOCKET = 359, SYS_SOCKETPAIR = 360, SYS_BIND = 361, SYS_CONNECT = 362, SYS_LISTEN = 363, SYS_ACCEPT4 = 364, SYS_GETSOCKOPT = 365, SYS_SETSOCKOPT = 366, SYS_GETSOCKNAME = 367, SYS_GETPEERNAME = 368, SYS_SENDTO = 369, SYS_SENDMSG = 370, SYS_RECVFROM = 371, SYS_RECVMSG = 372, SYS_SHUTDOWN = 373, SYS_UTIMENSAT = 320, SYS_UTIMENSAT_TIME64 = 412, SYS_PREAD64 = 180, SYS_PWRITE64 = 181, SYS_WRITEV = 146, SYS_SCHED_YIELD = 158, SYS_NANOSLEEP = 162,
     SYS_RT_SIGACTION = 174, SYS_RT_SIGPROCMASK = 175, SYS_GETCWD = 183,
     SYS_UGETRLIMIT = 191, SYS_MMAP2 = 192, SYS_STAT64 = 195, SYS_FSTAT64 = 197,
     SYS_GETUID32 = 199, SYS_GETGID32 = 200, SYS_GETEUID32 = 201, SYS_GETEGID32 = 202,
@@ -137,6 +138,11 @@ static int32_t sys_write(int fd, uint32_t tampon, uint32_t taille) {
         return (int32_t)taille;
     }
     if (o->type == OBJ_PERIPH) return (int32_t)taille;        /* tout est jete */
+    if (o->type == OBJ_COMPTEUR) {
+        if (taille < 8) return -EINVAL;
+        return compteur_ecrire(o->compteur, *(uint64_t *)tampon, o->drapeaux & O_NONBLOCK);
+    }
+    if (o->type == OBJ_VEILLE) return -EINVAL;
     if (o->type == OBJ_PRISE) {
         uint32_t iov[2] = { tampon, taille };
         return envoyer(fd, (uint32_t)iov, 1, 0, 0, 0);
@@ -180,6 +186,14 @@ static int32_t sys_read(int fd, uint32_t tampon, uint32_t taille) {
     if (o->type == OBJ_CONSOLE) return terminal_lire((char *)tampon, taille, o->drapeaux & O_NONBLOCK);
     if (o->type == OBJ_TUBE) return tube_lire(o->tube, (uint8_t *)tampon, taille, o->drapeaux & O_NONBLOCK);
     if (o->type == OBJ_PERIPH) return peripherique_lire(o, tampon, taille);
+    if (o->type == OBJ_COMPTEUR) {
+        if (taille < 8) return -EINVAL;
+        uint64_t v;
+        int n = compteur_lire(o->compteur, &v, o->drapeaux & O_NONBLOCK);
+        if (n > 0) *(uint64_t *)tampon = v;
+        return n;
+    }
+    if (o->type == OBJ_VEILLE) return -EINVAL;
     if (o->type == OBJ_PRISE) {
         uint32_t iov[2] = { tampon, taille };
         return recevoir(fd, (uint32_t)iov, 1, 0, 0, 0, 0);
@@ -582,31 +596,49 @@ static int32_t sys_ioctl(int fd, uint32_t commande, uint32_t arg) {
 static uint16_t etat_poll(int fd, uint16_t demande) {
     struct objet *o = descripteur(fd);
     if (!o) return POLLNVAL;
-    uint16_t pret = 0;
-    if (o->type == OBJ_CONSOLE) {
-        if (terminal_lecture_prete()) pret |= POLLIN;
-        pret |= POLLOUT;
-    } else if (o->type == OBJ_PRISE) {
-        pret = prise_etat_poll(o->prise);
-    } else if (o->type == OBJ_TUBE) {
-        struct tube *t = o->tube;
-        if ((o->drapeaux & O_ACCMODE) == 0) {
-            if (t->taille) pret |= POLLIN;
-            if (!t->ecrivains) pret |= POLLHUP;
-        } else {
-            if (t->taille < TUBE_TAILLE) pret |= POLLOUT;
-            if (!t->lecteurs) pret |= POLLERR;
-        }
-    } else {
-        pret |= POLLIN | POLLOUT;
+    return objet_etat(o) & (demande | POLLERR | POLLHUP | POLLNVAL);
+}
+
+/* ppoll, pselect6, epoll_pwait : un masque de signaux le temps de l'attente.
+ * Meme mecanisme que sigsuspend : si un signal interrompt, le masque d'origine
+ * revient apres son gestionnaire. */
+static int masque_temporaire(uint32_t masque_u, uint32_t taille) {
+    if (!masque_u) return 0;
+    if (taille != 8) return -EINVAL;
+    if (!memoire_ok(masque_u, 8)) return -EFAULT;
+    struct masque_thread *m = tache_masque();
+    m->masque_sauve = m->bloques;
+    m->suspendu = 1;
+    m->bloques = *(uint64_t *)masque_u & ~((1ull << 8) | (1ull << 18));   /* SIGKILL, SIGSTOP */
+    return 1;
+}
+
+static int32_t masque_rendre(int applique, int32_t res) {
+    if (applique > 0 && res != -EINTR) {
+        struct masque_thread *m = tache_masque();
+        m->bloques = m->masque_sauve;
+        m->suspendu = 0;
     }
-    return pret & (demande | POLLERR | POLLHUP | POLLNVAL);
+    return res;
+}
+
+/* Attendre encore ? 1 = continuer, 0 = delai fini, -EINTR = signal */
+static int32_t attendre_encore(int delai_ms, uint32_t fin) {
+    if (delai_ms == 0) return 0;
+    if (delai_ms > 0 && (int32_t)(horloge_ticks() - fin) >= 0) return 0;
+    if (signal_interrompt()) return -EINTR;
+    tache_dormir(10);
+    return 1;
+}
+
+static uint32_t fin_delai(int delai_ms) {
+    return horloge_ticks() + (uint32_t)(delai_ms > 0 ? (delai_ms + 9) / 10 : 0);
 }
 
 /* poll : struct pollfd { int fd; short events; short revents; } ; delai en ms (-1 = infini) */
 static int32_t sys_poll(uint32_t fds, uint32_t nombre, int delai) {
     if (nombre > FD_MAX * 4 || !memoire_ok(fds, nombre * 8)) return -EFAULT;
-    uint32_t fin = horloge_ticks() + (uint32_t)(delai > 0 ? (delai + 9) / 10 : 0);
+    uint32_t fin = fin_delai(delai);
     for (;;) {
         int prets = 0;
         for (uint32_t i = 0; i < nombre; i++) {
@@ -615,11 +647,131 @@ static int32_t sys_poll(uint32_t fds, uint32_t nombre, int delai) {
             ev[1] = e[0] < 0 ? 0 : etat_poll(e[0], ev[0]);
             if (ev[1]) prets++;
         }
-        if (prets || delai == 0) return prets;
-        if (delai > 0 && (int32_t)(horloge_ticks() - fin) >= 0) return 0;
-        if (signal_interrompt()) return -EINTR;
-        tache_dormir(10);
+        if (prets) return prets;
+        int32_t encore = attendre_encore(delai, fin);
+        if (encore <= 0) return encore;
     }
+}
+
+/* select : trois ensembles de bits (lire, ecrire, exceptions) de n descripteurs */
+static int32_t sys_select(int n, uint32_t lire, uint32_t ecrire, uint32_t excep, int delai) {
+    if (n < 0) return -EINVAL;
+    if (n > FD_MAX) n = FD_MAX;
+    uint32_t octets = (uint32_t)(n + 31) / 32 * 4;
+    if ((lire && !memoire_ok(lire, octets)) || (ecrire && !memoire_ok(ecrire, octets)) ||
+        (excep && !memoire_ok(excep, octets))) return -EFAULT;
+    uint32_t voulu_l[FD_MAX / 32] = { 0 }, voulu_e[FD_MAX / 32] = { 0 };
+    for (uint32_t i = 0; i < octets / 4; i++) {
+        if (lire) voulu_l[i] = ((uint32_t *)lire)[i];
+        if (ecrire) voulu_e[i] = ((uint32_t *)ecrire)[i];
+    }
+    for (int fd = 0; fd < n; fd++)
+        if (((voulu_l[fd / 32] | voulu_e[fd / 32]) >> (fd % 32) & 1) && !descripteur(fd)) return -EBADF;
+    uint32_t fin = fin_delai(delai);
+    for (;;) {
+        uint32_t pret_l[FD_MAX / 32] = { 0 }, pret_e[FD_MAX / 32] = { 0 };
+        int total = 0;
+        for (int fd = 0; fd < n; fd++) {
+            uint32_t bit = 1u << (fd % 32);
+            if (!((voulu_l[fd / 32] | voulu_e[fd / 32]) & bit)) continue;
+            uint16_t etat = objet_etat(descripteur(fd));
+            if ((voulu_l[fd / 32] & bit) && (etat & (POLLIN | POLLHUP | POLLERR))) { pret_l[fd / 32] |= bit; total++; }
+            if ((voulu_e[fd / 32] & bit) && (etat & (POLLOUT | POLLERR))) { pret_e[fd / 32] |= bit; total++; }
+        }
+        int32_t encore = total ? 0 : attendre_encore(delai, fin);
+        if (encore < 0) return encore;
+        if (total || encore == 0) {
+            for (uint32_t i = 0; i < octets / 4; i++) {
+                if (lire) ((uint32_t *)lire)[i] = pret_l[i];
+                if (ecrire) ((uint32_t *)ecrire)[i] = pret_e[i];
+                if (excep) ((uint32_t *)excep)[i] = 0;
+            }
+            return total;
+        }
+    }
+}
+
+/* ---------- epoll et eventfd ---------- */
+
+#define EPOLL_CLOEXEC  02000000
+#define EFD_SEMAPHORE  1
+#define EFD_NONBLOCK   04000
+#define EFD_CLOEXEC    02000000
+
+static int32_t sys_epoll_create(int drapeaux) {
+    if (drapeaux & ~EPOLL_CLOEXEC) return -EINVAL;
+    struct objet *o = objet_nouveau(OBJ_VEILLE, 2);
+    if (!o) return -ENOMEM;
+    o->veille = veille_creer();
+    if (!o->veille) { kfree(o); return -ENOMEM; }
+    int fd = installer(o, 0, drapeaux & EPOLL_CLOEXEC);
+    if (fd < 0) objet_lacher(o);
+    return fd;
+}
+
+/* struct epoll_event i386 (12 octets, sans trou) : uint32 events ; uint64 data */
+static int32_t sys_epoll_ctl(int epfd, int op, int fd, uint32_t evenement) {
+    struct objet *e = descripteur(epfd), *o = descripteur(fd);
+    if (!e || !o) return -EBADF;
+    if (e->type != OBJ_VEILLE) return -EINVAL;
+    if (o->type == OBJ_FICHIER || o->type == OBJ_PERIPH) return -EPERM;   /* comme Linux : jamais en attente */
+    uint32_t quoi = 0;
+    uint64_t donnee = 0;
+    if (op != 2) {
+        if (!memoire_ok(evenement, 12)) return -EFAULT;
+        quoi = *(uint32_t *)evenement;
+        donnee = *(uint64_t *)(evenement + 4);
+    }
+    switch (op) {
+    case 1:  return veille_ajouter(e->veille, fd, o, quoi, donnee);
+    case 2:  return veille_retirer(e->veille, fd, o);
+    case 3:  return veille_modifier(e->veille, fd, o, quoi, donnee);
+    default: return -EINVAL;
+    }
+}
+
+static int32_t sys_epoll_wait(int epfd, uint32_t evenements, int max, int delai) {
+    struct objet *e = descripteur(epfd);
+    if (!e) return -EBADF;
+    if (e->type != OBJ_VEILLE || max <= 0 || max > 1024) return -EINVAL;
+    if (!memoire_ok(evenements, (uint32_t)max * 12)) return -EFAULT;
+    struct evenement prets[64];
+    if (max > 64) max = 64;
+    uint32_t fin = fin_delai(delai);
+    for (;;) {
+        int n = veille_recolter(e->veille, prets, max);
+        if (n) {
+            for (int i = 0; i < n; i++) {
+                *(uint32_t *)(evenements + (uint32_t)i * 12) = prets[i].quoi;
+                *(uint64_t *)(evenements + (uint32_t)i * 12 + 4) = prets[i].donnee;
+            }
+            return n;
+        }
+        int32_t encore = attendre_encore(delai, fin);
+        if (encore <= 0) return encore;
+    }
+}
+
+static int32_t sys_eventfd(uint32_t depart, int drapeaux) {
+    if (drapeaux & ~(EFD_SEMAPHORE | EFD_NONBLOCK | EFD_CLOEXEC)) return -EINVAL;
+    struct objet *o = objet_nouveau(OBJ_COMPTEUR, 2 | (drapeaux & EFD_NONBLOCK));
+    if (!o) return -ENOMEM;
+    o->compteur = compteur_creer(depart, drapeaux & EFD_SEMAPHORE);
+    if (!o->compteur) { kfree(o); return -ENOMEM; }
+    int fd = installer(o, 0, drapeaux & EFD_CLOEXEC);
+    if (fd < 0) objet_lacher(o);
+    return fd;
+}
+
+/* delai en ms depuis une struct timespec du programme (32 ou 64 bits) ; NULL = -1 (infini) */
+static int delai_timespec(uint32_t t, int en_64bits) {
+    if (!t) return -1;
+    if (!memoire_ok(t, en_64bits ? 16 : 8)) return -1;
+    int64_t sec = en_64bits ? ((int64_t *)t)[0] : ((int32_t *)t)[0];
+    uint32_t ns = (uint32_t)(en_64bits ? ((int64_t *)t)[1] : ((int32_t *)t)[1]);   /* 0..999999999 */
+    if (sec < 0) return 0;
+    if (sec > 2000000) return 0x7FFFFFFF;      /* plus de 23 jours : autant dire jamais */
+    return (int)sec * 1000 + (int)((ns + 999999u) / 1000000u);   /* divisions 32 bits seulement */
 }
 
 static int32_t sys_setpgid(int pid, int pgid) {
@@ -1570,15 +1722,40 @@ uint32_t appel_systeme(struct registres *r) {
         break;
     case SYS_POLL:          res = sys_poll(b, c, (int)d); break;
     case SYS_PPOLL:
-    case SYS_PPOLL64: {                        /* delai : struct timespec (32 ou 64 bits) */
-        int ms = -1;
-        if (d && memoire_ok(d, r->eax == SYS_PPOLL ? 8 : 16)) {
-            if (r->eax == SYS_PPOLL) ms = ((int32_t *)d)[0] * 1000 + ((int32_t *)d)[1] / 1000000;
-            else ms = (int32_t)((int64_t *)d)[0] * 1000 + (int32_t)((int64_t *)d)[1] / 1000000;
-        }
-        res = sys_poll(b, c, ms);
+    case SYS_PPOLL64: {                        /* delai : struct timespec (32 ou 64 bits), masque */
+        int m = masque_temporaire(s, di);
+        if (m < 0) { res = m; break; }
+        res = masque_rendre(m, sys_poll(b, c, delai_timespec(d, numero == SYS_PPOLL64)));
         break;
     }
+    case SYS_NEWSELECT: {                      /* delai : struct timeval */
+        int ms = -1;
+        if (di && memoire_ok(di, 8)) ms = ((int32_t *)di)[0] * 1000 + (((int32_t *)di)[1] + 999) / 1000;
+        res = sys_select((int)b, c, d, s, ms);
+        break;
+    }
+    case SYS_PSELECT6:
+    case SYS_PSELECT6_TIME64: {                /* 6e argument : { sigset_t *masque ; size_t taille } */
+        int m = 0;
+        if (r->ebp && memoire_ok(r->ebp, 8)) m = masque_temporaire(((uint32_t *)r->ebp)[0], ((uint32_t *)r->ebp)[1]);
+        if (m < 0) { res = m; break; }
+        res = masque_rendre(m, sys_select((int)b, c, d, s, delai_timespec(di, numero == SYS_PSELECT6_TIME64)));
+        break;
+    }
+    case SYS_EPOLL_CREATE:  res = (int)b > 0 ? sys_epoll_create(0) : -EINVAL; break;
+    case SYS_EPOLL_CREATE1: res = sys_epoll_create((int)b); break;
+    case SYS_EPOLL_CTL:     res = sys_epoll_ctl((int)b, (int)c, (int)d, s); break;
+    case SYS_EPOLL_WAIT:    res = sys_epoll_wait((int)b, c, (int)d, (int)s); break;
+    case SYS_EPOLL_PWAIT:
+    case SYS_EPOLL_PWAIT2: {
+        int m = masque_temporaire(di, r->ebp);
+        if (m < 0) { res = m; break; }
+        int ms = numero == SYS_EPOLL_PWAIT ? (int)s : delai_timespec(s, 1);
+        res = masque_rendre(m, sys_epoll_wait((int)b, c, (int)d, ms));
+        break;
+    }
+    case SYS_EVENTFD:       res = sys_eventfd(b, 0); break;
+    case SYS_EVENTFD2:      res = sys_eventfd(b, (int)c); break;
     case SYS_SET_ROBUST_LIST: res = 0; break;
     case SYS_READLINK:
     case SYS_READLINKAT:    res = -ENOENT; break;

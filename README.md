@@ -31,7 +31,7 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.16 (sockets Unix et passage de descripteurs)
+## État actuel : v0.17 (poll, select, epoll et eventfd)
 
 Un programme C ordinaire compilé pour Linux avec `gcc -m32 -static` (glibc) démarre et tourne sur LexCore sans aucune modification : `printf`, `malloc`, `fopen`, `fscanf`, virgule flottante, etc. Ils peuvent aussi lancer d'autres programmes avec `fork`, `execve` et `waitpid` : `lsh`, un mini-shell Linux ordinaire, tourne sur LexCore. Et ils peuvent créer, écrire, renommer et supprimer des fichiers et des dossiers : le disque ext2 reste parfaitement sain aux yeux de `e2fsck`, l'outil officiel de Linux. Voir `linux/`.
 
@@ -46,6 +46,19 @@ MONDE WINDOWS: LES .EXE ROULENT DIRECTEMENT SUR LEXCORE, SANS REDEMARRER.
 ~ # seq 1 1000 | grep 7 | wc -l
 271
 ```
+
+**Attendre plusieurs choses à la fois** : les boucles d'événements (celle de Wine comme celles de presque tous les serveurs) reposent là-dessus.
+- `poll`, `ppoll`, `select`, `pselect6` (avec le masque de signaux posé seulement pendant l'attente, comme Linux) ;
+- **`epoll`** (`epoll_create1`, `epoll_ctl`, `epoll_wait`, `epoll_pwait`) : par niveau, **`EPOLLET`** (déclenché par front) et `EPOLLONESHOT`. Chaque objet (tube, socket, eventfd, console) compte ses fronts dans les deux sens : des données arrivent (`EPOLLIN`), de la place revient (`EPOLLOUT`). Une nouvelle arrivée est un nouveau front même s'il restait des octets non lus, et lire ne crée pas de front `EPOLLIN`, exactement comme Linux. Un `close` retire le descripteur de tous les epoll ; un epoll peut en surveiller un autre ;
+- **`eventfd`** (compteur, mode sémaphore, sans attente).
+
+```
+  [ok]    EPOLLET : un seul rapport par front, meme s'il reste des donnees
+  [ok]    EPOLLET : nouvelle donnee = nouveau front ; tout lu jusqu'a EAGAIN = silence
+  [ok]    EPOLLOUT + EPOLLET : un front au debut, puis quand le lecteur fait de la place
+```
+
+Limites honnêtes : les attentes se réveillent toutes les 10 ms pour regarder (pas encore de file d'attente qui réveille exactement au bon moment) ; pas encore de `timerfd` ni de `signalfd`.
 
 **Les sockets Unix fonctionnent** (`AF_UNIX`), le moyen par lequel wineserver parle aux programmes Wine :
 - `socketpair`, et un vrai serveur : `bind` (un chemin dans `/tmp`, ou un nom abstrait), `listen`, `accept4`, `connect`, entre deux processus ;
@@ -152,6 +165,7 @@ code=130
 | `src/temps.c` | Heure réelle (horloge CMOS du PC) pour dater les fichiers | ✅ |
 | `src/entree.c` | Touches du clavier et du port série | ✅ |
 | `src/shell.c` | `lexsh` : `aide`, `ls`, `cat`, `taches`, `mem`, `disque`, `clavier`, `trace` | ✅ |
+| `src/veille.c` | `epoll` (niveau, `EPOLLET`, `EPOLLONESHOT`) et `eventfd` | ✅ |
 | `src/prises.c` | Sockets Unix : connexions, messages, descripteurs en vol (`SCM_RIGHTS`) | ✅ |
 | `src/partage.c` | Mémoire partagée (`MAP_SHARED`) : pages communes entre processus, réécriture dans le fichier | ✅ |
 | `src/journal.c` | Journal des appels système (`trace`) : appels inconnus, options manquantes, ou tout | ✅ |
@@ -191,7 +205,7 @@ Depuis Windows (PowerShell) :
 7. 🟡 Portail LexOS, monde Windows (voir [Architecture du Portail](#architecture-du-portail)) :
    - étape 0 ✅ vision au clair ;
    - étape 1 ✅ premier `.exe` natif (chargeur PE, kernel32 minimal : 4 fonctions) ;
-   - étape 2 : un côté Linux assez fort pour Wine — a. bibliothèques dynamiques ✅ ; b. threads (`clone`, `futex`, TLS) ✅ ; c. mémoire partagée ✅, journal `trace` ✅, sockets Unix avec `SCM_RIGHTS` ✅, puis `poll`/`select`/`epoll`, minuteries, `MAP_FIXED` bas ; d. ce que `strace` montre en lançant Wine ;
+   - étape 2 : un côté Linux assez fort pour Wine — a. bibliothèques dynamiques ✅ ; b. threads (`clone`, `futex`, TLS) ✅ ; c. mémoire partagée ✅, journal `trace` ✅, sockets Unix avec `SCM_RIGHTS` ✅, `poll`/`select`/`epoll`/`eventfd` ✅, puis minuteries et `MAP_FIXED` bas ; d. ce que `strace` montre en lançant Wine ;
    - étape 3 : Wine en mode console, branché au Portail ;
    - étape 4 : graphisme (framebuffer, serveur d'affichage), le Bloc-notes de Wine ;
    - étape 5 : vers les jeux (64 bits, souris, son, réseau, Vulkan, DXVK), à discuter avant de commencer.
