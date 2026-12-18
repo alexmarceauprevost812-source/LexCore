@@ -7,3 +7,7 @@
 #include "interruptions.h"
 
 uint32_t appel_systeme(struct registres *r);
+
+/* Utilises par le monde Windows (portail.c) */
+int     appels_memoire_ok(uint32_t adresse, uint32_t taille);
+int32_t appels_ecrire(int fd, uint32_t tampon, uint32_t taille);

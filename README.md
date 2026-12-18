@@ -2,9 +2,36 @@
 
 **Le cœur de LexOS** : un noyau écrit à partir de zéro, en C et en assembleur x86.
 
-LexCore doit à terme se placer au centre de LexOS, entre le côté libre (programmes Linux) et le côté Windows, accessible par le Portail LexOS.
+LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes Linux *et* les programmes Windows, directement, sans redémarrer et sans machine virtuelle. Le **Portail LexOS** est une pièce du noyau : il regarde chaque programme lancé et l'envoie au bon monde.
 
-## État actuel : v0.11 (clavier québécois, accents partout)
+## Architecture du Portail
+
+```
+                 lexcore> programme            (lexsh, sh, execve...)
+                              |
+                    +---------v----------+
+                    |  Portail (noyau)   |   lit les premiers octets du fichier
+                    +----+----------+----+
+          0x7F "ELF"     |          |     "MZ" ... "PE\0\0"
+                +--------v---+  +---v-------------+
+                | monde Linux|  | monde Windows   |
+                | int 0x80   |  | int 0x81        |
+                | appels     |  | kernel32 recree |
+                | Linux i386 |  | par LexCore     |
+                +--------+---+  +---+-------------+
+                         |          |
+                    +----v----------v----+
+                    |  LexCore : memoire, taches, disque ext2,
+                    |  terminal, signaux, clavier           |
+                    +--------------------------------------+
+```
+
+- **Monde Linux** : les programmes ELF 32 bits (glibc statique, BusyBox) parlent au noyau par `int 0x80`, avec les numéros d'appels de Linux.
+- **Monde Windows** : les `.exe` (format PE 32 bits) sont chargés par `src/portail.c`. Leurs appels à `kernel32.dll` arrivent sur des petits « ponts » qui entrent dans le noyau par `int 0x81`. Aujourd'hui, LexCore recrée lui-même quelques fonctions de kernel32, sans aucun code de Microsoft. Plus tard, Wine (un programme Linux) prendra le relais pour des milliers d'applications : le Portail lui enverra les `.exe` automatiquement.
+- **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
+- **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
+
+## État actuel : v0.12 (premier .exe Windows natif : le Portail est à la racine)
 
 Un programme C ordinaire compilé pour Linux avec `gcc -m32 -static` (glibc) démarre et tourne sur LexCore sans aucune modification : `printf`, `malloc`, `fopen`, `fscanf`, virgule flottante, etc. Ils peuvent aussi lancer d'autres programmes avec `fork`, `execve` et `waitpid` : `lsh`, un mini-shell Linux ordinaire, tourne sur LexCore. Et ils peuvent créer, écrire, renommer et supprimer des fichiers et des dossiers : le disque ext2 reste parfaitement sain aux yeux de `e2fsck`, l'outil officiel de Linux. Voir `linux/`.
 
@@ -13,10 +40,22 @@ Et surtout, **le vrai BusyBox** (le paquet officiel Debian i386, sans aucune mod
 ```
 lexcore> sh -i
 ~ # cat /lexos/portail.txt | grep -i windows | tr a-z A-Z
-COTE WINDOWS: LE VRAI WINDOWS, VIA LE GESTIONNAIRE DE DEMARRAGE OFFICIEL
+  - PE  (COMMENCE PAR "MZ")        -> MONDE WINDOWS
+MONDE WINDOWS: LES .EXE ROULENT DIRECTEMENT SUR LEXCORE, SANS REDEMARRER.
+               ENSUITE    : WINE, POUR DES MILLIERS D'APPLICATIONS WINDOWS.
 ~ # seq 1 1000 | grep 7 | wc -l
 271
 ```
+
+**Le premier programme Windows roule directement sur LexCore.** `bonjour.exe` est un vrai `.exe` (format PE 32 bits, compilé par mingw-w64, il roule aussi tel quel sur Windows). Le Portail le reconnaît à son en-tête `MZ`, le charge (sections, relocations, importations) et relie ses appels à `kernel32.dll` à des fonctions recréées par LexCore. Il se lance depuis `lexsh` ou depuis le shell Linux de BusyBox, comme n'importe quel programme :
+
+```
+lexcore> bonjour.exe un "deux trois"
+Bonjour de Windows sur LexCore
+Ligne de commande : bonjour.exe un "deux trois"
+```
+
+Ce qui existe vraiment aujourd'hui, côté Windows : 4 fonctions de kernel32 (`GetStdHandle`, `WriteFile`, `ExitProcess`, `GetCommandLineA`), des `.exe` 32 bits en mode console, sans la bibliothèque C de Windows. Un `.exe` qui demande une fonction absente est refusé avec un message clair (`Portail : KERNEL32.dll!X n'existe pas encore dans LexCore`). Le chemin vers les vraies applications passe par Wine (étapes 2 et 3).
 
 Le clavier parle français : disposition **canadienne-française (Québec)** par défaut, **AZERTY** ou **américaine** au choix (`clavier fr`, gardé sur le disque dans `/etc/clavier`). Touches mortes (`^` `¨` `` ` `` `´` `¸`), AltGr (`@` `\` `§` `€`…), Verr. Maj. Les caractères voyagent en **UTF-8**, comme sous Linux, et l'écran VGA les affiche.
 
@@ -52,6 +91,7 @@ code=130
 | `src/temps.c` | Heure réelle (horloge CMOS du PC) pour dater les fichiers | ✅ |
 | `src/entree.c` | Touches du clavier et du port série | ✅ |
 | `src/shell.c` | `lexsh` : `aide`, `ls`, `cat`, `taches`, `mem`, `disque` | ✅ |
+| `src/portail.c` | **Portail, monde Windows** : chargeur PE 32 bits (sections, relocations, importations), ponts `int 0x81`, kernel32 minimal | 🟡 |
 | `src/processus.c` | Chargeur ELF, pile de démarrage Linux (argc, argv, envp, auxv), anneau 3 | ✅ |
 | `src/appels.c` | **Couche de compatibilité Linux** : ~100 appels système i386 (`fork`/`clone`, `execve`, `waitpid`/`wait4`, `pipe`, `dup2`, `fcntl`, `chdir`, `open`/`write`/`unlink`/`mkdir`/`rename`/`getdents64`, `brk`, `mmap2`, TLS, `uname`, `stat64`, horloge…) | ✅ |
 | `programmes/` | Programmes LexCore d'essai : `bonjour`, `compte`, `crash` | ✅ |
@@ -84,5 +124,11 @@ Depuis Windows (PowerShell) :
 4. ✅ Disque et système de fichiers (ATA + ext2 en lecture et écriture, shell)
 5. ✅ Programmes en mode utilisateur, appels système (les programmes de `programmes/` tournent aussi tels quels sous Linux)
 6. 🟡 Couche de compatibilité Linux : programmes statiques glibc ✅, `fork`/`execve`/`waitpid` ✅, écriture sur disque ✅, tubes et dossier courant ✅, BusyBox ✅, terminal et signaux ✅, clavier français ✅ ; à venir : minuteries (`alarm`), bibliothèques dynamiques, threads
-7. ⬜ Intégration au Portail LexOS (côté Windows via Proton/Wine, dual-boot avec Secure Boot)
+7. 🟡 Portail LexOS, monde Windows (voir [Architecture du Portail](#architecture-du-portail)) :
+   - étape 0 ✅ vision au clair ;
+   - étape 1 ✅ premier `.exe` natif (chargeur PE, kernel32 minimal : 4 fonctions) ;
+   - étape 2 : un côté Linux assez fort pour Wine (bibliothèques dynamiques, threads, `poll`/`epoll`, sockets Unix, mémoire partagée) ;
+   - étape 3 : Wine en mode console, branché au Portail ;
+   - étape 4 : graphisme (framebuffer, serveur d'affichage), le Bloc-notes de Wine ;
+   - étape 5 : vers les jeux (64 bits, souris, son, réseau, Vulkan, DXVK), à discuter avant de commencer.
 8. ⬜ Habillage LexOS-pro

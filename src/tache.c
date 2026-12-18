@@ -418,7 +418,8 @@ void tache_lister(void) {
     struct tache *t = courante;
     do {
         kprintf("  #%u %s (%s%s)%s\n", t->id, t->nom, noms_etats[t->etat],
-                t->utilisateur ? ", programme" : "", t == courante ? " <- en cours" : "");
+                !t->utilisateur ? "" : t->proc && t->proc->monde ? ", programme Windows" : ", programme Linux",
+                t == courante ? " <- en cours" : "");
         t = t->suivante;
     } while (t != courante);
     irq_restaurer(f);

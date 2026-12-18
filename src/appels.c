@@ -134,6 +134,10 @@ static int32_t sys_write(int fd, uint32_t tampon, uint32_t taille) {
     return n;
 }
 
+/* Pour le monde Windows (portail.c) */
+int appels_memoire_ok(uint32_t adresse, uint32_t taille) { return memoire_ok(adresse, taille); }
+int32_t appels_ecrire(int fd, uint32_t tampon, uint32_t taille) { return sys_write(fd, tampon, taille); }
+
 static int32_t sys_writev(int fd, uint32_t iov, int nombre) {
     if (nombre < 0 || nombre > 1024 || !memoire_ok(iov, (uint32_t)nombre * 8)) return -EINVAL;
     int32_t total = 0;
@@ -673,6 +677,8 @@ static int32_t sys_execve(struct registres *r, uint32_t chemin_u, uint32_t argv_
         return e == -1 ? -ENOENT : e == -4 ? -ENOMEM : -ENOEXEC;
     }
     tache_remplacer(chemin, &c, r);            /* plus de retour vers l'ancien programme */
+    tache_processus()->monde = c.monde;        /* le Portail a peut-etre change de monde */
+    tache_processus()->ligne_commande = c.ligne_commande;
     kfree(zone);
     return 0;
 }

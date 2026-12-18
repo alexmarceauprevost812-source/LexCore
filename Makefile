@@ -52,11 +52,38 @@ $(BUSYBOX):
 	dpkg-deb --fsys-tarfile externe/$(BUSYBOX_DEB) | tar -xO ./usr/bin/busybox > $@
 	chmod +x $@
 
-$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX)
+# Monde Windows : de vrais .exe (PE 32 bits) compiles par mingw-w64.
+# On prend le mingw du systeme s'il est installe, sinon les paquets officiels
+# Debian (verifies par leur empreinte) sont extraits dans externe/, sans sudo.
+MINGW_PAQUETS := \
+  b/binutils-mingw-w64/binutils-mingw-w64-i686_2.44-3+12+b1_amd64.deb:a8b90b43c53371e436e804a2335bfef77824dbd3d40c74e01acbed04ad333310 \
+  g/gcc-mingw-w64/gcc-mingw-w64-i686-win32_14.2.0-19+27+b1_amd64.deb:918cc18b87ccaa197a2abf53d00382cb48779a99ea5c9c10413099d92a4dfa1f \
+  g/gcc-mingw-w64/gcc-mingw-w64-base_14.2.0-19+27+b1_amd64.deb:8d2c64b886ab4a435a78ddc4cd3b510f149b65fbd6be8472e8f460627562718a \
+  m/mingw-w64/mingw-w64-i686-dev_12.0.0-5_all.deb:ddd5f65c29014ae67b89df146a8016f38056a9d8eadbccd17cae4c00ccd01528 \
+  m/mingw-w64/mingw-w64-common_12.0.0-5_all.deb:97dce5d0d8aff1cade4786ad4ef5078345477a598829afcac2e7f2fbc5399990
+MINGW_EXTRAIT := externe/mingw/usr/bin/i686-w64-mingw32-gcc-win32
+MINGW_CC      := $(or $(shell command -v i686-w64-mingw32-gcc 2>/dev/null),$(MINGW_EXTRAIT))
+WINDOWS_SRC   := $(wildcard windows/*.c)
+WINDOWS       := $(patsubst windows/%.c,build/windows/%.exe,$(WINDOWS_SRC))
+
+$(MINGW_EXTRAIT):
+	@mkdir -p externe/mingw-debs externe/mingw
+	for p in $(MINGW_PAQUETS); do \
+	  chemin=$${p%%:*}; sha=$${p##*:}; deb=externe/mingw-debs/$${chemin##*/}; \
+	  [ -f $$deb ] || curl -sfL -o $$deb https://deb.debian.org/debian/pool/main/$$chemin; \
+	  echo "$$sha  $$deb" | sha256sum -c --quiet && dpkg-deb -x $$deb externe/mingw || exit 1; \
+	done
+
+build/windows/%.exe: windows/%.c $(if $(findstring externe/,$(MINGW_CC)),$(MINGW_EXTRAIT))
+	@mkdir -p build/windows
+	$(MINGW_CC) -O2 -Wall -Wextra -nostdlib -ffreestanding -e _debut -s $< -o $@ -lkernel32
+
+$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS)
 	@mkdir -p build
 	rm -rf build/racine && cp -r racine build/racine
 	mkdir -p build/racine/bin && cp $(PROGS) $(LINUX) build/racine/bin/
 	cp $(BUSYBOX) build/racine/bin/busybox
+	cp $(WINDOWS) build/racine/bin/
 	for outil in $$($(BUSYBOX) --list); do \
 	  [ -e build/racine/bin/$$outil ] || ln build/racine/bin/busybox build/racine/bin/$$outil; done
 	mkdir -p build/racine/essais && seq 1 10000 > build/racine/essais/grand.txt
@@ -84,8 +111,9 @@ run: all
 test: all
 	sh outils/clavier-serie.sh 16 \
 	   "sleep 30" "^C" \
+	   "bonjour.exe un \"deux trois\"" \
 	   "clavier" "clavier fr" "clavier ca" \
-	   "sh -i" "echo Ça marche : é è à ç ô ï É" "echo cafx\\0177é" \
+	   "sh -i" "bonjour.exe lance par BusyBox && echo code=\$$?" "echo Ça marche : é è à ç ô ï É" "echo cafx\\0177é" \
 	   "echo «Québec» | wc -c" "echo Bonjour de BusyBox sur \$$(uname -s)" \
 	   "cat /lexos/portail.txt | grep -i windows | tr a-z A-Z" "seq 1 1000 | grep 7 | wc -l" PAUSE=3 \
 	   "sleep 30" PAUSE=1 "^C" "echo code=\$$?" \

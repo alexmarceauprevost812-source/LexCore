@@ -2,6 +2,7 @@
  * Code de sortie 0 seulement si tout est exact. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 int main(int argc, char **argv) {
     (void)argc;
@@ -9,8 +10,11 @@ int main(int argc, char **argv) {
     FILE *f = fopen("/lexos/portail.txt", "r");
     if (!f) { perror("fopen"); return 1; }
     char ligne[256];
-    int lignes = 0;
-    while (fgets(ligne, sizeof ligne, f)) { printf("  | %s", ligne); lignes++; }
+    int lignes = 0, titre = 0;
+    while (fgets(ligne, sizeof ligne, f)) {
+        printf("  | %s", ligne);
+        if (lignes++ == 0) titre = strcmp(ligne, "Portail LexOS\n") == 0;
+    }
     fclose(f);
 
     /* 10 000 nombres, un par ligne : leur somme doit faire 50 005 000 */
@@ -25,5 +29,5 @@ int main(int argc, char **argv) {
            lignes, taille, somme, somme == 50005000 ? "(juste)" : "(FAUX)");
 
     if (fopen("/nexiste/pas", "r") != NULL) return 3;
-    return somme == 50005000 && taille == 48894 && lignes == 5 ? 0 : 4;
+    return somme == 50005000 && taille == 48894 && titre && lignes > 5 ? 0 : 4;
 }

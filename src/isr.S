@@ -21,8 +21,10 @@ ISR_SANS_ERREUR \n
 ISR_AVEC_ERREUR \n
 .endr
 
-.global isr128                     # int $0x80 : appels systeme
+.global isr128                     # int $0x80 : appels systeme (monde Linux)
 ISR_SANS_ERREUR 128
+.global isr129                     # int $0x81 : le Portail, monde Windows
+ISR_SANS_ERREUR 129
 
 isr_commun:
     pusha

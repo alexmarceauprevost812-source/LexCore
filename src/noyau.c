@@ -16,7 +16,7 @@
 #include "clavier.h"
 #include "entree.h"
 
-#define LEXCORE_VERSION "0.11"
+#define LEXCORE_VERSION "0.12"
 
 static int echecs;
 
@@ -319,6 +319,7 @@ static void essais_linux(void) {
     verifier(lancer_et_attendre("/bin/tubes") == 0, "Linux : tubes, dup2, fcntl, dossier courant (glibc)");
     verifier(lancer_et_attendre("/bin/signaux") == 0, "Linux : signaux (sigaction, kill, SIGPIPE, SIGSEGV, EINTR, SA_RESTART)");
     essais_clavier();
+    verifier(lancer_et_attendre("/bin/bonjour.exe") == 0, "Portail : un vrai .exe Windows roule sur LexCore (kernel32 recree)");
     essais_busybox();
     tache_dormir(30);
     lancer_et_attendre("/bin/famille");          /* deuxieme passage : rien ne doit fuir */

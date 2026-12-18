@@ -8,6 +8,7 @@
 #include "signaux.h"
 #include "terminal.h"
 #include "clavier.h"
+#include "portail.h"
 
 /* ---------- GDT : segments plats code/donnees noyau ---------- */
 struct gdt_entree { uint16_t lim_bas, base_bas; uint8_t base_mil, acces, gran, base_haut; } __attribute__((packed));
@@ -86,6 +87,7 @@ static struct idt_entree idt[256];
 static struct idt_ptr idtp;
 extern uint32_t isr_table[49];
 extern void isr128(void);
+extern void isr129(void);
 static gestionnaire_irq irqs[16];
 uint32_t (*ordonnanceur)(uint32_t esp);
 
@@ -103,6 +105,12 @@ void idt_init(void) {
     idt[0x80].selecteur = 0x08;
     idt[0x80].zero      = 0;
     idt[0x80].drapeaux  = 0xEE;
+    /* int $0x81 : la porte du monde Windows (les ponts de kernel32), aussi en anneau 3 */
+    idt[0x81].base_bas  = (uint32_t)isr129 & 0xFFFF;
+    idt[0x81].base_haut = ((uint32_t)isr129 >> 16) & 0xFFFF;
+    idt[0x81].selecteur = 0x08;
+    idt[0x81].zero      = 0;
+    idt[0x81].drapeaux  = 0xEE;
     idtp.limite = sizeof(idt) - 1;
     idtp.base   = (uint32_t)&idt;
     __asm__ volatile ("lidt %0" : : "m"(idtp));
@@ -144,6 +152,7 @@ static int signal_de_faute(uint32_t numero) {
 
 static uint32_t isr_traiter(struct registres *r) {
     if (r->numero == 0x80) return appel_systeme(r);
+    if (r->numero == 0x81) return portail_appel(r);
 
     if (r->numero < 32 && (r->cs & 3) == 3) {
         int sig = signal_de_faute(r->numero);

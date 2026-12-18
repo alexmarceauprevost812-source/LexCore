@@ -1,5 +1,12 @@
 Portail LexOS
 =============
-Cote libre  : LexCore + programmes Linux (a venir : couche de compatibilite)
-Cote Windows: le vrai Windows, via le gestionnaire de demarrage officiel
-              (Secure Boot actif, pour les jeux avec anti-triche)
+Un seul noyau, deux mondes, a la racine.
+
+Quand on lance un programme, LexCore regarde son format :
+  - ELF (commence par 0x7F "ELF")  -> monde Linux
+  - PE  (commence par "MZ")        -> monde Windows
+
+Monde Linux  : les programmes Linux 32 bits roulent tels quels (glibc, BusyBox).
+Monde Windows: les .exe roulent directement sur LexCore, sans redemarrer.
+               Aujourd'hui : un chargeur PE et un kernel32 minimal ecrits pour LexCore.
+               Ensuite    : Wine, pour des milliers d'applications Windows.

@@ -8,6 +8,7 @@
 #include "memoire.h"
 #include "tache.h"
 #include "interruptions.h"
+#include "portail.h"
 
 #define ELF_MAGIE    0x464C457F                 /* "\x7FELF" */
 #define ELF_32BITS   1
@@ -95,6 +96,13 @@ int processus_charger(const char *chemin, char *const argv[], char *const envp[]
     uint8_t *image = kmalloc(f.taille);
     if (!image) return -4;
     if (fs_lire(&f, 0, image, f.taille) != (int)f.taille) { kfree(image); return -1; }
+
+    /* Le Portail : un .exe Windows part vers le monde Windows */
+    if (portail_est_windows(image, f.taille)) {
+        int r = portail_charger(chemin, image, f.taille, argv, res);
+        kfree(image);
+        return r;
+    }
 
     struct elf_entete *e = (struct elf_entete *)image;
     if (e->magie != ELF_MAGIE || e->classe != ELF_32BITS || e->ordre != ELF_PETIT ||
@@ -186,6 +194,8 @@ int processus_charger(const char *chemin, char *const argv[], char *const envp[]
     if (erreur) { pages_detruire_espace(rep); return erreur; }
 
     res->repertoire = rep;
+    res->monde = MONDE_LINUX;
+    res->ligne_commande = 0;
     res->pile = esp;
     res->brk = (fin_programme + TAILLE_PAGE - 1) & ~(TAILLE_PAGE - 1);
     return 0;
@@ -213,6 +223,8 @@ int processus_lancer(const char *chemin, char *const argv[]) {
     for (int i = 0; i < 3; i++) proc->fds[i] = i ? objet_prendre(console) : console;
     proc->cwd[0] = '/';
     processus_reinitialiser_memoire(proc, c.brk);
+    proc->monde = c.monde;
+    proc->ligne_commande = c.ligne_commande;
 
     proc->pgid = proc->sid = tache_prochain_id();     /* chef de son groupe et de sa session */
     int id = tache_creer_utilisateur(chemin, c.repertoire, c.entree, c.pile, proc);
@@ -223,9 +235,10 @@ int processus_lancer(const char *chemin, char *const argv[]) {
 const char *processus_erreur(int code) {
     switch (code) {
     case -1: return "fichier introuvable";
-    case -2: return "pas un programme ELF i386";
+    case -2: return "format inconnu (ni ELF i386, ni .exe Windows 32 bits)";
     case -3: return "adresses interdites dans le programme";
     case -4: return "plus assez de memoire";
+    case -5: return "fonction Windows pas encore recreee par LexCore";
     default: return "erreur inconnue";
     }
 }
