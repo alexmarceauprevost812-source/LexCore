@@ -31,7 +31,7 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.13 (programmes Linux dynamiques : ld-linux.so.2 et la glibc partagée)
+## État actuel : v0.14 (threads : pthread, futex, TLS par thread)
 
 Un programme C ordinaire compilé pour Linux avec `gcc -m32 -static` (glibc) démarre et tourne sur LexCore sans aucune modification : `printf`, `malloc`, `fopen`, `fscanf`, virgule flottante, etc. Ils peuvent aussi lancer d'autres programmes avec `fork`, `execve` et `waitpid` : `lsh`, un mini-shell Linux ordinaire, tourne sur LexCore. Et ils peuvent créer, écrire, renommer et supprimer des fichiers et des dossiers : le disque ext2 reste parfaitement sain aux yeux de `e2fsck`, l'outil officiel de Linux. Voir `linux/`.
 
@@ -46,6 +46,17 @@ MONDE WINDOWS: LES .EXE ROULENT DIRECTEMENT SUR LEXCORE, SANS REDEMARRER.
 ~ # seq 1 1000 | grep 7 | wc -l
 271
 ```
+
+**Les threads fonctionnent** : `pthread_create`, `pthread_join`, verrous, conditions, attentes avec délai, variables `__thread`. Un thread est une tâche LexCore qui partage la mémoire, les fichiers et les signaux de son processus, avec sa propre pile, son propre TLS (`%gs`) et son propre masque de signaux, comme sous Linux. `futex` (la brique de base des verrous de la glibc) endort vraiment le thread jusqu'à son réveil, sans attente active. `exit()` dans n'importe quel thread, ou un signal mortel, arrête tout le processus.
+
+```
+  [ok]    4 threads x 20000 avec pthread_mutex : 80000 exactement
+  [ok]    variables __thread separees (TLS par thread)
+  [ok]    pthread_cond : producteur / consommateur (5050)
+  [ok]    SIGTERM arrete un processus a 3 threads
+```
+
+Limites honnêtes : un seul processeur (les threads alternent, ils ne roulent pas en même temps) ; `execve` depuis un processus qui a plusieurs threads est refusé (`EAGAIN`) ; `clone(CLONE_VM)` sans thread (le `vfork` partagé de `posix_spawn`) et les futex PI / `WAKE_OP` ne sont pas encore là ; `madvise` est accepté comme simple conseil.
 
 **Les programmes Linux dynamiques roulent** (compilés sans `-static`, comme presque tous les programmes d'une vraie distribution, et comme Wine). Le chargeur ELF reconnaît les programmes PIE et leur interpréteur : il place `/lib/ld-linux.so.2` en haut de la mémoire, qui démarre le premier, trouve `libc.so.6` et `libm.so.6` dans `/lib32` et les charge avec `open` + `mmap`, exactement comme sous Linux. Ces bibliothèques sont celles de Debian (paquet `libc6-i386`), sans modification.
 
@@ -92,7 +103,7 @@ code=130
 | `src/pmm.c` | Pages physiques de 4 Ko (bitmap, jusqu'à 4 Go) | ✅ |
 | `src/pages.c` | Pagination ; plan mémoire de Linux i386 (programmes en bas, noyau à 3 Go) | ✅ |
 | `src/tas.c` | Tas du noyau : `kmalloc` / `kfree` | ✅ |
-| `src/tache.c` | Tâches, ordonnanceur préemptif (tourniquet de 10 ms), sommeil | ✅ |
+| `src/tache.c` | Tâches, ordonnanceur préemptif (tourniquet de 10 ms), sommeil, **threads** (TLS et masque de signaux par thread), `futex` | ✅ |
 | `src/disque.c` | Pilote de disque ATA (IDE), lecture et écriture | ✅ |
 | `src/fichiers.c` | Système de fichiers ext2 en lecture et écriture (le format de Linux) : créer, écrire, tronquer, renommer, supprimer, dossiers ; cache de blocs | ✅ |
 | `src/descripteurs.c` | Descripteurs partagés entre processus : console, fichiers et **tubes** (`pipe`) | ✅ |
@@ -106,7 +117,7 @@ code=130
 | `src/processus.c` | Chargeur ELF (statique, PIE, interpréteur `ld-linux.so.2`), pile de démarrage Linux (argc, argv, envp, auxv), anneau 3 | ✅ |
 | `src/appels.c` | **Couche de compatibilité Linux** : ~100 appels système i386 (`fork`/`clone`, `execve`, `waitpid`/`wait4`, `pipe`, `dup2`, `fcntl`, `chdir`, `open`/`write`/`unlink`/`mkdir`/`rename`/`getdents64`, `brk`, `mmap2`, TLS, `uname`, `stat64`, horloge…) | ✅ |
 | `programmes/` | Programmes LexCore d'essai : `bonjour`, `compte`, `crash` | ✅ |
-| `linux/` | Programmes Linux ordinaires (gcc + glibc) : `salut`, `lire`, `args`, `famille`, `fichiers`, `tubes`, `signaux`, `dynamique` (sans `-static`), `lsh` (mini-shell) | ✅ |
+| `linux/` | Programmes Linux ordinaires (gcc + glibc) : `salut`, `lire`, `args`, `famille`, `fichiers`, `tubes`, `signaux`, `threads` (pthread), `dynamique` (sans `-static`), `lsh` (mini-shell) | ✅ |
 | `src/noyau.c` | `kmain` : démarre chaque pièce et lance les essais | ✅ |
 
 ## Construire et lancer
@@ -134,11 +145,11 @@ Depuis Windows (PowerShell) :
 3. ✅ Multitâche (tâches noyau préemptives)
 4. ✅ Disque et système de fichiers (ATA + ext2 en lecture et écriture, shell)
 5. ✅ Programmes en mode utilisateur, appels système (les programmes de `programmes/` tournent aussi tels quels sous Linux)
-6. 🟡 Couche de compatibilité Linux : programmes statiques glibc ✅, `fork`/`execve`/`waitpid` ✅, écriture sur disque ✅, tubes et dossier courant ✅, BusyBox ✅, terminal et signaux ✅, clavier français ✅ ; à venir : minuteries (`alarm`), threads
+6. 🟡 Couche de compatibilité Linux : programmes statiques glibc ✅, `fork`/`execve`/`waitpid` ✅, écriture sur disque ✅, tubes et dossier courant ✅, BusyBox ✅, terminal et signaux ✅, clavier français ✅, bibliothèques dynamiques ✅, threads ✅ ; à venir : minuteries (`alarm`), `poll`/`epoll`, sockets Unix
 7. 🟡 Portail LexOS, monde Windows (voir [Architecture du Portail](#architecture-du-portail)) :
    - étape 0 ✅ vision au clair ;
    - étape 1 ✅ premier `.exe` natif (chargeur PE, kernel32 minimal : 4 fonctions) ;
-   - étape 2 : un côté Linux assez fort pour Wine — a. bibliothèques dynamiques ✅ ; b. threads (`clone`, `futex`, TLS) ; c. `poll`/`epoll`, sockets Unix, mémoire partagée ; d. ce que `strace` montre en lançant Wine ;
+   - étape 2 : un côté Linux assez fort pour Wine — a. bibliothèques dynamiques ✅ ; b. threads (`clone`, `futex`, TLS) ✅ ; c. `poll`/`epoll`, sockets Unix, mémoire partagée ; d. ce que `strace` montre en lançant Wine ;
    - étape 3 : Wine en mode console, branché au Portail ;
    - étape 4 : graphisme (framebuffer, serveur d'affichage), le Bloc-notes de Wine ;
    - étape 5 : vers les jeux (64 bits, souris, son, réseau, Vulkan, DXVK), à discuter avant de commencer.

@@ -9,12 +9,13 @@
 struct processus_info {
     uint32_t brk_debut, brk_actuel;     /* tas du programme (appel brk) */
     uint32_t mmap_bas;                  /* les zones mmap descendent a partir d'ici */
-    uint32_t tls_base, tls_limite;      /* segment %gs du programme (set_thread_area) */
+    uint32_t refs;                      /* taches (threads) qui partagent ce processus */
+    uint32_t vivants;                   /* threads encore en vie */
+    int en_sortie, code_sortie;         /* exit_group en cours : le code du processus */
     struct objet *fds[FD_MAX];          /* descripteurs ouverts (0 = libre) */
     uint8_t fermer_exec[FD_MAX];        /* FD_CLOEXEC : ferme par execve */
     char cwd[256];                      /* dossier courant (chemin complet) */
     uint32_t pgid, sid;                 /* groupe de processus et session (Ctrl+C, shells) */
-    uint32_t dernier_appel;             /* numero de l'appel systeme en cours (SA_RESTART) */
     uint8_t  monde;                     /* MONDE_LINUX ou MONDE_WINDOWS (portail.h) */
     uint32_t ligne_commande;            /* Windows : GetCommandLineA */
     struct signaux signaux;

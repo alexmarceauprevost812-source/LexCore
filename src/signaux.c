@@ -85,7 +85,8 @@ void signal_envoyer_a(struct processus_info *p, uint32_t id, int sig) {
     uint32_t f = irq_couper();
     if (!ignore(&p->signaux, sig)) {
         p->signaux.attente |= BIT(sig);
-        tache_reveiller(id);            /* un appel bloquant doit le remarquer */
+        (void)id;
+        tache_reveiller_processus(p);   /* un appel bloquant (dans n'importe quel thread) doit le remarquer */
     }
     irq_restaurer(f);
 }
@@ -117,11 +118,12 @@ int signal_envoyer_groupe(uint32_t pgid, int sig) {
 }
 
 static uint64_t livrables(struct signaux *s) {
-    return s->attente & ~(s->bloques & ~NON_BLOQUABLES);
+    return s->attente & ~(tache_masque()->bloques & ~NON_BLOQUABLES);
 }
 
 int signal_interrompt(void) {
     struct processus_info *p = tache_processus();
+    if (p && tache_doit_mourir()) return 1;   /* un autre thread a termine le processus */
     return p && livrables(&p->signaux) != 0;
 }
 
@@ -130,7 +132,7 @@ int signal_faute(int sig) {
     if (!p) return 0;
     struct signaux *s = &p->signaux;
     uint32_t g = s->actions[sig].gestionnaire;
-    if (g == SIG_DFL || g == SIG_IGN || (s->bloques & BIT(sig))) return 0;
+    if (g == SIG_DFL || g == SIG_IGN || (tache_masque()->bloques & BIT(sig))) return 0;
     s->attente |= BIT(sig);
     return 1;
 }
@@ -154,6 +156,7 @@ uint32_t signaux_livrer(uint32_t esp) {
     if ((r->cs & 3) != 3) return esp;
     struct processus_info *p = tache_processus();
     if (!p) return esp;
+    if (tache_doit_mourir()) return terminer(esp, 0);   /* exit_group d'un autre thread */
     struct signaux *s = &p->signaux;
 
     for (;;) {
@@ -172,13 +175,13 @@ uint32_t signaux_livrer(uint32_t esp) {
 
         /* appel systeme interrompu : le refaire si SA_RESTART, sinon il renvoie EINTR */
         if (r->numero == 0x80 && r->eax == (uint32_t)-EINTR && (a->drapeaux & SA_RESTART)
-            && reprenable(p->dernier_appel)) {
-            r->eax = p->dernier_appel;
+            && reprenable(tache_dernier_appel())) {
+            r->eax = tache_dernier_appel();
             r->eip -= 2;                /* rejouer "int $0x80" */
         }
 
-        uint64_t ancien = s->suspendu ? s->masque_sauve : s->bloques;
-        s->suspendu = 0;
+        uint64_t ancien = tache_masque()->suspendu ? tache_masque()->masque_sauve : tache_masque()->bloques;
+        tache_masque()->suspendu = 0;
 
         /* registres FPU/SSE sauves sur la pile, alignes sur 16 octets */
         uint32_t sp = r->esp_utilisateur - 128;
@@ -217,9 +220,9 @@ uint32_t signaux_livrer(uint32_t esp) {
             r->edx = r->ecx = 0;
         }
 
-        s->bloques |= a->masque;
-        if (!(a->drapeaux & SA_NODEFER)) s->bloques |= BIT(sig);
-        s->bloques &= ~NON_BLOQUABLES;
+        tache_masque()->bloques |= a->masque;
+        if (!(a->drapeaux & SA_NODEFER)) tache_masque()->bloques |= BIT(sig);
+        tache_masque()->bloques &= ~NON_BLOQUABLES;
         uint32_t gestionnaire = a->gestionnaire;
         if (a->drapeaux & SA_RESETHAND) a->gestionnaire = SIG_DFL;
 
@@ -235,7 +238,6 @@ uint32_t signaux_livrer(uint32_t esp) {
 
 /* sigreturn : remettre les registres et le masque sauves dans le cadre */
 uint32_t sys_sigreturn(struct registres *r, int rt) {
-    struct processus_info *p = tache_processus();
     struct contexte *c;
     uint64_t masque;
     uint32_t sp = r->esp_utilisateur;
@@ -250,7 +252,7 @@ uint32_t sys_sigreturn(struct registres *r, int rt) {
         c = &cadre->sc;
         masque = c->oldmask | ((uint64_t)cadre->extramask << 32);
     }
-    p->signaux.bloques = masque & ~NON_BLOQUABLES;
+    tache_masque()->bloques = masque & ~NON_BLOQUABLES;
 
     r->edi = c->edi; r->esi = c->esi; r->ebp = c->ebp; r->ebx = c->ebx;
     r->edx = c->edx; r->ecx = c->ecx; r->eax = c->eax;
@@ -298,15 +300,14 @@ int32_t sys_rt_sigaction(int sig, uint32_t action, uint32_t ancienne, uint32_t t
 int32_t sys_rt_sigprocmask(int comment, uint32_t masque, uint32_t ancien, uint32_t taille) {
     if (taille != 8) return -EINVAL;
     if ((masque && !memoire_ok(masque, 8)) || (ancien && !memoire_ok(ancien, 8))) return -EFAULT;
-    struct signaux *s = &tache_processus()->signaux;
-    uint64_t avant = s->bloques;
+    uint64_t avant = tache_masque()->bloques;
     if (masque) {
         uint64_t m = *(uint64_t *)masque;
-        if (comment == 0) s->bloques |= m;              /* SIG_BLOCK */
-        else if (comment == 1) s->bloques &= ~m;        /* SIG_UNBLOCK */
-        else if (comment == 2) s->bloques = m;          /* SIG_SETMASK */
+        if (comment == 0) tache_masque()->bloques |= m;              /* SIG_BLOCK */
+        else if (comment == 1) tache_masque()->bloques &= ~m;        /* SIG_UNBLOCK */
+        else if (comment == 2) tache_masque()->bloques = m;          /* SIG_SETMASK */
         else return -EINVAL;
-        s->bloques &= ~NON_BLOQUABLES;
+        tache_masque()->bloques &= ~NON_BLOQUABLES;
     }
     if (ancien) *(uint64_t *)ancien = avant;
     return 0;
@@ -316,7 +317,7 @@ int32_t sys_rt_sigpending(uint32_t masque, uint32_t taille) {
     if (taille != 8) return -EINVAL;
     if (!memoire_ok(masque, 8)) return -EFAULT;
     struct signaux *s = &tache_processus()->signaux;
-    *(uint64_t *)masque = s->attente & s->bloques;
+    *(uint64_t *)masque = s->attente & tache_masque()->bloques;
     return 0;
 }
 
@@ -328,10 +329,9 @@ int32_t sys_pause(void) {
 int32_t sys_rt_sigsuspend(uint32_t masque, uint32_t taille) {
     if (taille != 8) return -EINVAL;
     if (!memoire_ok(masque, 8)) return -EFAULT;
-    struct signaux *s = &tache_processus()->signaux;
-    s->masque_sauve = s->bloques;
-    s->suspendu = 1;
-    s->bloques = *(uint64_t *)masque & ~NON_BLOQUABLES;
+    tache_masque()->masque_sauve = tache_masque()->bloques;
+    tache_masque()->suspendu = 1;
+    tache_masque()->bloques = *(uint64_t *)masque & ~NON_BLOQUABLES;
     return sys_pause();                 /* le masque d'origine revient apres le gestionnaire */
 }
 
@@ -342,5 +342,5 @@ void signaux_execve(struct signaux *s) {
         a->drapeaux = a->restaurateur = 0;
         a->masque = 0;
     }
-    s->suspendu = 0;
+    tache_masque()->suspendu = 0;
 }

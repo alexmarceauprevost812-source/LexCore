@@ -286,7 +286,6 @@ int processus_charger(const char *chemin, char *const argv[], char *const envp[]
 void processus_reinitialiser_memoire(struct processus_info *proc, const struct chargement *c) {
     proc->brk_debut = proc->brk_actuel = c->brk;
     proc->mmap_bas = c->mmap_bas ? c->mmap_bas : MMAP_HAUT;
-    proc->tls_base = proc->tls_limite = 0;
 }
 
 int processus_lancer(const char *chemin, char *const argv[]) {

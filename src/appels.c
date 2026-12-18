@@ -38,12 +38,12 @@ enum {
     SYS_SET_TID_ADDRESS = 258, SYS_CLOCK_GETTIME = 265, SYS_CLOCK_NANOSLEEP = 267, SYS_OPENAT = 295,
     SYS_FSTATAT64 = 300, SYS_READLINKAT = 305, SYS_SET_ROBUST_LIST = 311,
     SYS_PRLIMIT64 = 340, SYS_GETRANDOM = 355, SYS_STATX = 383, SYS_ARCH_PRCTL = 384,
-    SYS_RSEQ = 386, SYS_CLOCK_GETTIME64 = 403, SYS_CLOCK_NANOSLEEP64 = 407,
+    SYS_RSEQ = 386, SYS_MADVISE = 219, SYS_CLONE3 = 435, SYS_FUTEX = 240, SYS_FUTEX_TIME64 = 422, SYS_SCHED_GETAFFINITY = 242, SYS_CLOCK_GETTIME64 = 403, SYS_CLOCK_NANOSLEEP64 = 407,
 };
 
 /* Codes d'erreur Linux */
 enum { EINTR = 4, EIO = 5, EPIPE = 32, ERANGE = 34, ENAMETOOLONG = 36, ESRCH = 3, EPERM = 1, EEXIST = 17, EACCES = 13, ENOENT = 2, E2BIG = 7, ENOEXEC = 8, EBADF = 9, ECHILD = 10, EAGAIN = 11, ENOMEM = 12, EFAULT = 14, ENOTDIR = 20, EISDIR = 21,
-       EINVAL = 22, EMFILE = 24, ENOTTY = 25, EROFS = 30, ESPIPE = 29, ENOSYS = 38 };
+       EINVAL = 22, EMFILE = 24, ENOTTY = 25, EROFS = 30, ESPIPE = 29, ENOSYS = 38, ETIMEDOUT = 110 };
 
 #define AT_FDCWD        -100
 #define AT_EMPTY_PATH   0x1000
@@ -73,6 +73,11 @@ enum { EINTR = 4, EIO = 5, EPIPE = 32, ERANGE = 34, ENAMETOOLONG = 36, ESRCH = 3
 #define MAP_FIXED       0x10
 #define MAP_ANONYMOUS   0x20
 #define CLONE_VM        0x00000100
+#define CLONE_FILES     0x00000400
+#define CLONE_SIGHAND   0x00000800
+#define CLONE_THREAD    0x00010000
+#define CLONE_SETTLS    0x00080000
+#define CLONE_CHILD_CLEARTID 0x00200000
 #define CLONE_PARENT_SETTID 0x00100000
 #define CLONE_CHILD_SETTID  0x01000000
 #define WNOHANG         1
@@ -589,11 +594,63 @@ static int32_t sys_set_thread_area(uint32_t u_info) {
     uint32_t *d = (uint32_t *)u_info;          /* entry_number, base_addr, limit, flags */
     if (d[0] == 0xFFFFFFFFu) d[0] = GDT_ENTREE_TLS;
     if (d[0] != GDT_ENTREE_TLS) return -EINVAL;
-    struct processus_info *p = tache_processus();
-    p->tls_base = d[1];
-    p->tls_limite = d[2];
-    gdt_tls(p->tls_base, p->tls_limite);
+    tache_tls_definir(d[1], d[2]);             /* chaque thread a le sien */
     return 0;
+}
+
+/* ---------- futex : l'outil des threads (pthread_mutex, pthread_cond, join...) ---------- */
+#define FUTEX_WAIT          0
+#define FUTEX_WAKE          1
+#define FUTEX_REQUEUE       3
+#define FUTEX_CMP_REQUEUE   4
+#define FUTEX_WAIT_BITSET   9
+#define FUTEX_WAKE_BITSET   10
+#define FUTEX_CLOCK_REALTIME 256
+
+/* Delai en millisecondes : relatif, ou absolu (WAIT_BITSET) sur l'horloge choisie */
+static uint32_t delai_futex(uint32_t ts, int en_64bits, int absolu, int reelle) {
+    if (!ts) return FUTEX_TOUJOURS;
+    int32_t sec = en_64bits ? (int32_t)((int64_t *)ts)[0] : ((int32_t *)ts)[0];
+    int32_t nsec = en_64bits ? (int32_t)((int64_t *)ts)[1] : ((int32_t *)ts)[1];
+    if (absolu) {
+        uint32_t t = horloge_ticks();
+        int32_t maintenant = reelle ? (int32_t)temps_unix() : (int32_t)(t / 100);
+        sec -= maintenant;
+        nsec -= (int32_t)(t % 100) * 10000000;
+        while (nsec < 0) { nsec += 1000000000; sec--; }
+    }
+    if (sec < 0) return 0;
+    if (sec > 1000000) return FUTEX_TOUJOURS - 1;
+    return (uint32_t)sec * 1000 + (uint32_t)nsec / 1000000;
+}
+
+static int32_t sys_futex(uint32_t adresse, int op, uint32_t val, uint32_t delai, uint32_t adresse2,
+                         uint32_t val3, int en_64bits) {
+    int commande = op & 0x7F;                  /* sans FUTEX_PRIVATE_FLAG ni CLOCK_REALTIME */
+    if (adresse & 3) return -EINVAL;
+    if (!memoire_ok(adresse, 4)) return -EFAULT;
+    switch (commande) {
+    case FUTEX_WAIT:
+    case FUTEX_WAIT_BITSET: {
+        uint32_t bits = commande == FUTEX_WAIT ? 0xFFFFFFFFu : val3;
+        if (!bits) return -EINVAL;
+        if (delai && !memoire_ok(delai, en_64bits ? 16 : 8)) return -EFAULT;
+        uint32_t ms = delai_futex(delai, en_64bits, commande == FUTEX_WAIT_BITSET, op & FUTEX_CLOCK_REALTIME);
+        return tache_futex_attendre(adresse, val, ms, bits);
+    }
+    case FUTEX_WAKE:
+        return tache_futex_reveiller(adresse, (int)val, 0xFFFFFFFFu);
+    case FUTEX_WAKE_BITSET:
+        return val3 ? tache_futex_reveiller(adresse, (int)val, val3) : -EINVAL;
+    case FUTEX_CMP_REQUEUE:
+        if (*(volatile uint32_t *)adresse != val3) return -EAGAIN;
+        /* fallthrough */
+    case FUTEX_REQUEUE:
+        if ((adresse2 & 3) || !memoire_ok(adresse2, 4)) return -EFAULT;
+        return tache_futex_deplacer(adresse, (int)val, adresse2, (int)delai);   /* delai = val2 ici */
+    default:
+        return -ENOSYS;                        /* WAKE_OP, PI : pas encore */
+    }
 }
 
 static int32_t sys_uname(uint32_t tampon) {
@@ -655,8 +712,30 @@ static int32_t sys_nanosleep(uint32_t demande) {
 
 /* ---------- Processus : fork, execve, waitpid ---------- */
 
+/* clone avec CLONE_VM : un nouveau thread (pthread_create) */
+static int32_t sys_clone_thread(struct registres *r, uint32_t drapeaux, uint32_t pile, uint32_t parent_tid,
+                                uint32_t tls, uint32_t enfant_tid) {
+    uint32_t partage = CLONE_VM | CLONE_THREAD | CLONE_SIGHAND | CLONE_FILES;
+    if ((drapeaux & partage) != partage) return -ENOSYS;   /* CLONE_VM sans thread (vfork partage) : pas encore */
+    if ((drapeaux & CLONE_PARENT_SETTID) && !memoire_ok(parent_tid, 4)) return -EFAULT;
+    if ((drapeaux & (CLONE_CHILD_SETTID | CLONE_CHILD_CLEARTID)) && !memoire_ok(enfant_tid, 4)) return -EFAULT;
+    uint32_t base = 0, limite = 0;
+    if (drapeaux & CLONE_SETTLS) {             /* une struct user_desc, comme set_thread_area */
+        if (!memoire_ok(tls, 16)) return -EFAULT;
+        uint32_t *d = (uint32_t *)tls;
+        if (d[0] == 0xFFFFFFFFu) d[0] = GDT_ENTREE_TLS;
+        if (d[0] != GDT_ENTREE_TLS) return -EINVAL;
+        base = d[1];
+        limite = d[2];
+    }
+    int tid = tache_creer_thread(r, pile, (drapeaux & CLONE_SETTLS) != 0, base, limite,
+                                 (drapeaux & CLONE_PARENT_SETTID) ? parent_tid : 0,
+                                 (drapeaux & CLONE_CHILD_SETTID) ? enfant_tid : 0,
+                                 (drapeaux & CLONE_CHILD_CLEARTID) ? enfant_tid : 0);
+    return tid < 0 ? -EAGAIN : tid;
+}
+
 static int32_t sys_fork(struct registres *r, uint32_t drapeaux, uint32_t parent_tid, uint32_t enfant_tid) {
-    if (drapeaux & CLONE_VM) return -ENOSYS;  /* threads : plus tard */
     int pid = tache_fork(r);
     if (pid < 0) return -EAGAIN;
     if ((drapeaux & CLONE_PARENT_SETTID) && memoire_ok(parent_tid, 4)) *(uint32_t *)parent_tid = (uint32_t)pid;
@@ -691,6 +770,8 @@ static int copier_tableau(uint32_t tableau, char **dest, char *zone, uint32_t *u
 }
 
 static int32_t sys_execve(struct registres *r, uint32_t chemin_u, uint32_t argv_u, uint32_t envp_u) {
+    /* Linux arreterait d'abord les autres threads : pas encore fait par LexCore */
+    if (tache_processus()->vivants > 1) return -EAGAIN;
     char *zone = kmalloc(EXEC_OCTETS + 2 * EXEC_ARGS * sizeof(char *));
     if (!zone) return -ENOMEM;
     char **argv = (char **)(zone + EXEC_OCTETS), **envp = argv + EXEC_ARGS;
@@ -744,10 +825,12 @@ uint32_t appel_systeme(struct registres *r) {
     if (!tache_processus()) { r->eax = (uint32_t)-ENOSYS; return (uint32_t)r; }
     int32_t res;
     uint32_t b = r->ebx, c = r->ecx, d = r->edx, s = r->esi, di = r->edi;
-    tache_processus()->dernier_appel = r->eax;
+    tache_noter_appel(r->eax);
     switch (r->eax) {
-    case SYS_EXIT:
-    case SYS_EXIT_GROUP:
+    case SYS_EXIT:                             /* ce thread seulement */
+        tache_terminer_thread((int)(b & 0xFF));
+        return ordonnanceur((uint32_t)r);      /* ne revient jamais a ce thread */
+    case SYS_EXIT_GROUP:                       /* tout le processus */
         tache_terminer_courante((int)(b & 0xFF));
         return ordonnanceur((uint32_t)r);      /* ne revient jamais a ce programme */
     case SYS_SCHED_YIELD:
@@ -760,7 +843,17 @@ uint32_t appel_systeme(struct registres *r) {
 
     case SYS_FORK:
     case SYS_VFORK:         res = sys_fork(r, 0, 0, 0); break;
-    case SYS_CLONE:         res = sys_fork(r, b, d, di); break;
+    case SYS_CLONE:         res = (b & CLONE_VM) ? sys_clone_thread(r, b, c, d, s, di) : sys_fork(r, b, d, di); break;
+    case SYS_CLONE3:        res = -ENOSYS; break;   /* la glibc revient alors a clone */
+    case SYS_MADVISE:                          /* un conseil (ex. pile d'un thread fini) : accepte */
+        res = (b & 0xFFF) ? -EINVAL : 0;
+        break;   /* la glibc revient alors a clone */
+    case SYS_FUTEX:         res = sys_futex(b, (int)c, d, s, di, r->ebp, 0); break;
+    case SYS_FUTEX_TIME64:  res = sys_futex(b, (int)c, d, s, di, r->ebp, 1); break;
+    case SYS_SCHED_GETAFFINITY:                /* un seul processeur */
+        if (c < 4 || !memoire_ok(d, 4)) res = -EINVAL;
+        else { *(uint32_t *)d = 1; res = 4; }
+        break;
     case SYS_WAITPID:       res = sys_wait((int)b, c, (int)d); break;
     case SYS_WAIT4:         res = sys_wait((int)b, c, (int)d); break;
     case SYS_GETPPID:       res = (int32_t)tache_parent(); break;
@@ -870,9 +963,9 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_MUNMAP:        res = sys_munmap(b, c); break;
     case SYS_MPROTECT:      res = sys_mprotect(b, c); break;
 
-    case SYS_GETPID:
-    case SYS_GETTID:
-    case SYS_SET_TID_ADDRESS: res = (int32_t)tache_id(); break;
+    case SYS_GETPID:        res = (int32_t)tache_tgid(); break;     /* le processus */
+    case SYS_GETTID:        res = (int32_t)tache_id(); break;       /* ce thread */
+    case SYS_SET_TID_ADDRESS: tache_effacer_tid(b); res = (int32_t)tache_id(); break;
     case SYS_GETUID: case SYS_GETGID: case SYS_GETEUID: case SYS_GETEGID:
     case SYS_GETUID32: case SYS_GETGID32: case SYS_GETEUID32: case SYS_GETEGID32:
         res = 0; break;                        /* tout le monde est root pour l'instant */

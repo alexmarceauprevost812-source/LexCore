@@ -36,7 +36,21 @@ void     tache_terminer_courante(int code);      /* depuis une interruption */
 int      tache_existe(uint32_t id);
 void     tache_attendre(uint32_t id);
 int      tache_dernier_code(void);
-uint32_t tache_id(void);
+uint32_t tache_id(void);                         /* numero du thread (gettid) */
+uint32_t tache_tgid(void);                       /* numero du processus (getpid) */
+void     tache_terminer_thread(int code);        /* exit : ce thread seulement */
+int      tache_doit_mourir(void);                /* un autre thread a fait exit_group */
+void     tache_effacer_tid(uint32_t adresse);    /* set_tid_address */
+void     tache_tls_definir(uint32_t base, uint32_t limite);
+uint32_t tache_dernier_appel(void);
+void     tache_noter_appel(uint32_t numero);
+void     tache_reveiller_processus(struct processus_info *p);
+int      tache_creer_thread(struct registres *r, uint32_t pile, int avec_tls, uint32_t tls_base,
+                            uint32_t tls_limite, uint32_t parent_tid, uint32_t enfant_tid, uint32_t effacer);
+#define FUTEX_TOUJOURS 0xFFFFFFFFu
+int      tache_futex_attendre(uint32_t adresse, uint32_t attendu, uint32_t ms, uint32_t bitset);
+int      tache_futex_reveiller(uint32_t adresse, int combien, uint32_t bitset);
+int      tache_futex_deplacer(uint32_t adresse, int combien, uint32_t adresse2, int deplacer);
 uint32_t tache_nombre(void);
 uint32_t *tache_repertoire(void);
 void     tache_lister(void);

@@ -31,11 +31,17 @@ struct action_signal {
     uint64_t masque;                    /* signaux bloques pendant le gestionnaire */
 };
 
-struct signaux {
-    uint64_t attente;                   /* signaux recus, pas encore livres */
-    uint64_t bloques;                   /* masque du processus (sigprocmask) */
+/* Propre a CHAQUE thread (comme sous Linux) : les signaux qu'il bloque */
+struct masque_thread {
+    uint64_t bloques;                   /* sigprocmask / pthread_sigmask */
     uint64_t masque_sauve;              /* sigsuspend : masque a remettre apres */
     int suspendu;
+};
+struct masque_thread *tache_masque(void);    /* celui du thread en cours (tache.c) */
+
+/* Commun a tout le processus : gestionnaires et signaux en attente */
+struct signaux {
+    uint64_t attente;                   /* signaux recus, pas encore livres */
     struct action_signal actions[NSIG + 1];
 };
 
