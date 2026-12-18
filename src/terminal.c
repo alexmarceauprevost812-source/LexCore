@@ -162,8 +162,10 @@ static int lire_ligne(char *tampon, uint32_t taille, int sans_attente) {
             prete_pos = edition_lg = 0;
         }
     }
-    uint32_t n = 0;
-    while (n < taille && prete_pos < prete_lg) tampon[n++] = prete[prete_pos++];
+    /* copie sure : on a pu dormir en attendant la ligne ; rien n'est perdu si elle echoue */
+    uint32_t n = prete_lg - prete_pos < taille ? prete_lg - prete_pos : taille;
+    if (copie_sure(tampon, prete + prete_pos, n) < 0) return -EFAULT;
+    prete_pos += n;
     return (int)n;
 }
 
@@ -180,7 +182,8 @@ static int lire_brut(char *tampon, uint32_t taille, int sans_attente) {
         if (r == 0) break;                                 /* VTIME ecoule */
         c = convertir(c);
         if (!c) continue;
-        tampon[n++] = c;
+        if (copie_sure(tampon + n, &c, 1) < 0) return n ? (int)n : -EFAULT;
+        n++;
         echo(c);
     }
     if (n == 0 && sans_attente) return -EAGAIN;

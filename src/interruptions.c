@@ -164,6 +164,13 @@ static uint32_t isr_traiter(struct registres *r) {
         if (cr2 >= ESPACE_UTILISATEUR_DEBUT && cr2 < ESPACE_UTILISATEUR_FIN && tache_processus() &&
             pages_remplir(tache_repertoire(), cr2) == 1)
             return (uint32_t)r;                /* on reprend l'instruction, la page existe */
+        /* La copie protegee du noyau a touche une page de programme disparue :
+         * pas de panique, copie_sure rend EFAULT (comme la table d'exceptions de Linux) */
+        if ((r->cs & 3) == 0 && r->eip == (uint32_t)copie_sure_faute &&
+            cr2 >= ESPACE_UTILISATEUR_DEBUT && cr2 < ESPACE_UTILISATEUR_FIN) {
+            r->eip = (uint32_t)copie_sure_correction;
+            return (uint32_t)r;
+        }
     }
 
     if (r->numero < 32 && (r->cs & 3) == 3) {

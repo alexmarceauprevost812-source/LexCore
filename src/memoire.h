@@ -72,3 +72,11 @@ void  *kmalloc(size_t taille);
 void   kfree(void *ptr);
 size_t tas_utilise(void);
 size_t tas_taille(void);
+
+/* Copie vers ou depuis la memoire d'un programme (copie.S) : 0, ou -EFAULT si une
+ * de ses pages a disparu (munmap par un autre thread pendant que l'appel dormait).
+ * Le noyau ne plante jamais. Le pointeur doit deja avoir passe memoire_ok. */
+int copie_sure(void *dest, const void *source, uint32_t taille);
+extern char copie_sure_faute[], copie_sure_correction[];
+
+

@@ -12,6 +12,7 @@
 #include <spawn.h>
 #include <signal.h>
 #include <pthread.h>
+#include <poll.h>
 #include <unistd.h>
 #include <asm/ldt.h>
 #include <sys/mman.h>
@@ -90,6 +91,22 @@ static void sur_pile(int sig) {
     sur_secours = &ici >= pile_secours && &ici < pile_secours + sizeof pile_secours;
     stack_t st;
     dit_onstack = sigaltstack(0, &st) == 0 && (st.ss_flags & SS_ONSTACK);
+}
+
+/* "Verifie, puis utilise" : un thread retire la page pendant que l'autre dort dans
+ * un appel systeme. Au reveil, le noyau doit rendre EFAULT, jamais planter. */
+static void *page_volee;
+static int tube_vol[2];
+static void *voleur(void *rien) {
+    (void)rien;
+    usleep(100000);                              /* laisser l'autre thread s'endormir */
+    munmap(page_volee, 4096);
+    if (write(tube_vol[1], "x", 1) != 1) return 0;   /* le reveille */
+    return 0;
+}
+static void voler_pendant(void) {
+    page_volee = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    ((char *)page_volee)[0] = 1;                 /* la page existe vraiment */
 }
 
 int main(void) {
@@ -223,6 +240,39 @@ int main(void) {
                  "sendmsg : donnees de controle de 4 Go annoncees, EINVAL (et pas de boucle sans fin)");
         close(paire[0]); close(paire[1]);
     } else verifier(0, "socketpair pour le blindage");
+
+    pthread_t vol;
+    if (pipe(tube_vol) == 0) {
+        voler_pendant();
+        pthread_create(&vol, 0, voleur, 0);
+        errno = 0;
+        ssize_t lu = read(tube_vol[0], page_volee, 16);
+        pthread_join(vol, 0);
+        verifier(lu == -1 && errno == EFAULT, "read d'un tube : tampon retire pendant le sommeil, EFAULT (pas de panique)");
+        char c;
+        verifier(read(tube_vol[0], &c, 1) == 1 && c == 'x', "read : l'octet n'a pas ete perdu, il est encore dans le tube");
+
+        voler_pendant();
+        struct pollfd *pf = page_volee;
+        pf->fd = tube_vol[0]; pf->events = POLLIN;
+        pthread_create(&vol, 0, voleur, 0);
+        errno = 0;
+        int r = poll(pf, 1, 5000);
+        pthread_join(vol, 0);
+        verifier(r == -1 && errno == EFAULT, "poll : tableau retire pendant le sommeil, EFAULT");
+        if (read(tube_vol[0], &c, 1) != 1) verifier(0, "le voleur a reveille");
+
+        voler_pendant();
+        pid_t f = fork();
+        if (f == 0) { usleep(300000); _exit(3); }
+        pthread_create(&vol, 0, voleur, 0);
+        errno = 0;
+        pid_t w = waitpid(f, (int *)page_volee, 0);
+        pthread_join(vol, 0);
+        verifier(w == -1 && errno == EFAULT, "waitpid : statut retire pendant le sommeil, EFAULT");
+        if (read(tube_vol[0], &c, 1) != 1) verifier(0, "le voleur a reveille");
+        close(tube_vol[0]); close(tube_vol[1]);
+    } else verifier(0, "pipe pour le vol de page");
 
     printf("systeme : %s\n", echecs ? "des essais ont echoue" : "tout est juste");
     return echecs;

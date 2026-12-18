@@ -15,6 +15,7 @@
 #define EINTR  4
 #define EAGAIN 11
 #define ENOMEM 12
+#define EFAULT 14
 #define EPIPE  32
 #define ENAMETOOLONG 36
 
@@ -112,7 +113,11 @@ int tube_lire(struct tube *t, uint8_t *dest, uint32_t taille, int sans_attente) 
         uint32_t f = irq_couper();
         if (t->taille) {
             uint32_t n = taille < t->taille ? taille : t->taille;
-            for (uint32_t i = 0; i < n; i++) dest[i] = t->donnees[(t->debut + i) % TUBE_TAILLE];
+            /* en deux morceaux (l'anneau fait le tour) ; copie sure : le tampon a pu
+             * disparaitre pendant qu'on dormait. Rien n'est retire du tube en cas d'echec. */
+            uint32_t n1 = TUBE_TAILLE - t->debut < n ? TUBE_TAILLE - t->debut : n;
+            if (copie_sure(dest, t->donnees + t->debut, n1) < 0 ||
+                copie_sure(dest + n1, t->donnees, n - n1) < 0) { irq_restaurer(f); return -EFAULT; }
             t->debut = (t->debut + n) % TUBE_TAILLE;
             t->taille -= n;
             t->departs++;
@@ -139,8 +144,13 @@ int tube_ecrire(struct tube *t, const uint8_t *src, uint32_t taille, int sans_at
         uint32_t place = TUBE_TAILLE - t->taille;
         if (place) {
             uint32_t n = taille - ecrit < place ? taille - ecrit : place;
-            for (uint32_t i = 0; i < n; i++)
-                t->donnees[(t->debut + t->taille + i) % TUBE_TAILLE] = src[ecrit + i];
+            uint32_t fin = (t->debut + t->taille) % TUBE_TAILLE;
+            uint32_t n1 = TUBE_TAILLE - fin < n ? TUBE_TAILLE - fin : n;
+            if (copie_sure(t->donnees + fin, src + ecrit, n1) < 0 ||
+                copie_sure(t->donnees, src + ecrit + n1, n - n1) < 0) {
+                irq_restaurer(f);
+                return ecrit ? (int)ecrit : -EFAULT;   /* la source a disparu en cours de route */
+            }
             t->taille += n;
             t->arrivees++;
             tache_es_signaler(t);

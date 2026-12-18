@@ -338,9 +338,11 @@ uint32_t portail_appel(struct registres *r) {
         break;
     }
     case F_WRITEFILE: {                             /* (poignee, tampon, octets, &ecrits, overlapped) */
+        uint32_t ecrits = a[3];                     /* lu avant : l'ecriture peut dormir (tube plein) */
         int32_t n = a[0] >= 0x10 && a[0] < 0x10 + FD_MAX
                   ? appels_ecrire((int)(a[0] - 0x10), a[1], a[2]) : -1;
-        if (a[3] && appels_memoire_ok(a[3], 4)) *(uint32_t *)a[3] = n > 0 ? (uint32_t)n : 0;
+        uint32_t v = n > 0 ? (uint32_t)n : 0;
+        if (ecrits && appels_memoire_ok(ecrits, 4)) copie_sure((void *)ecrits, &v, 4);
         r->eax = n >= 0;                            /* BOOL : 1 = reussi */
         break;
     }

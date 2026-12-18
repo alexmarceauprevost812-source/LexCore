@@ -37,7 +37,15 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.22 (blindage, 1re partie : le Portail strict)
+## État actuel : v0.23 (blindage : la copie qui rend `EFAULT`)
+
+**Le noyau ne plante plus si un programme retire sa mémoire pendant un appel qui dort.** Un appel comme la lecture d'un tube, `poll` ou `waitpid` vérifie le tampon du programme, s'endort, puis écrit dedans au réveil. Entre les deux, un autre thread peut l'avoir retiré avec `munmap` (le piège « vérifié, puis utilisé »). Avant, c'était la panique du noyau.
+
+- **`copie_sure`** (`src/copie.S`), comme `copy_to_user` de Linux : une seule instruction (`rep movsb`) touche la mémoire du programme. Si elle cause une faute de page sur une adresse de programme, le gestionnaire ne panique pas : il reprend la copie à sa sortie de secours, qui rend `EFAULT`.
+- Elle sert dans les 10 chemins qui dorment : lecture et écriture des tubes (rien n'est perdu si la copie échoue), terminal, `eventfd`, `recvmsg`/`recvfrom` (morceaux, descripteurs reçus, en-tête), `waitpid`, `poll`, `select`, `epoll_wait`, et `WriteFile` du Portail.
+- **Trois nouveaux essais** : un thread fait `munmap` pendant que l'autre dort dans `read`, `poll` ou `waitpid` ; chacun reçoit `EFAULT`. **Contre-épreuve** : avec la sortie de secours désactivée, ces essais font bien paniquer le noyau, donc ils prouvent quelque chose.
+
+### v0.22 : blindage, 1re partie (le Portail strict)
 
 **Un fichier piégé ne peut plus faire lire ou écrire le noyau hors de ses tampons.** Les deux chargeurs (ELF et PE) ont été relus, et chaque vérification de bornes s'écrit maintenant `a > taille - b` plutôt que `a + b > taille` : une valeur piégée comme `0xFFFFFFF0` ne peut plus faire « le tour » des 32 bits et passer le test. C'était possible avant pour les relocations d'un `.exe` (une écriture hors de l'image), ses importations, la table des segments d'un ELF et son `PT_INTERP`.
 
@@ -52,7 +60,7 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 
 **`make test-wine`**, un essai lent à rouler avant chaque version : `bonjour.exe` tapé directement (le Portail → Wine) et `wine cmd /c echo`, puis l'absence de plantage et `e2fsck`. Le dossier de Wine (`wineboot`, 10 à 20 minutes sous QEMU) est préparé une seule fois et gardé tant que Wine ne change pas ; chaque essai roule ensuite sur un disque neuf, en environ 1 minute.
 
-Reste connu, pour la suite du blindage : un appel qui **dort** (lecture d'un tube, `poll`, `wait`…) vérifie son tampon avant de dormir, puis écrit dedans au réveil. Si un autre thread a retiré cette mémoire entre-temps, le noyau plante. La vraie correction (une copie qui rend `EFAULT` au lieu de planter, comme `copy_to_user` de Linux) touche l'architecture : les options seront présentées avant de commencer.
+Reste connu à cette version : un appel qui dort pouvait encore faire planter le noyau si on lui retirait son tampon (réglé en v0.23).
 
 ### v0.21 : le Portail confie les `.exe` à Wine
 
@@ -339,7 +347,7 @@ Depuis Windows (PowerShell) :
    - étape 1 ✅ premier `.exe` natif (chargeur PE, kernel32 minimal : 4 fonctions) ;
    - étape 2 : un côté Linux assez fort pour Wine — a. bibliothèques dynamiques ✅ ; b. threads (`clone`, `futex`, TLS) ✅ ; c. mémoire partagée ✅, journal `trace` ✅, sockets Unix avec `SCM_RIGHTS` ✅, `poll`/`select`/`epoll`/`eventfd` ✅, minuteries et `MAP_FIXED` bas ✅ ; d. ce que Wine demande : verrous, permissions, `/proc/self/exe` ✅, `wine --version` et `wineserver` ✅ ;
    - étape 3 ✅ Wine en mode console, branché au Portail : `wineboot -i` ✅, `bonjour.exe` et `cmd /c echo` par Wine ✅, le Portail confie les `.exe` à Wine ✅ (le chargeur maison reste en secours) ;
-   - étape 3b, blindage (en cours : Portail strict ✅, audit des pointeurs ✅) : que les deux mondes ne puissent pas se nuire. Limites par processus (mémoire, processeur, fichiers ouverts) que LexCore fait respecter ; permissions de fichiers appliquées et un utilisateur à part pour Wine ; un Portail qui refuse proprement tout fichier douteux (ELF ou `.exe` tronqué, invalide, piégé), avec un essai pour chaque cas; au démarrage, libérer les fichiers « orphelins » (effacés mais encore ouverts quand la machine a été coupée), comme Linux ;
+   - étape 3b, blindage (en cours : Portail strict ✅, audit des pointeurs ✅, copie qui rend `EFAULT` ✅) : que les deux mondes ne puissent pas se nuire. Limites par processus (mémoire, processeur, fichiers ouverts) que LexCore fait respecter ; permissions de fichiers appliquées et un utilisateur à part pour Wine ; un Portail qui refuse proprement tout fichier douteux (ELF ou `.exe` tronqué, invalide, piégé), avec un essai pour chaque cas; au démarrage, libérer les fichiers « orphelins » (effacés mais encore ouverts quand la machine a été coupée), comme Linux ;
    - étape 4 : graphisme (framebuffer, serveur d'affichage), le Bloc-notes de Wine ;
    - étape 4b, vrai PC : démarrer LexCore depuis une **clé USB**, sans toucher au disque de l'ordinateur. Il faut le démarrage UEFI (GRUB), un pilote de disque moderne (AHCI, puis NVMe) et le clavier USB. Une partition sur le disque, seulement quand tout marche sur la clé ;
    - étape 5 : vers les jeux (64 bits, souris, son, réseau, Vulkan, DXVK), à discuter avant de commencer.

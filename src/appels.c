@@ -197,7 +197,7 @@ static int32_t sys_read(int fd, uint32_t tampon, uint32_t taille) {
         if (taille < 8) return -EINVAL;
         uint64_t v;
         int n = compteur_lire(o->compteur, &v, o->drapeaux & O_NONBLOCK);
-        if (n > 0) *(uint64_t *)tampon = v;
+        if (n > 0 && copie_sure((void *)tampon, &v, 8) < 0) return -EFAULT;   /* a pu dormir */
         return n;
     }
     if (o->type == OBJ_VEILLE) return -EINVAL;
@@ -884,10 +884,12 @@ static int32_t sys_poll(uint32_t fds, uint32_t nombre, int delai) {
     for (;;) {
         uint32_t gen_es = tache_es_generation();
         int prets = 0;
-        for (uint32_t i = 0; i < nombre; i++) {
-            int32_t *e = (int32_t *)(fds + i * 8);
+        for (uint32_t i = 0; i < nombre; i++) {   /* copie sure : on repasse ici apres chaque sommeil */
+            int32_t e[2];
+            if (copie_sure(e, (const void *)(fds + i * 8), 8) < 0) return -EFAULT;
             uint16_t *ev = (uint16_t *)(e + 1);
             ev[1] = e[0] < 0 ? 0 : etat_poll(e[0], ev[0]);
+            if (copie_sure((void *)(fds + i * 8 + 6), &ev[1], 2) < 0) return -EFAULT;
             if (ev[1]) prets++;
         }
         if (prets) return prets;
@@ -925,11 +927,10 @@ static int32_t sys_select(int n, uint32_t lire, uint32_t ecrire, uint32_t excep,
         int32_t encore = total ? 0 : attendre_encore(delai, fin, gen_es);
         if (encore < 0) return encore;
         if (total || encore == 0) {
-            for (uint32_t i = 0; i < octets / 4; i++) {
-                if (lire) ((uint32_t *)lire)[i] = pret_l[i];
-                if (ecrire) ((uint32_t *)ecrire)[i] = pret_e[i];
-                if (excep) ((uint32_t *)excep)[i] = 0;
-            }
+            uint32_t rien[FD_MAX / 32] = { 0 };   /* copie sure : on a pu dormir */
+            if ((lire && copie_sure((void *)lire, pret_l, octets) < 0) ||
+                (ecrire && copie_sure((void *)ecrire, pret_e, octets) < 0) ||
+                (excep && copie_sure((void *)excep, rien, octets) < 0)) return -EFAULT;
             return total;
         }
     }
@@ -986,9 +987,9 @@ static int32_t sys_epoll_wait(int epfd, uint32_t evenements, int max, int delai)
         uint32_t gen_es = tache_es_generation();
         int n = veille_recolter(e->veille, prets, max);
         if (n) {
-            for (int i = 0; i < n; i++) {
-                *(uint32_t *)(evenements + (uint32_t)i * 12) = prets[i].quoi;
-                *(uint64_t *)(evenements + (uint32_t)i * 12 + 4) = prets[i].donnee;
+            for (int i = 0; i < n; i++) {       /* copie sure : on a pu dormir */
+                uint32_t ev[3] = { prets[i].quoi, (uint32_t)prets[i].donnee, (uint32_t)(prets[i].donnee >> 32) };
+                if (copie_sure((void *)(evenements + (uint32_t)i * 12), ev, 12) < 0) return -EFAULT;
             }
             return n;
         }
@@ -1405,18 +1406,25 @@ static int32_t recevoir(int fd, uint32_t iov, uint32_t niov, uint32_t controle, 
     int sans_attente = (drapeaux & MSG_DONTWAIT) || (descripteur(fd)->drapeaux & O_NONBLOCK);
     int n = prise_recevoir(p, tampon, total, fds, &nfds, sans_attente, drapeaux & MSG_PEEK,
                            drapeaux & MSG_WAITALL, &tronque);
-    if (n >= 0) {
-        for (uint32_t i = 0, k = 0; i < niov && k < (uint32_t)n; i++) {
-            uint8_t *dest = (uint8_t *)((uint32_t *)iov)[2 * i];
-            uint32_t m = ((uint32_t *)iov)[2 * i + 1];
-            for (uint32_t j = 0; j < m && k < (uint32_t)n; j++) dest[j] = tampon[k++];
-        }
+    /* On a pu dormir dans prise_recevoir : la liste des morceaux et les tampons ont pu
+     * disparaitre (munmap par un autre thread). Tout passe par copie_sure. */
+    for (uint32_t i = 0, k = 0; n > 0 && i < niov && k < (uint32_t)n; i++) {
+        uint32_t v[2];
+        if (copie_sure(v, (const void *)(iov + 8 * i), 8) < 0) { n = -EFAULT; break; }
+        uint32_t m = v[1] < (uint32_t)n - k ? v[1] : (uint32_t)n - k;
+        if (copie_sure((void *)v[0], tampon + k, m) < 0) { n = -EFAULT; break; }
+        k += m;
     }
     kfree(tampon);
+    if (n == -EFAULT) {                        /* les descripteurs recus ne sont pas installes */
+        for (int i = 0; i < nfds; i++) objet_lacher(fds[i]);
+        return n;
+    }
     uint32_t sortie = tronque ? MSG_TRUNC : 0, ecrit = 0;
     if (nfds) {                                /* installer les descripteurs recus */
         uint32_t place = controle && controle_taille && *controle_taille >= 16 ? (*controle_taille - 12) / 4 : 0;
-        uint32_t *c = (uint32_t *)controle;
+        if (place > PRISE_FDS_MAX) place = PRISE_FDS_MAX;
+        uint32_t c[3 + PRISE_FDS_MAX];         /* prepare ici, puis copie sure vers le programme */
         uint32_t k = 0;
         for (int i = 0; i < nfds; i++) {
             int nouveau = k < place ? installer(fds[i], 0, drapeaux & MSG_CMSG_CLOEXEC) : -EMFILE;
@@ -1426,6 +1434,11 @@ static int32_t recevoir(int fd, uint32_t iov, uint32_t niov, uint32_t controle, 
         if (k) {
             c[0] = 12 + 4 * k; c[1] = SOL_SOCKET; c[2] = SCM_RIGHTS;
             ecrit = 12 + 4 * k;
+            if (copie_sure((void *)controle, c, ecrit) < 0) {
+                /* trop tard pour rendre les descripteurs : on les referme, comme Linux */
+                for (uint32_t i = 0; i < k; i++) sys_close((int)c[3 + i]);
+                return -EFAULT;
+            }
         }
     }
     if (controle_taille) *controle_taille = ecrit;
@@ -1474,9 +1487,9 @@ static int32_t sys_recvmsg(int fd, uint32_t msg, int drapeaux) {
     uint32_t place = m[4] ? m[5] : 0, sortie = 0;
     int32_t n = recevoir(fd, m[2], m[3], m[4], &place, drapeaux, &sortie);
     if (n < 0) return n;
-    m[1] = 0;                                  /* prise connectee : pas d'adresse d'envoyeur */
-    m[5] = place;
-    m[6] = sortie;
+    uint32_t zero = 0;                         /* prise connectee : pas d'adresse d'envoyeur */
+    if (copie_sure(&m[1], &zero, 4) < 0 || copie_sure(&m[5], &place, 4) < 0 ||
+        copie_sure(&m[6], &sortie, 4) < 0) return -EFAULT;   /* on a pu dormir */
     return n;
 }
 
@@ -1913,8 +1926,10 @@ static int32_t sys_wait(int pid, uint32_t statut, int options) {
     int res = tache_attendre_enfant(pid > 0 ? pid : -1, &code, options & WNOHANG);
     if (res == -10) return -ECHILD;
     if (res == -4) return -EINTR;
-    if (res > 0 && statut)                     /* tue par un signal : son numero ; sinon code << 8 */
-        *(uint32_t *)statut = (code & 0x100) ? ((uint32_t)code & 0x7F) : ((uint32_t)code & 0xFF) << 8;
+    if (res > 0 && statut) {                   /* tue par un signal : son numero ; sinon code << 8 */
+        uint32_t v = (code & 0x100) ? ((uint32_t)code & 0x7F) : ((uint32_t)code & 0xFF) << 8;
+        if (copie_sure((void *)statut, &v, 4) < 0) return -EFAULT;   /* on a dormi : comme Linux */
+    }
     return res;
 }
 
