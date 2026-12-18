@@ -199,7 +199,7 @@ void processus_reinitialiser_memoire(struct processus_info *proc, uint32_t brk) 
 
 int processus_lancer(const char *chemin, char *const argv[]) {
     char *argv_defaut[] = { (char *)chemin, 0 };
-    char *envp[] = { "PATH=/bin", "HOME=/", "TERM=lexcore", 0 };
+    char *envp[] = { "PATH=/bin", "HOME=/", "TERM=linux", "LANG=fr_CA.UTF-8", 0 };
     struct chargement c;
     int e = processus_charger(chemin, argv && argv[0] ? argv : argv_defaut, envp, &c);
     if (e < 0) return e;

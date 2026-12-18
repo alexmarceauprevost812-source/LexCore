@@ -4,7 +4,7 @@
 
 LexCore doit à terme se placer au centre de LexOS, entre le côté libre (programmes Linux) et le côté Windows, accessible par le Portail LexOS.
 
-## État actuel : v0.10 (un vrai terminal : Ctrl+C, vi, signaux)
+## État actuel : v0.11 (clavier québécois, accents partout)
 
 Un programme C ordinaire compilé pour Linux avec `gcc -m32 -static` (glibc) démarre et tourne sur LexCore sans aucune modification : `printf`, `malloc`, `fopen`, `fscanf`, virgule flottante, etc. Ils peuvent aussi lancer d'autres programmes avec `fork`, `execve` et `waitpid` : `lsh`, un mini-shell Linux ordinaire, tourne sur LexCore. Et ils peuvent créer, écrire, renommer et supprimer des fichiers et des dossiers : le disque ext2 reste parfaitement sain aux yeux de `e2fsck`, l'outil officiel de Linux. Voir `linux/`.
 
@@ -17,6 +17,10 @@ COTE WINDOWS: LE VRAI WINDOWS, VIA LE GESTIONNAIRE DE DEMARRAGE OFFICIEL
 ~ # seq 1 1000 | grep 7 | wc -l
 271
 ```
+
+Le clavier parle français : disposition **canadienne-française (Québec)** par défaut, **AZERTY** ou **américaine** au choix (`clavier fr`, gardé sur le disque dans `/etc/clavier`). Touches mortes (`^` `¨` `` ` `` `´` `¸`), AltGr (`@` `\` `§` `€`…), Verr. Maj. Les caractères voyagent en **UTF-8**, comme sous Linux, et l'écran VGA les affiche.
+
+![Accents tapés au clavier dans LexCore](docs/clavier-quebec.png)
 
 La console est un vrai terminal Linux : mode ligne ou mode brut (`termios`), **Ctrl+C** qui arrête le programme au premier plan, flèches du clavier, séquences d'écran ANSI. L'éditeur **`vi`** de BusyBox fonctionne, et les programmes reçoivent des **signaux** (SIGINT, SIGTERM, SIGCHLD, SIGPIPE, SIGSEGV…) avec leurs gestionnaires, exactement comme sous Linux.
 
@@ -43,6 +47,7 @@ code=130
 | `src/fichiers.c` | Système de fichiers ext2 en lecture et écriture (le format de Linux) : créer, écrire, tronquer, renommer, supprimer, dossiers ; cache de blocs | ✅ |
 | `src/descripteurs.c` | Descripteurs partagés entre processus : console, fichiers et **tubes** (`pipe`) | ✅ |
 | `src/signaux.c` | **Signaux POSIX** : `sigaction`, `kill`, masques, cadre de pile identique à Linux, `sigreturn`, `SA_RESTART` | ✅ |
+| `src/clavier.c` | **Clavier** PS/2 : Québec, AZERTY, américain ; touches mortes, AltGr, UTF-8 | ✅ |
 | `src/terminal.c` | **Terminal** (tty) : `termios`, mode ligne / brut, Ctrl+C, groupes de processus au premier plan | ✅ |
 | `src/temps.c` | Heure réelle (horloge CMOS du PC) pour dater les fichiers | ✅ |
 | `src/entree.c` | Touches du clavier et du port série | ✅ |
@@ -78,6 +83,6 @@ Depuis Windows (PowerShell) :
 3. ✅ Multitâche (tâches noyau préemptives)
 4. ✅ Disque et système de fichiers (ATA + ext2 en lecture et écriture, shell)
 5. ✅ Programmes en mode utilisateur, appels système (les programmes de `programmes/` tournent aussi tels quels sous Linux)
-6. 🟡 Couche de compatibilité Linux : programmes statiques glibc ✅, `fork`/`execve`/`waitpid` ✅, écriture sur disque ✅, tubes et dossier courant ✅, BusyBox ✅, terminal et signaux ✅ ; à venir : clavier français, minuteries (`alarm`), bibliothèques dynamiques, threads
+6. 🟡 Couche de compatibilité Linux : programmes statiques glibc ✅, `fork`/`execve`/`waitpid` ✅, écriture sur disque ✅, tubes et dossier courant ✅, BusyBox ✅, terminal et signaux ✅, clavier français ✅ ; à venir : minuteries (`alarm`), bibliothèques dynamiques, threads
 7. ⬜ Intégration au Portail LexOS (côté Windows via Proton/Wine, dual-boot avec Secure Boot)
 8. ⬜ Habillage LexOS-pro

@@ -7,6 +7,7 @@
 #include "appels.h"
 #include "signaux.h"
 #include "terminal.h"
+#include "clavier.h"
 
 /* ---------- GDT : segments plats code/donnees noyau ---------- */
 struct gdt_entree { uint16_t lim_bas, base_bas; uint8_t base_mil, acces, gran, base_haut; } __attribute__((packed));
@@ -201,59 +202,10 @@ void horloge_init(uint32_t frequence) {
 
 uint32_t horloge_ticks(void) { return ticks; }
 
-/* ---------- Clavier PS/2 (IRQ 1), jeu de codes 1, disposition US de base ---------- */
-static const char clavier_us[128] = {
-    0, 27, '1','2','3','4','5','6','7','8','9','0','-','=',127,
-    '\t','q','w','e','r','t','y','u','i','o','p','[',']','\r',
-    0, 'a','s','d','f','g','h','j','k','l',';','\'','`',
-    0, '\\','z','x','c','v','b','n','m',',','.','/', 0,
-    '*', 0, ' '
-};
-static const char clavier_us_maj[128] = {
-    0, 27, '!','@','#','$','%','^','&','*','(',')','_','+',127,
-    '\t','Q','W','E','R','T','Y','U','I','O','P','{','}','\r',
-    0, 'A','S','D','F','G','H','J','K','L',':','"','~',
-    0, '|','Z','X','C','V','B','N','M','<','>','?', 0,
-    '*', 0, ' '
-};
-static int majuscule, controle, etendu;
-
-static void envoyer(const char *s) { while (*s) terminal_recevoir(*s++); }
-
+/* ---------- Clavier PS/2 (IRQ 1) : le decodage est dans clavier.c ---------- */
 static void clavier_touche(struct registres *r) {
     (void)r;
-    uint8_t code = inb(0x60);
-    if (code == 0xE0) { etendu = 1; return; }
-    int prefixe = etendu;
-    etendu = 0;
-    if (code == 0x2A || code == 0x36) { majuscule = 1; return; }
-    if (code == 0xAA || code == 0xB6) { majuscule = 0; return; }
-    if (code == 0x1D) { controle = 1; return; }               /* Ctrl gauche ou droit */
-    if (code == 0x9D) { controle = 0; return; }
-    if (code & 0x80) return;                  /* touche relachee */
-    if (prefixe) {                            /* fleches et pave de navigation : sequences xterm */
-        switch (code) {
-        case 0x48: envoyer("\033[A"); return;
-        case 0x50: envoyer("\033[B"); return;
-        case 0x4D: envoyer("\033[C"); return;
-        case 0x4B: envoyer("\033[D"); return;
-        case 0x47: envoyer("\033[H"); return;
-        case 0x4F: envoyer("\033[F"); return;
-        case 0x53: envoyer("\033[3~"); return;
-        case 0x49: envoyer("\033[5~"); return;
-        case 0x51: envoyer("\033[6~"); return;
-        case 0x1C: terminal_recevoir('\r'); return;       /* Entree du pave numerique */
-        default: return;
-        }
-    }
-    char c = (majuscule ? clavier_us_maj : clavier_us)[code];
-    if (!c) return;
-    if (controle) {                           /* Ctrl+C = 3, Ctrl+D = 4, Ctrl+Z = 26... */
-        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 1);
-        else if (c >= '@' && c <= '_') c = (char)(c - '@');
-        else if (c == '\\') c = 034;
-    }
-    terminal_recevoir(c);
+    clavier_decoder(inb(0x60));
 }
 
 void clavier_init(void) {

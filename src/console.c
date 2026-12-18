@@ -184,9 +184,63 @@ void console_ecrire_a(int x, int y, const char *s, enum couleur texte, enum coul
     for (; *s && x < LARGEUR; s++, x++) vga[y * LARGEUR + x] = (uint16_t)((uint8_t)*s | a << 8);
 }
 
+/* Unicode -> police de l'ecran VGA (page de code 437).
+ * Latin-1 (U+00A0 a U+00FF) : les lettres absentes de la police perdent leur accent. */
+static const uint8_t latin1_vga[96] = {
+    0xFF,0xAD,0x9B,0x9C,'?', 0x9D,'|', 0x15,'"', 'c', 0xA6,0xAE,0xAA,'-', 'r', '-',
+    0xF8,0xF1,0xFD,'3', '\'',0xE6,0x14,0xFA,',', '1', 0xA7,0xAF,0xAC,0xAB,'?', 0xA8,
+    'A', 'A', 'A', 'A', 0x8E,0x8F,0x92,0x80,'E', 0x90,'E', 'E', 'I', 'I', 'I', 'I',
+    'D', 0xA5,'O', 'O', 'O', 'O', 0x99,'x', 'O', 'U', 'U', 'U', 0x9A,'Y', 'P', 0xE1,
+    0x85,0xA0,0x83,'a', 0x84,0x86,0x91,0x87,0x8A,0x82,0x88,0x89,0x8D,0xA1,0x8C,0x8B,
+    'd', 0xA4,0x95,0xA2,0x93,'o', 0x94,0xF6,'o', 0x97,0xA3,0x96,0x81,'y', 'p', 0x98,
+};
+
+static uint8_t vers_police(uint32_t c) {
+    if (c < 0x80) return (uint8_t)c;
+    if (c >= 0xA0 && c <= 0xFF) return latin1_vga[c - 0xA0];
+    switch (c) {
+    case 0x20AC: return 'E';                                 /* euro */
+    case 0x2018: case 0x2019: return '\'';
+    case 0x201C: case 0x201D: return '"';
+    case 0x2013: case 0x2014: return '-';
+    case 0x2026: return '.';
+    case 0x2022: return 0xF9;
+    case 0x2500: case 0x2501: return 0xC4;                   /* cadres */
+    case 0x2502: case 0x2503: return 0xB3;
+    case 0x250C: return 0xDA; case 0x2510: return 0xBF;
+    case 0x2514: return 0xC0; case 0x2518: return 0xD9;
+    case 0x251C: return 0xC3; case 0x2524: return 0xB4;
+    case 0x252C: return 0xC2; case 0x2534: return 0xC1; case 0x253C: return 0xC5;
+    case 0x2550: return 0xCD; case 0x2551: return 0xBA;
+    case 0x2588: return 0xDB; case 0x2591: return 0xB0; case 0x2592: return 0xB1; case 0x2593: return 0xB2;
+    default: return '?';
+    }
+}
+
+static uint32_t utf8_car;          /* caractere UTF-8 en cours d'assemblage */
+static int utf8_reste;             /* octets de suite attendus */
+
+static void poser(uint8_t glyphe) {
+    if (col >= LARGEUR) { col = 0; lig++; if (lig == HAUTEUR) defiler(); }   /* retour a la ligne differe */
+    vga[lig * LARGEUR + col] = (uint16_t)(glyphe | attr << 8);
+    col++;
+}
+
 /* Ecrit un caractere a l'ecran (sans le port serie) */
 static void ecran_putc(char c) {
     uint8_t u = (uint8_t)c;
+    if (u >= 0x80 && etat == 0) {                            /* UTF-8 */
+        if (u < 0xC0) {                                      /* octet de suite */
+            if (!utf8_reste) { poser('?'); return; }
+            utf8_car = utf8_car << 6 | (u & 0x3F);
+            if (--utf8_reste == 0) poser(vers_police(utf8_car));
+        } else if (u < 0xE0) { utf8_car = u & 0x1F; utf8_reste = 1; }
+        else if (u < 0xF0)   { utf8_car = u & 0x0F; utf8_reste = 2; }
+        else                 { utf8_car = u & 0x07; utf8_reste = 3; }
+        if (lig >= HAUTEUR) defiler();
+        return;
+    }
+    if (utf8_reste) { utf8_reste = 0; poser('?'); }          /* caractere coupe */
     if (etat == 1) {                                         /* apres ESC */
         etat = 0;
         if (c == '[') { etat = 2; nparams = 0; prive = 0; for (int i = 0; i < 8; i++) params[i] = 0; }
@@ -221,9 +275,7 @@ static void ecran_putc(char c) {
     case '\a': case 0: case 14: case 15: return;
     default:
         if (u < ' ') return;
-        if (col >= LARGEUR) { col = 0; lig++; if (lig == HAUTEUR) defiler(); }   /* retour a la ligne differe */
-        vga[lig * LARGEUR + col] = (uint16_t)(u | attr << 8);
-        col++;
+        poser(u);
     }
     if (lig >= HAUTEUR) defiler();
 }

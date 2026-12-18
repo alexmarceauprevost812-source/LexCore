@@ -26,6 +26,7 @@ enum { VINTR = 0, VQUIT = 1, VERASE = 2, VKILL = 3, VEOF = 4, VTIME = 5, VMIN = 
        VSTART = 8, VSTOP = 9, VSUSP = 10, VREPRINT = 12, VWERASE = 14, VLNEXT = 15 };
 #define IGNCR   0000200
 #define ICRNL   0000400
+#define IUTF8   0040000
 #define INLCR   0000100
 #define ISIG    0000001
 #define ICANON  0000002
@@ -34,7 +35,7 @@ enum { VINTR = 0, VQUIT = 1, VERASE = 2, VKILL = 3, VEOF = 4, VTIME = 5, VMIN = 
 #define ECHOCTL 0001000
 
 static const struct termios defaut = {
-    .c_iflag = ICRNL | 02000 /* IXON */,
+    .c_iflag = ICRNL | 02000 /* IXON */ | IUTF8,
     .c_oflag = 1 /* OPOST */ | 4 /* ONLCR */,
     .c_cflag = 017 /* B38400 */ | 060 /* CS8 */ | 0200 /* CREAD */,
     .c_lflag = ISIG | ICANON | ECHO | ECHOE | 040 /* ECHOK */ | ECHOCTL | 04000 /* ECHOKE */ | 0100000 /* IEXTEN */,
@@ -110,6 +111,8 @@ static char convertir(char c) {
 static void effacer_un(void) {
     if (!edition_lg) return;
     char c = edition[--edition_lg];
+    if (reglages.c_iflag & IUTF8)                          /* un caractere accentue = plusieurs octets */
+        while (edition_lg && ((uint8_t)c & 0xC0) == 0x80) c = edition[--edition_lg];
     if (reglages.c_lflag & ECHO) {
         int largeur = ((uint8_t)c < ' ' && (reglages.c_lflag & ECHOCTL)) ? 2 : 1;
         for (int i = 0; i < largeur; i++) kputs("\b \b");

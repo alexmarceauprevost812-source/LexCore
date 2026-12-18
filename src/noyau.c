@@ -13,8 +13,10 @@
 #include "processus.h"
 #include "temps.h"
 #include "signaux.h"
+#include "clavier.h"
+#include "entree.h"
 
-#define LEXCORE_VERSION "0.10"
+#define LEXCORE_VERSION "0.11"
 
 static int echecs;
 
@@ -233,6 +235,47 @@ static void essais_programmes(void) {
 }
 
 /* ---------- BusyBox : le vrai shell Linux et ses outils ---------- */
+/* ---------- Clavier : on simule de vraies touches (codes du jeu 1) ---------- */
+static int taper(const char *disposition, const uint8_t *codes, int n, const char *attendu) {
+    char recu[32];
+    int lg = 0;
+    char c;
+    entree_vider();
+    clavier_choisir(disposition);
+    for (int i = 0; i < n; i++) clavier_decoder(codes[i]);
+    while (lg < (int)sizeof recu - 1 && entree_essayer(&c)) recu[lg++] = c;
+    recu[lg] = 0;
+    for (int i = 0; ; i++) {
+        if (recu[i] != attendu[i]) return 0;
+        if (!recu[i]) return 1;
+    }
+}
+#define TAPER(disp, att, ...) \
+    taper(disp, (const uint8_t[]){ __VA_ARGS__ }, sizeof((const uint8_t[]){ __VA_ARGS__ }), att)
+
+static void essais_clavier(void) {
+    /* Quebec (canadien-francais) */
+    verifier(TAPER("ca", "é", 0x35, 0xB5), "Clavier Quebec : touche é");
+    verifier(TAPER("ca", "É", 0x2A, 0x35, 0xB5, 0xAA), "Clavier Quebec : Maj + é = É");
+    verifier(TAPER("ca", "ê", 0x1A, 0x9A, 0x12, 0x92), "Clavier Quebec : touche morte ^ puis e = ê");
+    verifier(TAPER("ca", "ï", 0x2A, 0x1B, 0x9B, 0xAA, 0x17, 0x97), "Clavier Quebec : Maj+cedille (trema) puis i = ï");
+    verifier(TAPER("ca", "ç", 0x1B, 0x9B, 0x2E, 0xAE), "Clavier Quebec : cedille puis c = ç");
+    verifier(TAPER("ca", "à", 0x28, 0xA8, 0x1E, 0x9E), "Clavier Quebec : accent grave puis a = à");
+    verifier(TAPER("ca", "@#\\", 0xE0, 0x38, 0x03, 0x83, 0xE0, 0xB8, 0x29, 0xA9, 0xE0, 0x38, 0x29, 0xE0, 0xB8),
+             "Clavier Quebec : AltGr+2 = @, # et AltGr+# = \\");
+    verifier(TAPER("ca", "!/'?", 0x2A, 0x02, 0x04, 0x33, 0x07, 0xAA), "Clavier Quebec : Maj+1 ! Maj+3 / Maj+, ' Maj+6 ?");
+    verifier(TAPER("ca", "^", 0x1A, 0x39), "Clavier Quebec : ^ puis Espace = ^ seul");
+    verifier(TAPER("ca", "ÉQe", 0x3A, 0xBA, 0x35, 0x10, 0x3A, 0xBA, 0x12), "Clavier Quebec : Verr. Maj (É, Q) puis retour");
+    verifier(TAPER("ca", "\004\033[A", 0x1D, 0x20, 0xA0, 0x9D, 0xE0, 0x48, 0xE0, 0xC8), "Clavier : Ctrl+D et fleche haut");
+    /* France (AZERTY) */
+    verifier(TAPER("fr", "azé2", 0x10, 0x11, 0x03, 0x2A, 0x03, 0xAA), "Clavier AZERTY : a z é et Maj+é = 2");
+    verifier(TAPER("fr", "€ô", 0xE0, 0x38, 0x12, 0xE0, 0xB8, 0x1A, 0x18), "Clavier AZERTY : AltGr+e = €, ^ puis o = ô");
+    /* Etats-Unis */
+    verifier(TAPER("us", "q[@", 0x10, 0x1A, 0x2A, 0x03, 0xAA), "Clavier americain : q [ @");
+    entree_vider();
+    clavier_choisir("ca");
+}
+
 static void essais_busybox(void) {
     struct fichier_info f;
     if (fs_chercher("/bin/busybox", &f) < 0) { kprintf("  (BusyBox absent du disque : essais sautes)\n"); return; }
@@ -275,6 +318,7 @@ static void essais_linux(void) {
     verifier(lancer_et_attendre("/bin/fichiers") == 0, "Linux : creer, ecrire, renommer, lister, supprimer (glibc)");
     verifier(lancer_et_attendre("/bin/tubes") == 0, "Linux : tubes, dup2, fcntl, dossier courant (glibc)");
     verifier(lancer_et_attendre("/bin/signaux") == 0, "Linux : signaux (sigaction, kill, SIGPIPE, SIGSEGV, EINTR, SA_RESTART)");
+    essais_clavier();
     essais_busybox();
     tache_dormir(30);
     lancer_et_attendre("/bin/famille");          /* deuxieme passage : rien ne doit fuir */

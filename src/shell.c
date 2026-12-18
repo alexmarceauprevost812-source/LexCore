@@ -11,6 +11,7 @@
 #include "io.h"
 #include "processus.h"
 #include "terminal.h"
+#include "clavier.h"
 
 #define LIGNE_MAX 128
 
@@ -23,9 +24,17 @@ static void lire_ligne(char *ligne) {
     int n = 0;
     for (;;) {
         char c = entree_lire();
+        uint8_t u = (uint8_t)c;
         if (c == '\n' || c == '\r') { kputc('\n'); break; }
-        if (c == '\b' || c == 127) { if (n > 0) { n--; kputs("\b \b"); } continue; }
-        if (c < ' ' || n == LIGNE_MAX - 1) continue;
+        if (c == '\b' || u == 127) {
+            if (n > 0) {
+                while (n > 1 && ((uint8_t)ligne[n - 1] & 0xC0) == 0x80) n--;   /* suite UTF-8 */
+                n--;
+                kputs("\b \b");
+            }
+            continue;
+        }
+        if (u < ' ' || n == LIGNE_MAX - 1) continue;
         ligne[n++] = c;
         kputc(c);
     }
@@ -76,6 +85,39 @@ static void cmd_disque(void) {
             fs_taille_bloc(), fs_blocs_libres(), fs_blocs_total());
 }
 
+/* La disposition choisie est gardee dans /etc/clavier (relue au demarrage) */
+#define FICHIER_CLAVIER "/etc/clavier"
+
+static void charger_clavier(void) {
+    struct fichier_info f;
+    char nom[8] = {0};
+    if (fs_chercher(FICHIER_CLAVIER, &f) == 0 && fs_lire(&f, 0, nom, sizeof nom - 1) > 0)
+        clavier_choisir(nom);
+}
+
+static void cmd_clavier(const char *arg) {
+    static const char *const noms[] = { "ca", "fr", "us" };
+    if (!*arg) {
+        kprintf("  Clavier : %s (%s)\n", clavier_nom(), clavier_description(clavier_nom()));
+        for (int i = 0; i < 3; i++)
+            kprintf("    clavier %s   %s\n", noms[i], clavier_description(noms[i]));
+        return;
+    }
+    if (clavier_choisir(arg) < 0) { kprintf("clavier : \"%s\" inconnu (ca, fr ou us)\n", arg); return; }
+    struct fichier_info f;
+    if (fs_chercher(FICHIER_CLAVIER, &f) < 0 && fs_creer(FICHIER_CLAVIER, 0, &f) < 0) {
+        kprintf("  Clavier : %s (pas garde : /etc/clavier impossible a creer)\n", clavier_description(clavier_nom()));
+        return;
+    }
+    const char *nom = clavier_nom();
+    uint32_t n = 0;
+    while (nom[n]) n++;
+    fs_tronquer(&f, 0);
+    fs_ecrire(&f, 0, nom, n);
+    fs_ecrire(&f, n, "\n", 1);
+    kprintf("  Clavier : %s (garde pour les prochains demarrages)\n", clavier_description(nom));
+}
+
 static void cmd_aide(void) {
     kputs("  aide            cette liste\n"
           "  ls [dossier]    lister un dossier\n"
@@ -84,6 +126,7 @@ static void cmd_aide(void) {
           "  mem             memoire utilisee\n"
           "  disque          informations du disque\n"
           "  effacer         effacer l'ecran\n"
+          "  clavier [ca|fr|us]  voir ou changer la disposition du clavier\n"
           "  redemarrer      redemarrer la machine\n"
           "  <programme>     lancer un programme de /bin (ls /bin pour la liste)\n");
 }
@@ -144,6 +187,7 @@ static void executer(char *ligne) {
     else if (egal(ligne, "mem"))        cmd_mem();
     else if (egal(ligne, "disque"))     cmd_disque();
     else if (egal(ligne, "effacer"))    console_effacer();
+    else if (egal(ligne, "clavier"))    cmd_clavier(arg);
     else if (egal(ligne, "redemarrer")) outb(0x64, 0xFE);
     else lancer(ligne, arg);
 }
@@ -151,6 +195,7 @@ static void executer(char *ligne) {
 void shell_tache(void *argument) {
     (void)argument;
     char ligne[LIGNE_MAX];
+    charger_clavier();
     for (;;) {
         console_couleur(JAUNE, NOIR); kputs("lexcore");
         console_couleur(GRIS_CLAIR, NOIR); kputs("> ");
