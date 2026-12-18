@@ -21,6 +21,9 @@ ISR_SANS_ERREUR \n
 ISR_AVEC_ERREUR \n
 .endr
 
+.global isr128                     # int $0x80 : appels systeme
+ISR_SANS_ERREUR 128
+
 isr_commun:
     pusha
     push %ds

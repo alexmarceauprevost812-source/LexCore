@@ -10,8 +10,9 @@
 #include "fichiers.h"
 #include "entree.h"
 #include "shell.h"
+#include "processus.h"
 
-#define LEXCORE_VERSION "0.4"
+#define LEXCORE_VERSION "0.5"
 
 static int echecs;
 
@@ -146,6 +147,30 @@ static int essais_disque(void) {
     return 0;
 }
 
+/* ---------- Essais des programmes (anneau 3) ---------- */
+static void essais_programmes(void) {
+    int id = processus_lancer("/bin/bonjour");
+    verifier(id > 0, "Programme : charger /bin/bonjour (ELF)");
+    if (id <= 0) return;
+    tache_attendre((uint32_t)id);
+    verifier(tache_dernier_code() == 0, "Programme : execute dans l'anneau 3, code de sortie 0");
+
+    tache_dormir(30);                          /* laisser ramasser le processus */
+    uint32_t pages = pmm_pages_libres();
+    size_t tas = tas_utilise();
+    id = processus_lancer("/bin/bonjour");
+    tache_attendre((uint32_t)id);
+    tache_dormir(30);
+    verifier(pmm_pages_libres() == pages && tas_utilise() == tas,
+             "Programme : sa memoire est entierement rendue");
+
+    id = processus_lancer("/bin/crash");
+    tache_attendre((uint32_t)id);
+    verifier(tache_dernier_code() == 139, "Protection : un programme fautif est arrete, le noyau survit");
+
+    verifier(processus_lancer("/bienvenue.txt") == -2, "Chargeur : refuse un fichier qui n'est pas un programme");
+}
+
 /* Horloge affichee en haut a droite, par sa propre tache */
 static void tache_horloge(void *arg) {
     (void)arg;
@@ -202,7 +227,7 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
     essais_multitache();
     tache_creer("horloge", tache_horloge, 0);
 
-    essais_disque();
+    if (essais_disque() == 0) essais_programmes();
     serie_activer_reception();
 
     if (echecs) {

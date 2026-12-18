@@ -5,7 +5,6 @@
 #include "console.h"
 #include "io.h"
 
-#define TAS_DEBUT 0xD0000000u
 #define MAGIE     0x1E5C0DE5u
 #define ALIGNER(n) (((n) + 15u) & ~15u)
 
@@ -24,6 +23,7 @@ static int agrandir(uint32_t octets) {
     uint32_t total = (octets + sizeof(struct bloc) + TAILLE_PAGE - 1) & ~(TAILLE_PAGE - 1);
     uint32_t ancien = tas_fin;
     for (uint32_t a = 0; a < total; a += TAILLE_PAGE) {
+        if (tas_fin >= TAS_FIN) return -1;
         uint32_t phys = pmm_allouer();
         if (!phys || pages_associer(tas_fin, phys, PAGE_ECRITURE) < 0) return -1;
         tas_fin += TAILLE_PAGE;

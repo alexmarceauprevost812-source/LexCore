@@ -22,9 +22,26 @@ uint32_t pmm_limite(void);             /* fin de la RAM utilisable */
 #define PAGE_ECRITURE   0x2
 #define PAGE_UTILISATEUR 0x4
 
+#define ESPACE_UTILISATEUR_DEBUT 0x40000000u
+#define ESPACE_UTILISATEUR_FIN   0xC0000000u
+#define PDE_UTILISATEUR_DEBUT    (ESPACE_UTILISATEUR_DEBUT >> 22)
+#define PDE_UTILISATEUR_FIN      (ESPACE_UTILISATEUR_FIN >> 22)
+#define TAS_DEBUT                0xD0000000u
+#define TAS_FIN                  0xD4000000u   /* 64 Mo de tas au plus */
+#define RAM_MAX                  ESPACE_UTILISATEUR_DEBUT  /* 1 Go utilise pour l'instant */
+
 void pages_init(void);
 int  pages_associer(uint32_t virt, uint32_t phys, uint32_t drapeaux);
 uint32_t pages_traduire(uint32_t virt); /* 0 si non associee */
+
+/* Espaces memoire des processus */
+uint32_t *pages_noyau(void);
+uint32_t *pages_creer_espace(void);
+void      pages_detruire_espace(uint32_t *rep);
+void      pages_activer(uint32_t *rep);
+int       pages_associer_dans(uint32_t *rep, uint32_t virt, uint32_t phys, uint32_t drapeaux);
+uint32_t  pages_traduire_dans(uint32_t *rep, uint32_t virt);
+int       pages_utilisateur_valide(uint32_t *rep, uint32_t debut, uint32_t taille);
 
 /* Tas du noyau */
 void   tas_init(void);

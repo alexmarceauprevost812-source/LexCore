@@ -7,6 +7,7 @@ struct registres {
     uint32_t edi, esi, ebp, esp, ebx, edx, ecx, eax;
     uint32_t numero, code_erreur;
     uint32_t eip, cs, eflags;
+    uint32_t esp_utilisateur, ss;   /* empiles seulement si on vient de l'anneau 3 */
 };
 
 typedef void (*gestionnaire_irq)(struct registres *r);
@@ -19,6 +20,7 @@ typedef void (*gestionnaire_irq)(struct registres *r);
 extern uint32_t (*ordonnanceur)(uint32_t esp);
 
 void gdt_init(void);
+void tss_pile_noyau(uint32_t esp0);
 void idt_init(void);
 void irq_installer(int irq, gestionnaire_irq g);
 

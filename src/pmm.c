@@ -21,10 +21,10 @@ void pmm_init(struct multiboot_info *mbi) {
         uint32_t pos = mbi->carte_adresse, fin = pos + mbi->carte_longueur;
         while (pos < fin) {
             struct multiboot_carte *e = (struct multiboot_carte *)pos;
-            if (e->type == MB_MEM_DISPONIBLE && e->adresse < 0x100000000ull) {
+            if (e->type == MB_MEM_DISPONIBLE && e->adresse < RAM_MAX) {
                 uint64_t debut = (e->adresse + TAILLE_PAGE - 1) & ~(uint64_t)(TAILLE_PAGE - 1);
                 uint64_t bout  = e->adresse + e->longueur;
-                if (bout > 0x100000000ull) bout = 0x100000000ull;
+                if (bout > RAM_MAX) bout = RAM_MAX;   /* le noyau ne voit que la RAM associee */
                 for (uint64_t a = debut; a + TAILLE_PAGE <= bout; a += TAILLE_PAGE) {
                     uint32_t p = (uint32_t)(a / TAILLE_PAGE);
                     if (occupee(p)) { demarquer(p); libres++; totales++; }
@@ -36,6 +36,7 @@ void pmm_init(struct multiboot_info *mbi) {
     } else {
         /* Pas de carte : on se fie a mem_haute (RAM a partir de 1 Mo) */
         uint32_t bout = 0x100000 + mbi->mem_haute * 1024;
+        if (bout > RAM_MAX) bout = RAM_MAX;
         for (uint32_t a = 0x100000; a + TAILLE_PAGE <= bout; a += TAILLE_PAGE) {
             demarquer(a / TAILLE_PAGE); libres++; totales++;
         }

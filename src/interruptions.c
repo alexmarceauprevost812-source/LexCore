@@ -3,14 +3,28 @@
 #include "console.h"
 #include "io.h"
 #include "entree.h"
+#include "tache.h"
+#include "appels.h"
 
 /* ---------- GDT : segments plats code/donnees noyau ---------- */
 struct gdt_entree { uint16_t lim_bas, base_bas; uint8_t base_mil, acces, gran, base_haut; } __attribute__((packed));
 struct gdt_ptr    { uint16_t limite; uint32_t base; } __attribute__((packed));
 
-static struct gdt_entree gdt[3];
+static struct gdt_entree gdt[6];
 static struct gdt_ptr gdtp;
 extern void gdt_charger(struct gdt_ptr *p);
+
+/* TSS : sert seulement a dire au CPU quelle pile noyau utiliser
+ * quand un programme (anneau 3) est interrompu. */
+struct tss {
+    uint32_t prec, esp0, ss0, esp1, ss1, esp2, ss2, cr3, eip, eflags;
+    uint32_t eax, ecx, edx, ebx, esp, ebp, esi, edi;
+    uint32_t es, cs, ss, ds, fs, gs, ldt;
+    uint16_t piege, iomap;
+} __attribute__((packed));
+static struct tss tss;
+
+void tss_pile_noyau(uint32_t esp0) { tss.esp0 = esp0; }
 
 static void gdt_poser(int i, uint32_t base, uint32_t lim, uint8_t acces, uint8_t gran) {
     gdt[i].base_bas  = base & 0xFFFF;
@@ -25,9 +39,15 @@ void gdt_init(void) {
     gdt_poser(0, 0, 0, 0, 0);                 /* nul */
     gdt_poser(1, 0, 0xFFFFFFFF, 0x9A, 0xCF);  /* 0x08 code noyau */
     gdt_poser(2, 0, 0xFFFFFFFF, 0x92, 0xCF);  /* 0x10 donnees noyau */
+    gdt_poser(3, 0, 0xFFFFFFFF, 0xFA, 0xCF);  /* 0x18 code programmes (anneau 3) */
+    gdt_poser(4, 0, 0xFFFFFFFF, 0xF2, 0xCF);  /* 0x20 donnees programmes (anneau 3) */
+    tss.ss0 = 0x10;
+    tss.iomap = sizeof(tss);                  /* aucun port permis aux programmes */
+    gdt_poser(5, (uint32_t)&tss, sizeof(tss) - 1, 0x89, 0x00);  /* 0x28 TSS */
     gdtp.limite = sizeof(gdt) - 1;
     gdtp.base   = (uint32_t)&gdt;
     gdt_charger(&gdtp);
+    __asm__ volatile ("ltr %w0" : : "r"(0x28));
 }
 
 /* ---------- PIC : on deplace les IRQ 0-15 vers les vecteurs 32-47 ---------- */
@@ -54,6 +74,7 @@ struct idt_ptr    { uint16_t limite; uint32_t base; } __attribute__((packed));
 static struct idt_entree idt[256];
 static struct idt_ptr idtp;
 extern uint32_t isr_table[49];
+extern void isr128(void);
 static gestionnaire_irq irqs[16];
 uint32_t (*ordonnanceur)(uint32_t esp);
 
@@ -65,6 +86,12 @@ void idt_init(void) {
         idt[i].zero      = 0;
         idt[i].drapeaux  = 0x8E;              /* present, anneau 0, porte d'interruption */
     }
+    /* int $0x80 : appels systeme, permis depuis l'anneau 3 (comme Linux i386) */
+    idt[0x80].base_bas  = (uint32_t)isr128 & 0xFFFF;
+    idt[0x80].base_haut = ((uint32_t)isr128 >> 16) & 0xFFFF;
+    idt[0x80].selecteur = 0x08;
+    idt[0x80].zero      = 0;
+    idt[0x80].drapeaux  = 0xEE;
     idtp.limite = sizeof(idt) - 1;
     idtp.base   = (uint32_t)&idt;
     __asm__ volatile ("lidt %0" : : "m"(idtp));
@@ -88,6 +115,23 @@ static const char *exceptions[32] = {
 };
 
 uint32_t isr_gestionnaire(struct registres *r) {
+    if (r->numero == 0x80) return appel_systeme(r);
+
+    if (r->numero < 32 && (r->cs & 3) == 3) {
+        /* Un programme a fait une faute : on l'arrete, le noyau continue */
+        console_couleur(ROUGE_CLAIR, NOIR);
+        kprintf("Programme arrete : %s a EIP=%08x", exceptions[r->numero], r->eip);
+        if (r->numero == 14) {
+            uint32_t cr2;
+            __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
+            kprintf(" (adresse %08x)", cr2);
+        }
+        kputc('\n');
+        console_couleur(GRIS_CLAIR, NOIR);
+        tache_terminer_courante(139);           /* comme un "Segmentation fault" Linux */
+        return ordonnanceur((uint32_t)r);
+    }
+
     if (r->numero < 32) {
         console_couleur(BLANC, ROUGE);
         kprintf("\n*** LexCore : PANIQUE ***\nException %u : %s (code %x)\nEIP=%08x CS=%x EFLAGS=%08x\n",

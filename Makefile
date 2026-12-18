@@ -16,11 +16,24 @@ QEMU   := qemu-system-i386 -m 256 -kernel $(NOYAU) \
 
 all: $(NOYAU) $(DISQUE)
 
+# Programmes (anneau 3) : ELF i386 statiques, appels systeme Linux
+PROG_SRC := $(wildcard programmes/*.c)
+PROGS    := $(patsubst programmes/%.c,build/bin/%,$(PROG_SRC))
+PFLAGS   := -m32 -std=gnu11 -ffreestanding -fno-pie -fno-stack-protector \
+            -fno-asynchronous-unwind-tables -nostdlib -O2 -Wall -Wextra
+
+build/bin/%: programmes/%.c programmes/lexlib.h programmes/programme.ld
+	@mkdir -p build/bin
+	$(CC) $(PFLAGS) -c $< -o $@.o
+	$(LD) -m elf_i386 -T programmes/programme.ld $@.o -o $@
+	@rm -f $@.o
+
 # Disque de 8 Mo : systeme de fichiers ext2 sur les 7 premiers Mo, le dernier Mo
 # reste libre pour les essais d'ecriture brute du pilote.
-$(DISQUE): $(shell find racine -type f)
+$(DISQUE): $(shell find racine -type f) $(PROGS)
 	@mkdir -p build
 	rm -rf build/racine && cp -r racine build/racine
+	mkdir -p build/racine/bin && cp $(PROGS) build/racine/bin/
 	mkdir -p build/racine/essais && seq 1 10000 > build/racine/essais/grand.txt
 	dd if=/dev/zero of=$@ bs=1M count=8 status=none
 	mke2fs -q -F -t ext2 -b 1024 -d build/racine $@ 7168
@@ -44,9 +57,9 @@ run: all
 
 # Test sans ecran : demarre, tape quelques commandes par le port serie, affiche tout
 test: all
-	(sleep 4; for c in aide ls "ls /lexos" "cat bienvenue.txt" "cat /lexos/portail.txt" taches mem; \
-	   do printf '%s\r' "$$c"; sleep 0.4; done; sleep 1) | \
-	   timeout 10 $(QEMU) -display none -serial stdio || true
+	(sleep 4; for c in aide "ls /bin" "cat /lexos/portail.txt" bonjour compte crash taches mem; \
+	   do printf '%s\r' "$$c"; sleep 1.2; done; sleep 1) | \
+	   timeout 16 $(QEMU) -display none -serial stdio || true
 
 clean:
 	rm -rf build
