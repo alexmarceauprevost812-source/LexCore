@@ -137,8 +137,10 @@ $(NOYAU): $(OBJ) linker.ld
 run: all
 	$(QEMU) -serial stdio
 
-# Test sans ecran : demarre, tape quelques commandes par le port serie, affiche tout
+# Test sans ecran : fabrique des fichiers orphelins (LexCore doit les liberer au
+# demarrage), demarre, tape quelques commandes par le port serie, affiche tout
 test: all
+	sh outils/orphelins.sh $(DISQUE)
 	sh outils/clavier-serie.sh 24 \
 	   "sleep 30" "^C" \
 	   "portail natif" "bonjour.exe un \"deux trois\"" \

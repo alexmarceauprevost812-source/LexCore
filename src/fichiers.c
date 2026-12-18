@@ -858,6 +858,37 @@ static void liberer_fichier(uint32_t numero, struct inode *ino, int lien, int do
     liberer_inode(numero, dossier);
 }
 
+/* Fichiers orphelins : effaces (plus aucun nom, liens == 0) mais encore ouverts
+ * quand la machine a ete coupee. Leur derniere fermeture n'a jamais eu lieu :
+ * leur inode et leurs blocs restent pris pour rien, et e2fsck s'en plaint.
+ * Au montage, personne n'a rien d'ouvert : on les libere, comme Linux.
+ * On ne lit que les inodes marques pris dans les cartes (quelques milliers). */
+int fs_liberer_orphelins(void) {
+    if (!monte) return -E_IO;
+    uint8_t *carte = kmalloc(taille_bloc);
+    if (!carte) return -E_IO;
+    int liberes = 0;
+    uint32_t premier = sb.revision >= 1 ? sb.premier_inode : 11;    /* revision 0 : toujours 11 */
+    for (uint32_t g = 0; g < nb_groupes; g++) {
+        if (groupes[g].inodes_libres >= sb.inodes_par_groupe) continue;   /* groupe vide */
+        if (lire_bloc(groupes[g].carte_inodes, carte) < 0) continue;
+        for (uint32_t i = 0; i < sb.inodes_par_groupe && i / 8 < taille_bloc; i++) {
+            if (!(carte[i / 8] & (1 << (i % 8)))) continue;
+            uint32_t numero = g * sb.inodes_par_groupe + i + 1;
+            if (numero < premier && numero != INODE_RACINE) continue;  /* inodes reserves d'ext2 */
+            struct inode ino;
+            if (lire_inode(numero, &ino) < 0 || ino.liens != 0 || ino.mode == 0) continue;
+            uint16_t type = ino.mode & MODE_TYPE;
+            liberer_fichier(numero, &ino, type == MODE_LIEN, type == MODE_DOSSIER);
+            ecrire_inode(numero, &ino);
+            liberes++;
+        }
+    }
+    kfree(carte);
+    if (liberes) ecrire_meta();
+    return liberes;
+}
+
 void fs_ouvert_lacher(uint32_t inode) {
     uint32_t f = irq_couper();
     int i = ouvert_trouver(inode);

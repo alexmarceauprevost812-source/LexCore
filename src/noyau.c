@@ -18,7 +18,7 @@
 #include "clavier.h"
 #include "entree.h"
 
-#define LEXCORE_VERSION "0.23"
+#define LEXCORE_VERSION "0.24"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -225,6 +225,10 @@ static int essais_disque(void) {
     struct fichier_info f_tmp;
     if (fs_monter() < 0) { verifier(0, "ext2 : monter le systeme de fichiers"); return -1; }
     ok("ext2 : systeme de fichiers monte");
+    /* fichiers effaces mais encore ouverts quand la machine a ete coupee */
+    int orphelins = fs_liberer_orphelins();
+    verifier(orphelins >= 0, "ext2 : fichiers orphelins liberes");
+    if (orphelins > 0) kprintf("       (%d fichier(s) orphelin(s) d'un arret brusque liberes)\n", orphelins);
     /* /tmp et /dev/shm sont vides a chaque demarrage, comme le tmpfs de Linux
      * (ici sur le disque : un vrai tmpfs en memoire viendra plus tard) */
     uint32_t restes = vider_dossier("/tmp") + vider_dossier("/dev/shm");
