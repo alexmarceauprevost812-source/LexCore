@@ -464,6 +464,33 @@ uint32_t *tache_repertoire_de(uint32_t id) {
     return t ? t->repertoire : 0;
 }
 
+/* Chaque tic d'horloge (interruption) : ITIMER_REAL de tous les processus,
+ * ITIMER_VIRTUAL (temps passe dans le programme) et ITIMER_PROF (programme + noyau)
+ * de celui qui tourne. */
+void tache_tic(struct registres *r) {
+    if (!courante) return;
+    uint32_t maintenant = horloge_ticks();
+    struct tache *t = courante;
+    for (uint32_t i = 0; i < nombre; i++, t = t->suivante) {
+        if (!t->proc || t->etat == TERMINEE) continue;
+        struct minuterie *m = &t->proc->minuteries[0];
+        if (m->valeur && (int32_t)(maintenant - m->valeur) >= 0) {
+            m->valeur = m->intervalle ? maintenant + m->intervalle : 0;
+            signal_envoyer_a(t->proc, t->id, 14);           /* SIGALRM */
+        }
+    }
+    if (courante->proc && courante->etat != TERMINEE) {
+        for (int w = 1; w <= 2; w++) {
+            struct minuterie *m = &courante->proc->minuteries[w];
+            if (w == 1 && (r->cs & 3) != 3) continue;       /* VIRTUAL : seulement dans le programme */
+            if (m->valeur && --m->valeur == 0) {
+                m->valeur = m->intervalle;
+                signal_envoyer_a(courante->proc, courante->id, w == 1 ? 26 : 27);   /* SIGVTALRM, SIGPROF */
+            }
+        }
+    }
+}
+
 /* fork : copie complete du processus en cours (memoire, fichiers, FPU) ;
  * l'enfant reprend au meme endroit avec eax = 0. */
 int tache_fork(struct registres *r) {
@@ -482,6 +509,7 @@ int tache_fork(struct registres *r) {
     *proc = *courante->proc;
     proc->refs = proc->vivants = 1;            /* seul le thread qui appelle fork est copie */
     proc->en_sortie = 0;
+    for (int i = 0; i < 3; i++) proc->minuteries[i].valeur = proc->minuteries[i].intervalle = 0;   /* pas heritees */
     descripteurs_dupliquer(proc);              /* l'enfant partage les fichiers et tubes ouverts */
     t->proc = proc;
     t->tls_base = courante->tls_base;

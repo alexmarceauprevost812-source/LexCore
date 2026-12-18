@@ -4,13 +4,12 @@
  * le noyau les lit et les ecrit au travers de la carte directe (PHYS). */
 #include "memoire.h"
 #include "console.h"
+#include "io.h"
 
 static uint32_t *noyau_rep;            /* adresse physique */
-static int pagination_active;
 
-static uint32_t *acces(uint32_t phys) {
-    return pagination_active ? (uint32_t *)PHYS(phys) : (uint32_t *)phys;
-}
+/* La RAM est visible a partir de 0xC0000000 des le demarrage (boot.S) */
+static uint32_t *acces(uint32_t phys) { return (uint32_t *)PHYS(phys); }
 
 static uint32_t page_vide(void) {
     uint32_t phys = pmm_allouer();
@@ -37,13 +36,51 @@ int pages_associer_dans(uint32_t *rep_phys, uint32_t virt, uint32_t phys, uint32
     rep[ir] |= drapeaux & PAGE_UTILISATEUR;
     uint32_t *table = acces(rep[ir] & ~0xFFFu);
     table[it] = (phys & ~0xFFFu) | (drapeaux & 0xFFF) | PAGE_PRESENTE;
-    if (pagination_active && rep_actif() == (uint32_t)rep_phys)
+    if (rep_actif() == (uint32_t)rep_phys)
         __asm__ volatile ("invlpg (%0)" : : "r"(virt) : "memory");
     return 0;
 }
 
 int pages_associer(uint32_t virt, uint32_t phys, uint32_t drapeaux) {
     return pages_associer_dans(noyau_rep, virt, phys, drapeaux);
+}
+
+/* L'entree de table d'une adresse (0 si sa table n'existe pas) */
+static uint32_t *entree(uint32_t *rep_phys, uint32_t virt) {
+    uint32_t pde = acces((uint32_t)rep_phys)[virt >> 22];
+    if (!(pde & PAGE_PRESENTE)) return 0;
+    return &acces(pde & ~0xFFFu)[(virt >> 12) & 0x3FF];
+}
+
+int pages_reserver_dans(uint32_t *rep_phys, uint32_t virt) {
+    uint32_t *pte = entree(rep_phys, virt);
+    if (!pte) {                                /* creer la table, sans page dedans */
+        uint32_t *rep = acces((uint32_t)rep_phys);
+        uint32_t table = page_vide();
+        if (!table) return -1;
+        rep[virt >> 22] = table | PAGE_PRESENTE | PAGE_ECRITURE | PAGE_UTILISATEUR;
+        pte = entree(rep_phys, virt);
+    }
+    if (!*pte) *pte = PAGE_RESERVEE;
+    return 0;
+}
+
+int pages_occupee_dans(uint32_t *rep_phys, uint32_t virt) {
+    uint32_t *pte = entree(rep_phys, virt);
+    return pte && *pte;
+}
+
+int pages_remplir(uint32_t *rep_phys, uint32_t virt) {
+    uint32_t f = irq_couper();
+    uint32_t *pte = entree(rep_phys, virt);
+    int r = 0;
+    if (pte && *pte == PAGE_RESERVEE) {
+        uint32_t phys = page_vide();           /* une page neuve, a zero */
+        if (!phys) r = -1;
+        else { *pte = 0; r = pages_associer_dans(rep_phys, virt & ~0xFFFu, phys, PAGE_ECRITURE | PAGE_UTILISATEUR) < 0 ? -1 : 1; }
+    }
+    irq_restaurer(f);
+    return r;
 }
 
 /* Retire une page d'un programme et rend la page physique */
@@ -53,6 +90,7 @@ void pages_retirer_dans(uint32_t *rep_phys, uint32_t virt) {
     if (!(pde & PAGE_PRESENTE)) return;
     uint32_t *table = acces(pde & ~0xFFFu);
     uint32_t *pte = &table[(virt >> 12) & 0x3FF];
+    if (*pte == PAGE_RESERVEE) { *pte = 0; return; }
     if (!(*pte & PAGE_PRESENTE)) return;
     pmm_liberer(*pte & ~0xFFFu);
     *pte = 0;
@@ -76,7 +114,7 @@ uint32_t *pages_creer_espace(void) {
     if (!phys) return 0;
     uint32_t *rep = acces(phys), *noyau = acces((uint32_t)noyau_rep);
     for (uint32_t i = 0; i < 1024; i++)        /* partie noyau partagee ; partie programme vide */
-        if (i < PDE_UTILISATEUR_DEBUT || i >= PDE_UTILISATEUR_FIN) rep[i] = noyau[i];
+        if (i >= PDE_UTILISATEUR_FIN) rep[i] = noyau[i];
     return (uint32_t *)phys;
 }
 
@@ -89,6 +127,10 @@ uint32_t *pages_copier_espace(uint32_t *source_phys) {
         if (!(src[i] & PAGE_PRESENTE)) continue;
         uint32_t *table = acces(src[i] & ~0xFFFu);
         for (uint32_t j = 0; j < 1024; j++) {
+            if (table[j] == PAGE_RESERVEE) {   /* promesse : l'enfant a la meme */
+                if (pages_reserver_dans(copie, (i << 22) | (j << 12)) < 0) { pages_detruire_espace(copie); return 0; }
+                continue;
+            }
             if (!(table[j] & PAGE_PRESENTE)) continue;
             if (table[j] & PAGE_PARTAGEE) {    /* MAP_SHARED : la meme page des deux cotes */
                 uint32_t meme = table[j] & ~0xFFFu;
@@ -144,18 +186,15 @@ int pages_utilisateur_valide(uint32_t *rep, uint32_t debut, uint32_t taille) {
     if (debut < ESPACE_UTILISATEUR_DEBUT || debut + taille < debut || debut + taille > ESPACE_UTILISATEUR_FIN)
         return 0;
     for (uint32_t p = debut & ~0xFFFu; p < debut + taille; p += TAILLE_PAGE)
-        if (!pages_traduire_dans(rep, p)) return 0;
+        if (!pages_traduire_dans(rep, p) && pages_remplir(rep, p) != 1) return 0;
     return 1;
 }
 
 void pages_init(void) {
     noyau_rep = (uint32_t *)page_vide();
 
-    /* Le noyau lui-meme (charge a 1 Mo) et l'ecran VGA */
-    for (uint32_t a = 0; a < NOYAU_IDENTITE_FIN; a += TAILLE_PAGE)
-        pages_associer(a, a, PAGE_ECRITURE);
-
-    /* Toute la RAM, vue a partir de 0xC0000000 */
+    /* Toute la RAM, vue a partir de 0xC0000000 : le noyau (0xC0100000) et l'ecran
+     * VGA (0xC00B8000) en font partie. Rien en bas : c'est la place des programmes. */
     uint32_t fin = pmm_limite();
     if (fin > RAM_MAX || fin == 0) fin = RAM_MAX;
     for (uint32_t a = 0; a < fin; a += TAILLE_PAGE)
@@ -167,10 +206,5 @@ void pages_init(void) {
     for (uint32_t a = TAS_DEBUT; a < TAS_FIN; a += 0x400000)
         rep[a >> 22] = page_vide() | PAGE_PRESENTE | PAGE_ECRITURE;
 
-    __asm__ volatile ("mov %0, %%cr3" : : "r"(noyau_rep));
-    uint32_t cr0;
-    __asm__ volatile ("mov %%cr0, %0" : "=r"(cr0));
-    cr0 |= 0x80000000u;                         /* bit PG */
-    __asm__ volatile ("mov %0, %%cr0" : : "r"(cr0));
-    pagination_active = 1;
+    __asm__ volatile ("mov %0, %%cr3" : : "r"(noyau_rep) : "memory");   /* adieu le repertoire provisoire */
 }

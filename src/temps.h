@@ -4,3 +4,8 @@
 
 void     temps_init(void);       /* lit l'horloge CMOS une fois au demarrage */
 uint32_t temps_unix(void);       /* secondes depuis le 1er janvier 1970 (UTC) */
+uint64_t temps_ns(void);         /* nanosecondes depuis le demarrage (CLOCK_MONOTONIC) */
+uint64_t temps_reel_ns(void);    /* nanosecondes depuis 1970 (CLOCK_REALTIME) */
+uint64_t temps_reel_vers_ns(uint64_t reel);   /* heure reelle -> temps depuis le demarrage */
+/* Couper des nanosecondes en secondes + reste, sans division 64 bits */
+void     temps_decouper(uint64_t ns, uint32_t *sec, uint32_t *reste);

@@ -17,7 +17,7 @@
 #include "clavier.h"
 #include "entree.h"
 
-#define LEXCORE_VERSION "0.17"
+#define LEXCORE_VERSION "0.18"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -72,7 +72,8 @@ static void essais_memoire(void) {
     verifier(a && b && a != b && c == a, "Pages physiques : allouer / liberer / reutiliser");
     pmm_liberer(b); pmm_liberer(c);
 
-    verifier(pages_traduire(0xB8000) == 0xB8000, "Pagination : ecran VGA associe a l'identique");
+    verifier(pages_traduire(0xC00B8000) == 0xB8000 && !pages_traduire(0x400000) && pages_traduire((uint32_t)pages_init) == (uint32_t)pages_init - 0xC0000000,
+             "Pagination : noyau en haut (0xC0100000), le bas libre pour les programmes");
 
     char *p1 = kmalloc(100);
     int  *p2 = kmalloc(5000 * sizeof(int));
@@ -357,6 +358,7 @@ static void essais_linux(void) {
     verifier(lancer_et_attendre("/bin/tubes") == 0, "Linux : tubes, dup2, fcntl, dossier courant (glibc)");
     verifier(lancer_et_attendre("/bin/dynamique") == 0, "Linux : programme dynamique (ld-linux.so.2, libc.so.6, libm.so.6)");
     verifier(lancer_et_attendre("/bin/peripheriques") == 0, "Linux : /dev/null, /dev/zero, /dev/urandom, /tmp");
+    verifier(lancer_et_attendre("/bin/minuteries") == 0, "Linux : horloge fine, alarm, setitimer, MAP_FIXED bas");
     verifier(lancer_et_attendre("/bin/attente") == 0, "Linux : poll, select, epoll (EPOLLET), eventfd");
     verifier(lancer_et_attendre("/bin/prises") == 0, "Linux : sockets Unix (connect/accept, SCM_RIGHTS)");
     verifier(lancer_et_attendre("/bin/partage") == 0, "Linux : memoire partagee (MAP_SHARED, fork, fichier, msync)");
@@ -401,7 +403,8 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
           " | |__|  __/>  <  | |__| (_) | | |  __/\n"
           " |_____\\___/_/\\_\\  \\____\\___/|_|  \\___|\n\n");
     console_couleur(BLANC, NOIR);
-    kprintf("LexCore v%s - le coeur de LexOS\n\n", LEXCORE_VERSION);
+    kprintf("LexCore v%s - le coeur de LexOS\n", LEXCORE_VERSION);
+    kprintf("Projet signe Alex Marceau Prevost, construit avec Claude\n\n");
     console_couleur(GRIS_CLAIR, NOIR);
 
     if (magie != MULTIBOOT_MAGIE) {

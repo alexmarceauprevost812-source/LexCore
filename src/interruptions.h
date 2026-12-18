@@ -28,5 +28,6 @@ void irq_installer(int irq, gestionnaire_irq g);
 
 void horloge_init(uint32_t frequence);
 uint32_t horloge_ticks(void);
+void     horloge_precise(uint32_t *tic, uint32_t *ns);   /* tic + nanosecondes dedans */
 
 void clavier_init(void);

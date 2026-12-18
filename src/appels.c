@@ -6,6 +6,7 @@
 #include "partage.h"
 #include "prises.h"
 #include "veille.h"
+#include "io.h"
 #include "console.h"
 #include "entree.h"
 #include "memoire.h"
@@ -34,7 +35,7 @@ enum {
     SYS_LSEEK = 19, SYS_GETPID = 20, SYS_GETUID = 24, SYS_ACCESS = 33, SYS_BRK = 45,
     SYS_GETGID = 47, SYS_GETEUID = 49, SYS_GETEGID = 50, SYS_IOCTL = 54,
     SYS_READLINK = 85, SYS_MUNMAP = 91, SYS_UNAME = 122, SYS_MPROTECT = 125,
-    SYS_LLSEEK = 140, SYS_PSELECT6 = 308, SYS_PSELECT6_TIME64 = 413, SYS_EPOLL_CREATE = 254, SYS_EPOLL_CTL = 255, SYS_EPOLL_WAIT = 256, SYS_EPOLL_PWAIT = 319, SYS_EPOLL_CREATE1 = 329, SYS_EPOLL_PWAIT2 = 441, SYS_EVENTFD = 323, SYS_EVENTFD2 = 328, SYS_SOCKETCALL = 102, SYS_SOCKET = 359, SYS_SOCKETPAIR = 360, SYS_BIND = 361, SYS_CONNECT = 362, SYS_LISTEN = 363, SYS_ACCEPT4 = 364, SYS_GETSOCKOPT = 365, SYS_SETSOCKOPT = 366, SYS_GETSOCKNAME = 367, SYS_GETPEERNAME = 368, SYS_SENDTO = 369, SYS_SENDMSG = 370, SYS_RECVFROM = 371, SYS_RECVMSG = 372, SYS_SHUTDOWN = 373, SYS_UTIMENSAT = 320, SYS_UTIMENSAT_TIME64 = 412, SYS_PREAD64 = 180, SYS_PWRITE64 = 181, SYS_WRITEV = 146, SYS_SCHED_YIELD = 158, SYS_NANOSLEEP = 162,
+    SYS_LLSEEK = 140, SYS_PSELECT6 = 308, SYS_PSELECT6_TIME64 = 413, SYS_EPOLL_CREATE = 254, SYS_EPOLL_CTL = 255, SYS_EPOLL_WAIT = 256, SYS_EPOLL_PWAIT = 319, SYS_EPOLL_CREATE1 = 329, SYS_EPOLL_PWAIT2 = 441, SYS_EVENTFD = 323, SYS_EVENTFD2 = 328, SYS_SOCKETCALL = 102, SYS_SOCKET = 359, SYS_SOCKETPAIR = 360, SYS_BIND = 361, SYS_CONNECT = 362, SYS_LISTEN = 363, SYS_ACCEPT4 = 364, SYS_GETSOCKOPT = 365, SYS_SETSOCKOPT = 366, SYS_GETSOCKNAME = 367, SYS_GETPEERNAME = 368, SYS_SENDTO = 369, SYS_SENDMSG = 370, SYS_RECVFROM = 371, SYS_RECVMSG = 372, SYS_SHUTDOWN = 373, SYS_UTIMENSAT = 320, SYS_UTIMENSAT_TIME64 = 412, SYS_PREAD64 = 180, SYS_PWRITE64 = 181, SYS_WRITEV = 146, SYS_SCHED_YIELD = 158, SYS_NANOSLEEP = 162, SYS_ALARM = 27, SYS_SETITIMER = 104, SYS_GETITIMER = 105, SYS_CLOCK_GETRES = 266, SYS_CLOCK_GETRES64 = 406,
     SYS_RT_SIGACTION = 174, SYS_RT_SIGPROCMASK = 175, SYS_GETCWD = 183,
     SYS_UGETRLIMIT = 191, SYS_MMAP2 = 192, SYS_STAT64 = 195, SYS_FSTAT64 = 197,
     SYS_GETUID32 = 199, SYS_GETGID32 = 200, SYS_GETEUID32 = 201, SYS_GETEGID32 = 202,
@@ -76,6 +77,7 @@ enum { EINTR = 4, EIO = 5, EPIPE = 32, ERANGE = 34, ENAMETOOLONG = 36, ESRCH = 3
 #define PROT_WRITE      0x2
 #define MAP_FIXED       0x10
 #define MAP_ANONYMOUS   0x20
+#define MAP_FIXED_NOREPLACE 0x100000
 #define CLONE_VM        0x00000100
 #define CLONE_FILES     0x00000400
 #define CLONE_SIGHAND   0x00000800
@@ -810,6 +812,29 @@ static int32_t sys_brk(uint32_t demande) {
 /* mmap2 : memoire anonyme, ou morceau de fichier.
  *   MAP_PRIVATE : une copie a soi (c'est ainsi que ld-linux.so.2 place libc.so.6).
  *   MAP_SHARED  : les memes pages pour tous (partage.c) ; fork les partage aussi. */
+#define MMAP_HAUT 0xB0000000u
+
+/* Rien d'associe ni de promis sur [debut, debut+taille) ? */
+static int zone_libre(uint32_t debut, uint32_t taille) {
+    for (uint32_t a = debut; a < debut + taille; a += TAILLE_PAGE)
+        if (pages_occupee_dans(tache_repertoire(), a)) return 0;
+    return 1;
+}
+
+/* Une place libre sous mmap_bas, en descendant ; saute ce que le programme a
+ * place lui-meme avec MAP_FIXED (le preloader de Wine reserve de grandes zones). */
+static uint32_t trouver_trou(struct processus_info *p, uint32_t taille) {
+    uint32_t haut = p->mmap_bas;
+    for (;;) {
+        if (haut < taille || haut - taille <= p->brk_actuel + TAILLE_PAGE) return 0;
+        uint32_t debut = haut - taille, a = haut;
+        while (a > debut && !pages_occupee_dans(tache_repertoire(), a - TAILLE_PAGE)) a -= TAILLE_PAGE;
+        if (a == debut) { p->mmap_bas = debut; return debut; }
+        haut = a - TAILLE_PAGE;                /* sous la page occupee */
+        while (haut > p->brk_actuel && pages_occupee_dans(tache_repertoire(), haut - TAILLE_PAGE)) haut -= TAILLE_PAGE;
+    }
+}
+
 static int32_t sys_mmap2(uint32_t adresse, uint32_t taille, int protection, int drapeaux, int fd, uint32_t page_fichier) {
     struct processus_info *p = tache_processus();
     if (taille == 0 || taille > 0xFFFFF000u) return -EINVAL;
@@ -824,15 +849,21 @@ static int32_t sys_mmap2(uint32_t adresse, uint32_t taille, int protection, int 
     }
     taille = (taille + TAILLE_PAGE - 1) & ~(TAILLE_PAGE - 1);
     uint32_t debut;
-    if (drapeaux & MAP_FIXED) {
-        if (adresse & 0xFFF || adresse < ESPACE_UTILISATEUR_DEBUT || adresse + taille > ESPACE_UTILISATEUR_FIN)
-            return -EINVAL;
+    if (drapeaux & (MAP_FIXED | MAP_FIXED_NOREPLACE)) {
+        if (adresse & 0xFFF) return -EINVAL;
+        if (adresse < ESPACE_UTILISATEUR_DEBUT) return -EPERM;   /* sous vm.mmap_min_addr, comme Linux */
+        if (adresse + taille > ESPACE_UTILISATEUR_FIN || adresse + taille < adresse) return -ENOMEM;
+        if (!(drapeaux & MAP_FIXED)) {          /* NOREPLACE : seulement si tout est libre */
+            if (!zone_libre(adresse, taille)) return -EEXIST;
+        }
         debut = adresse;
         for (uint32_t a = debut; a < debut + taille; a += TAILLE_PAGE) pages_retirer_dans(tache_repertoire(), a);
+    } else if (adresse && !(adresse & 0xFFF) && adresse >= ESPACE_UTILISATEUR_DEBUT &&
+               adresse + taille <= MMAP_HAUT && adresse + taille > adresse && zone_libre(adresse, taille)) {
+        debut = adresse;                       /* l'adresse suggeree est libre : comme Linux, la prendre */
     } else {
-        if (p->mmap_bas - taille <= p->brk_actuel + TAILLE_PAGE) return -ENOMEM;
-        debut = p->mmap_bas - taille;
-        p->mmap_bas = debut;
+        debut = trouver_trou(p, taille);
+        if (!debut) return -ENOMEM;
     }
     if (drapeaux & MAP_SHARED) {
         int e = o ? partage_fichier(tache_repertoire(), debut, taille, &o->fichier, page_fichier, protection & PROT_WRITE)
@@ -841,6 +872,14 @@ static int32_t sys_mmap2(uint32_t adresse, uint32_t taille, int protection, int 
             for (uint32_t a = debut; a < debut + taille; a += TAILLE_PAGE) pages_retirer_dans(tache_repertoire(), a);
             return -ENOMEM;
         }
+        return (int32_t)debut;
+    }
+    if (!o) {                                  /* anonyme : promettre les pages, les creer au premier acces */
+        for (uint32_t a = debut; a < debut + taille; a += TAILLE_PAGE)
+            if (pages_reserver_dans(tache_repertoire(), a) < 0) {
+                for (uint32_t b = debut; b < a; b += TAILLE_PAGE) pages_retirer_dans(tache_repertoire(), b);
+                return -ENOMEM;
+            }
         return (int32_t)debut;
     }
     if (processus_preparer_pages(tache_repertoire(), debut, debut + taille) < 0) return -ENOMEM;
@@ -1360,19 +1399,31 @@ static int32_t sys_uname(uint32_t tampon) {
     return 0;
 }
 
-/* Horloges "REALTIME" : heure reelle ; les autres : temps depuis le demarrage */
+/* Horloges "REALTIME" : heure reelle ; les autres : temps depuis le demarrage.
+ * Precision : un pas du PIT (838 ns), plus seulement le tic de 10 ms. */
+static int horloge_reelle(int horloge) {
+    return horloge == 0 || horloge == 5 || horloge == 8 || horloge == 11;   /* REALTIME, _COARSE, _ALARM, TAI */
+}
+
+static void ecrire_timespec(uint32_t ts, int en_64bits, uint64_t ns) {
+    uint32_t sec, reste;
+    temps_decouper(ns, &sec, &reste);
+    if (en_64bits) { ((int64_t *)ts)[0] = sec; ((int64_t *)ts)[1] = reste; }
+    else { ((int32_t *)ts)[0] = (int32_t)sec; ((int32_t *)ts)[1] = (int32_t)reste; }
+}
+
 static int32_t sys_clock_gettime(int horloge, uint32_t ts, int en_64bits) {
+    if (horloge < 0 || horloge > 11) return -EINVAL;
     if (!memoire_ok(ts, en_64bits ? 16 : 8)) return -EFAULT;
-    uint32_t t = horloge_ticks();
-    int reelle = horloge == 0 || horloge == 5 || horloge == 8 || horloge == 11;  /* REALTIME, _COARSE, _ALARM, TAI */
-    uint32_t sec = reelle ? temps_unix() : t / 100;
-    if (en_64bits) {
-        ((int64_t *)ts)[0] = sec;
-        ((int64_t *)ts)[1] = (int64_t)(t % 100) * 10000000;
-    } else {
-        ((int32_t *)ts)[0] = (int32_t)sec;
-        ((int32_t *)ts)[1] = (int32_t)(t % 100) * 10000000;
-    }
+    ecrire_timespec(ts, en_64bits, horloge_reelle(horloge) ? temps_reel_ns() : temps_ns());
+    return 0;
+}
+
+static int32_t sys_clock_getres(int horloge, uint32_t ts, int en_64bits) {
+    if (horloge < 0 || horloge > 11) return -EINVAL;
+    if (!ts) return 0;
+    if (!memoire_ok(ts, en_64bits ? 16 : 8)) return -EFAULT;
+    ecrire_timespec(ts, en_64bits, horloge == 5 || horloge == 6 ? 10000000u : 838u);   /* _COARSE : un tic */
     return 0;
 }
 
@@ -1388,21 +1439,97 @@ static int32_t sys_getrandom(uint32_t tampon, uint32_t taille) {
 }
 
 
-/* Dormir, sauf si un signal arrive (EINTR) */
-static int32_t dormir(uint32_t ms) {
-    uint32_t fin = horloge_ticks() + (ms + 9) / 10;
-    while ((int32_t)(horloge_ticks() - fin) < 0) {
-        if (signal_interrompt()) return -EINTR;
-        tache_dormir((fin - horloge_ticks()) * 10);
+/* Dormir jusqu'a fin (ns depuis le demarrage), sauf si un signal arrive (EINTR).
+ * Jamais plus tot que demande ; le reveil se fait au tic suivant l'echeance. */
+static int32_t dormir_jusqua(uint64_t fin, uint64_t *reste) {
+    for (;;) {
+        uint64_t maintenant = temps_ns();
+        if (maintenant >= fin) return 0;
+        uint64_t r = fin - maintenant;
+        if (signal_interrompt()) { if (reste) *reste = r; return -EINTR; }
+        tache_dormir(r > 2000000000u ? 2000 : (uint32_t)r / 1000000u + 1);
     }
+}
+
+/* struct timespec du programme -> ns ; -1 si invalide */
+static int lire_timespec(uint32_t ts, int en_64bits, uint64_t *ns) {
+    int64_t sec  = en_64bits ? ((int64_t *)ts)[0] : ((int32_t *)ts)[0];
+    int64_t nsec = en_64bits ? ((int64_t *)ts)[1] : ((int32_t *)ts)[1];
+    if (sec < 0 || nsec < 0 || nsec >= 1000000000) return -1;
+    if (sec > 0x7FFFFFFF) sec = 0x7FFFFFFF;
+    *ns = (uint64_t)sec * 1000000000u + (uint64_t)nsec;
     return 0;
 }
 
-static int32_t sys_nanosleep(uint32_t demande) {
+static int32_t sys_nanosleep(uint32_t demande, uint32_t reste_u) {
     if (!memoire_ok(demande, 8)) return -EFAULT;
-    int32_t *ts = (int32_t *)demande;
-    if (ts[0] < 0 || ts[1] < 0 || ts[1] >= 1000000000) return -EINVAL;
-    return dormir((uint32_t)ts[0] * 1000 + (uint32_t)ts[1] / 1000000);
+    uint64_t ns, reste = 0;
+    if (lire_timespec(demande, 0, &ns) < 0) return -EINVAL;
+    int32_t r = dormir_jusqua(temps_ns() + ns, &reste);
+    if (r == -EINTR && reste_u && memoire_ok(reste_u, 8)) ecrire_timespec(reste_u, 0, reste);
+    return r;
+}
+
+/* ---------- Minuteries : alarm, setitimer, getitimer ---------- */
+
+/* timeval -> tics (arrondi au-dessus : jamais plus tot) */
+static uint32_t timeval_tics(const int32_t *tv) {
+    if ((uint32_t)tv[0] > 40000000u) return 0xFFFFFFFu;
+    return (uint32_t)tv[0] * 100u + ((uint32_t)tv[1] + 9999u) / 10000u;
+}
+
+static void tics_timeval(uint32_t tics, int32_t *tv) {
+    tv[0] = (int32_t)(tics / 100);
+    tv[1] = (int32_t)(tics % 100) * 10000;
+}
+
+/* ce qui reste avant la prochaine echeance, en tics */
+static uint32_t minuterie_reste(struct processus_info *p, int laquelle) {
+    struct minuterie *m = &p->minuteries[laquelle];
+    if (!m->valeur) return 0;
+    if (laquelle) return m->valeur;
+    int32_t r = (int32_t)(m->valeur - horloge_ticks());
+    return r > 0 ? (uint32_t)r : 1;
+}
+
+static int32_t sys_getitimer(int laquelle, uint32_t valeur) {
+    if (laquelle < 0 || laquelle > 2) return -EINVAL;
+    if (!memoire_ok(valeur, 16)) return -EFAULT;
+    struct processus_info *p = tache_processus();
+    int32_t *v = (int32_t *)valeur;
+    uint32_t f = irq_couper();
+    tics_timeval(p->minuteries[laquelle].intervalle, v);
+    tics_timeval(minuterie_reste(p, laquelle), v + 2);
+    irq_restaurer(f);
+    return 0;
+}
+
+static int32_t sys_setitimer(int laquelle, uint32_t nouvelle, uint32_t ancienne) {
+    if (laquelle < 0 || laquelle > 2) return -EINVAL;
+    if (nouvelle && !memoire_ok(nouvelle, 16)) return -EFAULT;
+    if (ancienne && !memoire_ok(ancienne, 16)) return -EFAULT;
+    int32_t v[4] = { 0, 0, 0, 0 };
+    if (nouvelle) for (int i = 0; i < 4; i++) v[i] = ((int32_t *)nouvelle)[i];
+    if (v[0] < 0 || v[1] < 0 || v[1] >= 1000000 || v[2] < 0 || v[3] < 0 || v[3] >= 1000000) return -EINVAL;
+    if (ancienne) sys_getitimer(laquelle, ancienne);
+    struct processus_info *p = tache_processus();
+    uint32_t valeur = timeval_tics(v + 2), intervalle = timeval_tics(v);
+    uint32_t f = irq_couper();
+    p->minuteries[laquelle].intervalle = intervalle;
+    p->minuteries[laquelle].valeur = !valeur ? 0 : laquelle ? valeur : horloge_ticks() + valeur;
+    if (!laquelle && valeur && !p->minuteries[0].valeur) p->minuteries[0].valeur = 1;   /* 0 veut dire arretee */
+    irq_restaurer(f);
+    return 0;
+}
+
+static int32_t sys_alarm(uint32_t secondes) {
+    struct processus_info *p = tache_processus();
+    uint32_t f = irq_couper();
+    uint32_t reste = minuterie_reste(p, 0);
+    p->minuteries[0].intervalle = 0;
+    p->minuteries[0].valeur = secondes ? horloge_ticks() + (secondes > 40000000u ? 40000000u : secondes) * 100u : 0;
+    irq_restaurer(f);
+    return (int32_t)((reste + 50) / 100 + (reste && reste < 50));   /* arrondi, au moins 1 s s'il restait du temps */
 }
 
 /* ---------- Processus : fork, execve, waitpid ---------- */
@@ -1510,17 +1637,21 @@ static int32_t sys_wait(int pid, uint32_t statut, int options) {
 }
 
 /* clock_nanosleep : relatif, ou absolu (TIMER_ABSTIME) par rapport a l'horloge du noyau */
-static int32_t sys_clock_nanosleep(int drapeaux, uint32_t demande, int en_64bits) {
+static int32_t sys_clock_nanosleep(int horloge, int drapeaux, uint32_t demande, uint32_t reste_u, int en_64bits) {
+    if (horloge != 0 && horloge != 1 && horloge != 7 && horloge != 2 && horloge != 8 && horloge != 9 && horloge != 11)
+        return -EINVAL;                        /* REALTIME, MONOTONIC, BOOTTIME, CPU du processus, _ALARM, TAI */
     if (!memoire_ok(demande, en_64bits ? 16 : 8)) return -EFAULT;
-    int64_t sec  = en_64bits ? ((int64_t *)demande)[0] : ((int32_t *)demande)[0];
-    int64_t nsec = en_64bits ? ((int64_t *)demande)[1] : ((int32_t *)demande)[1];
-    if (sec < 0 || nsec < 0 || nsec >= 1000000000) return -EINVAL;
-    uint32_t ms = (uint32_t)sec * 1000 + (uint32_t)nsec / 1000000;
-    if (drapeaux & 1) {
-        uint32_t maintenant = horloge_ticks() * 10;
-        ms = ms > maintenant ? ms - maintenant : 0;
-    }
-    return dormir(ms);
+    uint64_t ns, reste = 0;
+    if (lire_timespec(demande, en_64bits, &ns) < 0) return -EINVAL;
+    uint64_t fin;
+    if (drapeaux & 1)                          /* TIMER_ABSTIME : une heure, pas une duree */
+        fin = horloge_reelle(horloge) ? temps_reel_vers_ns(ns) : ns;
+    else
+        fin = temps_ns() + ns;
+    int32_t r = dormir_jusqua(fin, &reste);
+    if (r == -EINTR && !(drapeaux & 1) && reste_u && memoire_ok(reste_u, en_64bits ? 16 : 8))
+        ecrire_timespec(reste_u, en_64bits, reste);
+    return r;
 }
 
 uint32_t appel_systeme(struct registres *r) {
@@ -1673,7 +1804,12 @@ uint32_t appel_systeme(struct registres *r) {
         break;
     case SYS_GETTIMEOFDAY:
         if (b && !memoire_ok(b, 8)) { res = -EFAULT; break; }
-        if (b) { ((uint32_t *)b)[0] = temps_unix(); ((uint32_t *)b)[1] = (horloge_ticks() % 100) * 10000; }
+        if (b) {
+            uint32_t sec, ns;
+            temps_decouper(temps_reel_ns(), &sec, &ns);
+            ((uint32_t *)b)[0] = sec;
+            ((uint32_t *)b)[1] = ns / 1000;
+        }
         res = 0;
         break;
     case SYS_STAT64:
@@ -1706,9 +1842,14 @@ uint32_t appel_systeme(struct registres *r) {
         ((uint32_t *)c)[0] = ((uint32_t *)c)[1] = b == 3 ? 256 * 1024 : 0xFFFFFFFFu;
         res = 0;
         break;
-    case SYS_NANOSLEEP:     res = sys_nanosleep(b); break;
-    case SYS_CLOCK_NANOSLEEP:   res = sys_clock_nanosleep((int)c, d, 0); break;
-    case SYS_CLOCK_NANOSLEEP64: res = sys_clock_nanosleep((int)c, d, 1); break;
+    case SYS_NANOSLEEP:     res = sys_nanosleep(b, c); break;
+    case SYS_CLOCK_NANOSLEEP:   res = sys_clock_nanosleep((int)b, (int)c, d, s, 0); break;
+    case SYS_CLOCK_NANOSLEEP64: res = sys_clock_nanosleep((int)b, (int)c, d, s, 1); break;
+    case SYS_CLOCK_GETRES:      res = sys_clock_getres((int)b, c, 0); break;
+    case SYS_CLOCK_GETRES64:    res = sys_clock_getres((int)b, c, 1); break;
+    case SYS_ALARM:         res = sys_alarm(b); break;
+    case SYS_SETITIMER:     res = sys_setitimer((int)b, c, d); break;
+    case SYS_GETITIMER:     res = sys_getitimer((int)b, c); break;
     case SYS_RT_SIGACTION:  res = sys_rt_sigaction((int)b, c, d, s); break;
     case SYS_RT_SIGPROCMASK: res = sys_rt_sigprocmask((int)b, c, d, s); break;
     case SYS_RT_SIGPENDING: res = sys_rt_sigpending(b, c); break;

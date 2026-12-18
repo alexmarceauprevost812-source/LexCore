@@ -21,7 +21,7 @@ void pmm_init(struct multiboot_info *mbi) {
     for (uint32_t i = 0; i < PAGES_MAX / 32; i++) carte[i] = 0xFFFFFFFF;
 
     if (mbi->drapeaux & MB_DRAPEAU_CARTE_MEM) {
-        uint32_t pos = mbi->carte_adresse, fin = pos + mbi->carte_longueur;
+        uint32_t pos = (uint32_t)PHYS(mbi->carte_adresse), fin = pos + mbi->carte_longueur;
         while (pos < fin) {
             struct multiboot_carte *e = (struct multiboot_carte *)pos;
             if (e->type == MB_MEM_DISPONIBLE && e->adresse < RAM_MAX) {
@@ -47,7 +47,7 @@ void pmm_init(struct multiboot_info *mbi) {
     }
 
     /* Reserver le premier Mo (BIOS, VGA) et le noyau lui-meme */
-    uint32_t fin_noyau = ((uint32_t)_fin_noyau + TAILLE_PAGE - 1) / TAILLE_PAGE;
+    uint32_t fin_noyau = ((uint32_t)_fin_noyau - CARTE_DIRECTE + TAILLE_PAGE - 1) / TAILLE_PAGE;
     for (uint32_t p = 0; p < fin_noyau; p++)
         if (!occupee(p)) { marquer(p); libres--; }
     indice_recherche = fin_noyau / 32;

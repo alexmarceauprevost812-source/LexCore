@@ -55,5 +55,6 @@ int      tache_futex_attendre(uint32_t adresse, uint32_t attendu, uint32_t ms, u
 int      tache_futex_reveiller(uint32_t adresse, int combien, uint32_t bitset);
 int      tache_futex_deplacer(uint32_t adresse, int combien, uint32_t adresse2, int deplacer);
 uint32_t tache_nombre(void);
+void     tache_tic(struct registres *r);       /* a chaque tic : minuteries des processus */
 uint32_t *tache_repertoire(void);
 void     tache_lister(void);

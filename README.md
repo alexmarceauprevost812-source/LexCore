@@ -1,5 +1,7 @@
 # LexCore
 
+> Projet signé **Alex Marceau Prevost**, construit avec **Claude**.
+
 **Le cœur de LexOS** : un noyau écrit à partir de zéro, en C et en assembleur x86.
 
 LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes Linux *et* les programmes Windows, directement, sans redémarrer et sans machine virtuelle. Le **Portail LexOS** est une pièce du noyau : il regarde chaque programme lancé et l'envoie au bon monde.
@@ -31,7 +33,36 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.17 (poll, select, epoll et eventfd)
+## État actuel : v0.18 (minuteries, noyau en haut, mémoire à la demande)
+
+**Le temps, au plus près.**
+- **Une horloge fine** : `clock_gettime` lit le compteur du PIT, avec un pas de 838 ns au lieu du tic de 10 ms, et ne recule jamais. `clock_getres` et `gettimeofday` suivent.
+- **`nanosleep` et `clock_nanosleep`** ne réveillent jamais plus tôt que demandé, et `TIMER_ABSTIME` marche sur `MONOTONIC` comme sur `REALTIME`. Quand un signal coupe l'attente, le temps qui restait est rendu.
+- **`alarm`, `setitimer`, `getitimer`** : `ITIMER_REAL` (`SIGALRM`), `ITIMER_VIRTUAL` (temps passé dans le programme, `SIGVTALRM`) et `ITIMER_PROF` (`SIGPROF`). Comme Linux, un enfant de `fork` n'en hérite pas.
+
+**Le noyau a déménagé dans le haut de la mémoire.**
+- **Avant**, LexCore occupait les 8 premiers Mo de chaque espace mémoire. **Maintenant**, il est chargé à 1 Mo mais tourne à `0xC0100000`, comme Linux i386 : un petit bout de démarrage pose une pagination provisoire en grandes pages de 4 Mo, puis saute en haut.
+- **Tout le bas** (`0x10000` à `0xBFFFFFFF`) appartient aux programmes. C'est là que vont les `.exe` Windows (`0x400000`) et que le preloader de Wine réserve ses zones.
+- **`mmap` a appris** :
+  - `MAP_FIXED` dans la mémoire basse (sous `0x10000` : `EPERM`, comme `vm.mmap_min_addr`) ;
+  - `MAP_FIXED_NOREPLACE` (`EEXIST`) ;
+  - une adresse suggérée libre est prise ;
+  - une place libre est cherchée en sautant ce que le programme a réservé lui-même.
+- **La mémoire anonyme est donnée à la demande.** `mmap` ne fait que promettre les pages, et la première lecture ou écriture les crée, à zéro. Ça vaut aussi pour une page que le noyau touche pendant un appel système, et `fork` garde les promesses séparées. Sur 256 Mo de RAM, un programme peut réserver 1 Go et en allouer 192 Mo :
+
+```
+  [ok]    MAP_FIXED a 0x10000 et 0x400000 ; sous 0x10000 : EPERM (comme Linux)
+  [ok]    1 Go reserve + 192 Mo alloues sur 256 Mo de RAM : pages creees seulement a l'usage
+  [ok]    setitimer 50 ms coupe nanosleep(2 s) : EINTR, il restait ~1,95 s
+```
+
+Limites honnêtes :
+- le réveil se fait toujours au tic de 10 ms, donc un `nanosleep(1 ms)` dure environ 10 ms (jamais moins que demandé) ;
+- les minuteries POSIX (`timer_create`) et `timerfd` ne sont pas encore là ;
+- `mprotect` ne protège toujours pas ;
+- s'il n'y a plus de RAM au moment où une page promise est touchée, le programme est arrêté.
+
+### v0.17 : poll, select, epoll et eventfd
 
 Un programme C ordinaire compilé pour Linux avec `gcc -m32 -static` (glibc) démarre et tourne sur LexCore sans aucune modification : `printf`, `malloc`, `fopen`, `fscanf`, virgule flottante, etc. Ils peuvent aussi lancer d'autres programmes avec `fork`, `execve` et `waitpid` : `lsh`, un mini-shell Linux ordinaire, tourne sur LexCore. Et ils peuvent créer, écrire, renommer et supprimer des fichiers et des dossiers : le disque ext2 reste parfaitement sain aux yeux de `e2fsck`, l'outil officiel de Linux. Voir `linux/`.
 
@@ -201,11 +232,11 @@ Depuis Windows (PowerShell) :
 3. ✅ Multitâche (tâches noyau préemptives)
 4. ✅ Disque et système de fichiers (ATA + ext2 en lecture et écriture, shell)
 5. ✅ Programmes en mode utilisateur, appels système (les programmes de `programmes/` tournent aussi tels quels sous Linux)
-6. 🟡 Couche de compatibilité Linux : programmes statiques glibc ✅, `fork`/`execve`/`waitpid` ✅, écriture sur disque ✅, tubes et dossier courant ✅, BusyBox ✅, terminal et signaux ✅, clavier français ✅, bibliothèques dynamiques ✅, threads ✅ ; à venir : minuteries (`alarm`), `poll`/`epoll`, sockets Unix
+6. 🟡 Couche de compatibilité Linux : programmes statiques glibc ✅, `fork`/`execve`/`waitpid` ✅, écriture sur disque ✅, tubes et dossier courant ✅, BusyBox ✅, terminal et signaux ✅, clavier français ✅, bibliothèques dynamiques ✅, threads ✅, sockets Unix ✅, `poll`/`epoll` ✅, minuteries ✅ ; à venir : ce que Wine demandera
 7. 🟡 Portail LexOS, monde Windows (voir [Architecture du Portail](#architecture-du-portail)) :
    - étape 0 ✅ vision au clair ;
    - étape 1 ✅ premier `.exe` natif (chargeur PE, kernel32 minimal : 4 fonctions) ;
-   - étape 2 : un côté Linux assez fort pour Wine — a. bibliothèques dynamiques ✅ ; b. threads (`clone`, `futex`, TLS) ✅ ; c. mémoire partagée ✅, journal `trace` ✅, sockets Unix avec `SCM_RIGHTS` ✅, `poll`/`select`/`epoll`/`eventfd` ✅, puis minuteries et `MAP_FIXED` bas ; d. ce que `strace` montre en lançant Wine ;
+   - étape 2 : un côté Linux assez fort pour Wine — a. bibliothèques dynamiques ✅ ; b. threads (`clone`, `futex`, TLS) ✅ ; c. mémoire partagée ✅, journal `trace` ✅, sockets Unix avec `SCM_RIGHTS` ✅, `poll`/`select`/`epoll`/`eventfd` ✅, minuteries et `MAP_FIXED` bas ✅ ; d. ce que `strace` montre en lançant Wine ;
    - étape 3 : Wine en mode console, branché au Portail ;
    - étape 4 : graphisme (framebuffer, serveur d'affichage), le Bloc-notes de Wine ;
    - étape 5 : vers les jeux (64 bits, souris, son, réseau, Vulkan, DXVK), à discuter avant de commencer.

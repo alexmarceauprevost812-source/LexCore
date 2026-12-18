@@ -19,6 +19,8 @@ struct processus_info {
     uint8_t  monde;                     /* MONDE_LINUX ou MONDE_WINDOWS (portail.h) */
     uint32_t ligne_commande;            /* Windows : GetCommandLineA */
     struct signaux signaux;
+    /* setitimer : [0] ITIMER_REAL (tic d'echeance), [1] VIRTUAL et [2] PROF (tics restants) */
+    struct minuterie { uint32_t valeur, intervalle; } minuteries[3];
 };
 
 /* Resultat du chargement d'un ELF dans un espace memoire neuf */

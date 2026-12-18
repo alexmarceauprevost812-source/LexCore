@@ -9,6 +9,7 @@
 #include "terminal.h"
 #include "clavier.h"
 #include "portail.h"
+#include "memoire.h"
 
 /* ---------- GDT : segments plats code/donnees noyau ---------- */
 struct gdt_entree { uint16_t lim_bas, base_bas; uint8_t base_mil, acces, gran, base_haut; } __attribute__((packed));
@@ -154,6 +155,14 @@ static uint32_t isr_traiter(struct registres *r) {
     if (r->numero == 0x80) return appel_systeme(r);
     if (r->numero == 0x81) return portail_appel(r);
 
+    if (r->numero == 14 && !(r->code_erreur & 1)) {   /* page absente : peut-etre promise par mmap */
+        uint32_t cr2;
+        __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
+        if (cr2 >= ESPACE_UTILISATEUR_DEBUT && cr2 < ESPACE_UTILISATEUR_FIN && tache_processus() &&
+            pages_remplir(tache_repertoire(), cr2) == 1)
+            return (uint32_t)r;                /* on reprend l'instruction, la page existe */
+    }
+
     if (r->numero < 32 && (r->cs & 3) == 3) {
         int sig = signal_de_faute(r->numero);
         if (signal_faute(sig)) return (uint32_t)r;     /* le programme a un gestionnaire */
@@ -199,17 +208,46 @@ static uint32_t isr_traiter(struct registres *r) {
 /* ---------- Horloge PIT (IRQ 0) ---------- */
 static volatile uint32_t ticks;
 
-static void horloge_tic(struct registres *r) { (void)r; ticks++; }
+static uint32_t diviseur_pit;
+
+static void horloge_tic(struct registres *r) {
+    ticks++;
+    tache_tic(r);                              /* alarm, setitimer */
+}
 
 void horloge_init(uint32_t frequence) {
     uint32_t diviseur = 1193182 / frequence;
-    outb(0x43, 0x36);
+    diviseur_pit = diviseur;
+    outb(0x43, 0x34);                          /* mode 2 : le compteur descend d'un pas regulier */
     outb(0x40, (uint8_t)diviseur);
     outb(0x40, (uint8_t)(diviseur >> 8));
     irq_installer(0, horloge_tic);
 }
 
 uint32_t horloge_ticks(void) { return ticks; }
+
+/* Heure fine : le tic en cours et les nanosecondes deja ecoulees dedans, lues dans le
+ * compteur du PIT (un pas = 838 ns). Jamais en arriere, meme si le tic deborde pendant
+ * la lecture. */
+void horloge_precise(uint32_t *tic, uint32_t *ns) {
+    static uint32_t dernier_tic, dernier_ns;
+    uint32_t f = irq_couper();
+    outb(0x43, 0x00);                          /* figer le compteur 0 */
+    uint32_t bas = inb(0x40), haut = inb(0x40);
+    uint32_t t = ticks;
+    outb(0x20, 0x0A);                          /* IRR du PIC : un tic attend-il d'etre compte ? */
+    int en_attente = inb(0x20) & 1;
+    uint32_t compte = bas | haut << 8;
+    uint32_t ecoule = compte <= diviseur_pit ? diviseur_pit - compte : 0;
+    if (en_attente && ecoule < diviseur_pit / 2) t++;   /* le compteur a deja recommence */
+    uint32_t n = ecoule * 838 + ecoule * 95 / 1000;
+    if (n > 9999999) n = 9999999;
+    if (t < dernier_tic || (t == dernier_tic && n < dernier_ns)) { t = dernier_tic; n = dernier_ns; }
+    dernier_tic = t; dernier_ns = n;
+    irq_restaurer(f);
+    *tic = t;
+    *ns = n;
+}
 
 /* ---------- Clavier PS/2 (IRQ 1) : le decodage est dans clavier.c ---------- */
 static void clavier_touche(struct registres *r) {

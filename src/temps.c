@@ -49,3 +49,28 @@ void temps_init(void) {
 uint32_t temps_unix(void) {
     return depart_unix + (horloge_ticks() - depart_ticks) / 100;
 }
+
+uint64_t temps_ns(void) {
+    uint32_t t, ns;
+    horloge_precise(&t, &ns);
+    return (uint64_t)t * 10000000u + ns;
+}
+
+/* heure reelle au tic 0 (en nanosecondes depuis 1970) */
+static uint64_t origine(void) {
+    return (uint64_t)depart_unix * 1000000000u - (uint64_t)depart_ticks * 10000000u;
+}
+
+uint64_t temps_reel_ns(void) { return origine() + temps_ns(); }
+
+uint64_t temps_reel_vers_ns(uint64_t reel) { return reel > origine() ? reel - origine() : 0; }
+
+void temps_decouper(uint64_t ns, uint32_t *sec, uint32_t *reste) {
+    uint64_t q = 0, r = 0;                     /* division posee, bit par bit */
+    for (int i = 63; i >= 0; i--) {
+        r = (r << 1) | ((ns >> i) & 1);
+        if (r >= 1000000000u) { r -= 1000000000u; q |= 1ull << i; }
+    }
+    *sec = q > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)q;
+    *reste = (uint32_t)r;
+}

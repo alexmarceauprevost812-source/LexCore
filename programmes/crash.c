@@ -5,7 +5,7 @@
 
 int main(void) {
     afficher("crash : j'essaie d'ecrire dans la memoire du noyau...\n");
-    *(volatile int *)0x00100000 = 0xDEAD;
+    *(volatile int *)0xC0100000 = 0xDEAD;      /* le code du noyau, en haut */
     afficher("crash : ERREUR, j'ai reussi ! La protection ne marche pas.\n");
     return 1;
 }

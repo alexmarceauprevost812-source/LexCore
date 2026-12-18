@@ -9,7 +9,7 @@
 #define HAUTEUR 25
 #define COM1    0x3F8
 
-static volatile uint16_t *const vga = (uint16_t *)0xB8000;
+static volatile uint16_t *const vga = (uint16_t *)0xC00B8000;   /* ecran VGA, par la carte directe */
 static int col, lig;
 static uint8_t attr = GRIS_CLAIR | (NOIR << 4);
 

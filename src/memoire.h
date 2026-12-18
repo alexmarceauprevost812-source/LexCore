@@ -24,16 +24,17 @@ uint32_t pmm_limite(void);             /* fin de la RAM utilisable */
 #define PAGE_ECRITURE   0x2
 #define PAGE_UTILISATEUR 0x4
 #define PAGE_PARTAGEE   0x200   /* bit libre pour le systeme : MAP_SHARED, fork ne copie pas */
+#define PAGE_RESERVEE   0x400   /* page ABSENTE mais promise (mmap anonyme) : creee au premier acces */
 
-/* Plan de l'espace virtuel, le meme que Linux i386 pour les programmes :
- *   0x00000000 - 0x007FFFFF  noyau (code, donnees, ecran) associe a l'identique
- *   0x00800000 - 0xBFFFFFFF  programme : propre a chaque processus
- *   0xC0000000 - 0xEFFFFFFF  carte directe de la RAM (physique + 0xC0000000)
+/* Plan de l'espace virtuel, le meme que Linux i386 :
+ *   0x00000000 - 0x0000FFFF  jamais associe (un pointeur nul plante tout de suite)
+ *   0x00010000 - 0xBFFFFFFF  programme : propre a chaque processus
+ *   0xC0000000 - 0xEFFFFFFF  carte directe de la RAM (physique + 0xC0000000) ;
+ *                            le noyau y tourne, a 0xC0100000 (charge a 1 Mo)
  *   0xF0000000 - 0xF3FFFFFF  tas du noyau */
-#define NOYAU_IDENTITE_FIN       0x00800000u
-#define ESPACE_UTILISATEUR_DEBUT NOYAU_IDENTITE_FIN
+#define ESPACE_UTILISATEUR_DEBUT 0x00010000u    /* comme vm.mmap_min_addr de Linux */
 #define ESPACE_UTILISATEUR_FIN   0xC0000000u
-#define PDE_UTILISATEUR_DEBUT    (ESPACE_UTILISATEUR_DEBUT >> 22)
+#define PDE_UTILISATEUR_DEBUT    0u
 #define PDE_UTILISATEUR_FIN      (ESPACE_UTILISATEUR_FIN >> 22)
 #define CARTE_DIRECTE            0xC0000000u
 #define RAM_MAX                  0x30000000u   /* 768 Mo utilises pour l'instant */
@@ -58,6 +59,11 @@ void      pages_retirer_dans(uint32_t *rep, uint32_t virt);
 uint32_t  pages_traduire_dans(uint32_t *rep, uint32_t virt);
 int       pages_utilisateur_valide(uint32_t *rep, uint32_t debut, uint32_t taille);
 void      pages_retirer_partagees(uint32_t *rep);   /* fin d'un processus : lacher ses pages partagees */
+/* Memoire a la demande : mmap anonyme ne fait que promettre les pages ; la premiere
+ * lecture ou ecriture (faute de page, ou un appel systeme qui la touche) les cree. */
+int       pages_reserver_dans(uint32_t *rep, uint32_t virt);
+int       pages_occupee_dans(uint32_t *rep, uint32_t virt);   /* associee ou promise */
+int       pages_remplir(uint32_t *rep, uint32_t virt);        /* 1 = creee, 0 = pas promise, -1 = plus de RAM */
 
 /* Tas du noyau */
 void   tas_init(void);
