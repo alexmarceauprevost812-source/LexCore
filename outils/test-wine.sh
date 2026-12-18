@@ -50,34 +50,34 @@ attendre() {   # $1 = motif (grep -E), $2 = secondes au plus
 
 # ---- 1. Dossier de Wine prepare (garde tant que Wine ne change pas) ----
 if [ ! -f "$WINESERVER" ]; then echo "  [ECHEC] Wine n'est pas installe ($WINESERVER)"; exit 1; fi
-if [ ! -f "$PREFIXE/.pret" ] || [ "$WINESERVER" -nt "$PREFIXE/.pret" ]; then
+if [ ! -f "$PREFIXE/.pret-wine" ] || [ "$WINESERVER" -nt "$PREFIXE/.pret-wine" ]; then
     echo "==> Preparation du dossier de Wine (wineboot -i) : 10 a 20 minutes sous QEMU"
     cp --sparse=always "$PROPRE" "$TRAVAIL/boot.img"
     demarrer "$TRAVAIL/boot.img" "$TRAVAIL/boot.txt"
     attendre 'lexcore.*>' 300 || exit 1
     taper "sh -i"
     taper "export WINEDEBUG=-all"
-    taper "/opt/wine/bin/wine wineboot -i; echo code-boot=\$?"
+    # Par le Portail : root lance un .exe, Wine tourne sous l'utilisateur wine (/home/wine/.wine)
+    taper "/opt/wine/lib/wine/i386-windows/wineboot.exe -i; echo code-boot=\$?"
     attendre 'code-boot=[0-9]' 1800 || exit 1
-    taper "/opt/wine/bin/wineserver -k; sync; echo fini-boot"
+    taper "sleep 8; sync; echo fini-boot"      # wineserver s'arrete seul quand plus personne ne l'utilise
     attendre '^fini-boot' 120 || exit 1
     sleep 3
     arreter
     rm -rf "$PREFIXE" "$PREFIXE.tmp" && mkdir -p "$PREFIXE.tmp"
-    debugfs -R "rdump /root/.wine $PREFIXE.tmp" "$TRAVAIL/boot.img" > /dev/null 2>&1
+    debugfs -R "rdump /home/wine/.wine $PREFIXE.tmp" "$TRAVAIL/boot.img" > /dev/null 2>&1
     if [ ! -f "$PREFIXE.tmp/.wine/system.reg" ]; then
-        echo "  [ECHEC] wineboot n'a pas cree /root/.wine/system.reg"; exit 1
+        echo "  [ECHEC] wineboot n'a pas cree /home/wine/.wine/system.reg"; exit 1
     fi
     rm -f "$TRAVAIL/boot.img"
-    touch "$PREFIXE.tmp/.pret" && mv "$PREFIXE.tmp" "$PREFIXE"
+    touch "$PREFIXE.tmp/.pret-wine" && mv "$PREFIXE.tmp" "$PREFIXE"
     echo "  [ok] dossier de Wine pret ($PREFIXE)"
 fi
 
 # ---- Disque neuf : la racine du jour + le dossier de Wine ----
 cp -a "$RACINE" "$TRAVAIL/racine"
-rm -rf "$TRAVAIL/racine/root/.wine" && cp -a "$PREFIXE/.wine" "$TRAVAIL/racine/root/.wine"
-dd if=/dev/zero of="$TRAVAIL/essai.img" bs=1M count=0 seek=2048 status=none
-mke2fs -q -F -t ext2 -b 1024 -d "$TRAVAIL/racine" "$TRAVAIL/essai.img" 2095104
+rm -rf "$TRAVAIL/racine/home/wine/.wine" && cp -a "$PREFIXE/.wine" "$TRAVAIL/racine/home/wine/.wine"
+sh "$(dirname "$0")/disque.sh" "$TRAVAIL/racine" "$TRAVAIL/essai.img"   # /home/wine a l'utilisateur wine
 rm -rf "$TRAVAIL/racine"
 
 # ---- 2. Les .exe par Wine ----
@@ -88,9 +88,9 @@ taper "sh -i"
 taper "export WINEDEBUG=-all"
 taper "bonjour.exe un deux; echo code-portail=\$?"
 attendre 'code-portail=[0-9]' 900
-taper "/opt/wine/bin/wine cmd /c set /a 6*7; echo; echo code-cmd=\$?"   # 42 : absent de la commande tapee
+taper "/opt/wine/lib/wine/i386-windows/cmd.exe /c set /a 6*7; echo; echo code-cmd=\$?"   # 42 : absent de la commande tapee
 attendre 'code-cmd=[0-9]' 900
-taper "/opt/wine/bin/wineserver -k; sync; echo fini-wine"
+taper "sleep 8; sync; echo fini-wine"      # wineserver s'arrete seul
 attendre '^fini-wine' 120
 sleep 10                       # le temps qu'un plantage a la fermeture se montre
 arreter
@@ -105,6 +105,14 @@ verifier '"Z:\\bin\\bonjour.exe" un deux' "Wine lui passe ses arguments"
 verifier 'code-portail=0' "bonjour.exe se termine avec le code 0"
 verifier '^(.*[^0-9*])?42([^0-9].*)?$' "wine cmd /c set /a 6*7 repond 42"
 verifier 'code-cmd=0' "cmd.exe se termine avec le code 0"
+# wineserver range ses prises dans /tmp/.wine-<uid> : celui de l'utilisateur wine, jamais celui de root
+tmp=$(debugfs -R "ls /tmp" "$TRAVAIL/essai.img" 2>/dev/null)
+if echo "$tmp" | grep -q '\.wine-1000' && ! echo "$tmp" | grep -q '\.wine-0\b'; then
+    echo "  [ok] Wine a tourne sous l'utilisateur wine (uid 1000), pas en root"
+else echo "  [ECHEC] Wine n'a pas tourne sous l'utilisateur wine (/tmp : $(echo $tmp))"; echecs=$((echecs + 1)); fi
+proprio=$(debugfs -R "stat /home/wine/.wine/system.reg" "$TRAVAIL/essai.img" 2>/dev/null | grep -o 'User: *[0-9]*')
+if [ "$proprio" = "User:  1000" ] || [ "$proprio" = "User: 1000" ]; then echo "  [ok] /home/wine/.wine appartient a wine"
+else echo "  [ECHEC] /home/wine/.wine/system.reg : $proprio"; echecs=$((echecs + 1)); fi
 # seulement apres "sh -i" : avant, les essais du demarrage plantent un programme expres (crash)
 apres_shell() { tr -d '\r' < "$TRAVAIL/essai.txt" | sed -n '/sh -i/,$p'; }
 if apres_shell | grep -aqE 'Programme arrete|PANIQUE'; then

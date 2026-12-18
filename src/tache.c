@@ -454,6 +454,17 @@ int      tache_dernier_code(void) { return dernier_code; }
 uint32_t *tache_repertoire(void) { return courante->repertoire; }
 struct processus_info *tache_processus(void) { return courante->proc; }
 
+static const struct identite identite_racine;   /* tout a 0 : root */
+const struct identite *identite_courante(void) {
+    return courante && courante->proc ? &courante->proc->id : &identite_racine;
+}
+
+int identite_membre(const struct identite *i, uint32_t gid) {
+    if (i->egid == gid) return 1;
+    for (uint32_t k = 0; k < i->nb_groupes && k < GROUPES_MAX; k++) if (i->groupes[k] == gid) return 1;
+    return 0;
+}
+
 int tache_existe(uint32_t id) {
     uint32_t f = irq_couper();
     struct tache *t = courante;

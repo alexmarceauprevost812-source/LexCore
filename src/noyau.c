@@ -18,7 +18,7 @@
 #include "clavier.h"
 #include "entree.h"
 
-#define LEXCORE_VERSION "0.25"
+#define LEXCORE_VERSION "0.26"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -275,7 +275,7 @@ static void essais_programmes(void) {
     tache_attendre((uint32_t)id);
     verifier(tache_dernier_code() == TUE_PAR(SIGSEGV), "Protection : un programme fautif est arrete (SIGSEGV), le noyau survit");
 
-    verifier(processus_lancer("/bienvenue.txt", 0) == -2, "Chargeur : refuse un fichier qui n'est pas un programme");
+    verifier(processus_lancer("/bienvenue.txt", 0) == -9, "Chargeur : refuse un fichier sans bit x (EACCES, comme Linux)");
 }
 
 /* ---------- BusyBox : le vrai shell Linux et ses outils ---------- */
@@ -368,6 +368,7 @@ static void essais_linux(void) {
     verifier(lancer_et_attendre("/bin/systeme") == 0, "Linux : liens symboliques, socket, posix_spawn, TLS, /proc, /sys");
     verifier(lancer_et_attendre("/bin/portail") == 0, "Blindage : le Portail refuse proprement 16 fichiers douteux (ELF et .exe pieges)");
     verifier(lancer_et_attendre("/bin/limites") == 0, "Blindage : limites par processus (fichiers, memoire, tas, processeur)");
+    verifier(lancer_et_attendre("/bin/utilisateurs") == 0, "Blindage : vrais utilisateurs (wine ne touche pas aux fichiers ni aux processus de root)");
     verifier(lancer_et_attendre("/bin/attente") == 0, "Linux : poll, select, epoll (EPOLLET), eventfd");
     verifier(lancer_et_attendre("/bin/prises") == 0, "Linux : sockets Unix (connect/accept, SCM_RIGHTS)");
     verifier(lancer_et_attendre("/bin/partage") == 0, "Linux : memoire partagee (MAP_SHARED, fork, fichier, msync)");

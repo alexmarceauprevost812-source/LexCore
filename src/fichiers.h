@@ -13,6 +13,7 @@ struct fichier_info {
     int lien;                   /* lien symbolique (seulement vu par fs_chercher_lien) */
     int prise;                  /* socket Unix (bind sur un chemin) */
     uint32_t liens;             /* noms qui menent a lui (0 : efface, encore ouvert) */
+    uint32_t uid, gid;          /* proprietaire et groupe */
 };
 
 typedef void (*rappel_lister)(const char *nom, const struct fichier_info *info, void *contexte);
@@ -26,7 +27,11 @@ void fs_ouvert_prendre(uint32_t inode);   /* un objet ouvert de plus sur ce fich
 void fs_ouvert_lacher(uint32_t inode);    /* derniere fermeture d'un fichier efface : liberer */
 int  fs_lien_creer(const char *cible, const char *chemin);              /* symlink */
 int  fs_prise_creer(const char *chemin, uint16_t permissions);          /* bind d'une socket Unix */
-int  fs_permissions(struct fichier_info *f, uint16_t permissions);   /* chmod */
+int  fs_permissions(struct fichier_info *f, uint16_t permissions);   /* chmod (sans verification de droits) */
+int  fs_proprietaire(struct fichier_info *f, uint32_t uid, uint32_t gid);   /* chown ; -1 = garder */
+/* Droits de l'appelant sur un fichier (DROIT_LIRE, _ECRIRE, _EXEC de identite.h) : 0 ou -13 (EACCES).
+ * Root passe outre lecture et ecriture ; il lui faut un bit x pour executer un fichier. */
+int  fs_droit(const struct fichier_info *f, int voulu);
 int  fs_lire(const struct fichier_info *f, uint32_t decalage, void *tampon, uint32_t taille);
 int  fs_lister(const char *chemin, rappel_lister rappel, void *contexte);
 uint32_t fs_taille_bloc(void);

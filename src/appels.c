@@ -40,7 +40,14 @@ enum {
     SYS_READLINK = 85, SYS_SYSINFO = 116, SYS_GETRUSAGE = 77, SYS_SETXATTR = 226, SYS_LSETXATTR = 227, SYS_FSETXATTR = 228, SYS_GETXATTR = 229, SYS_LGETXATTR = 230, SYS_FGETXATTR = 231, SYS_LISTXATTR = 232, SYS_LLISTXATTR = 233, SYS_FLISTXATTR = 234, SYS_SYMLINK = 83, SYS_SYMLINKAT = 304, SYS_STATFS = 99, SYS_FSTATFS = 100, SYS_STATFS64 = 268, SYS_FSTATFS64 = 269, SYS_CHMOD = 15, SYS_FCHMOD = 94, SYS_FCHMODAT = 306, SYS_MUNMAP = 91, SYS_UNAME = 122, SYS_MPROTECT = 125,
     SYS_LLSEEK = 140, SYS_PSELECT6 = 308, SYS_PSELECT6_TIME64 = 413, SYS_EPOLL_CREATE = 254, SYS_EPOLL_CTL = 255, SYS_EPOLL_WAIT = 256, SYS_EPOLL_PWAIT = 319, SYS_EPOLL_CREATE1 = 329, SYS_EPOLL_PWAIT2 = 441, SYS_EVENTFD = 323, SYS_EVENTFD2 = 328, SYS_SOCKETCALL = 102, SYS_SOCKET = 359, SYS_SOCKETPAIR = 360, SYS_BIND = 361, SYS_CONNECT = 362, SYS_LISTEN = 363, SYS_ACCEPT4 = 364, SYS_GETSOCKOPT = 365, SYS_SETSOCKOPT = 366, SYS_GETSOCKNAME = 367, SYS_GETPEERNAME = 368, SYS_SENDTO = 369, SYS_SENDMSG = 370, SYS_RECVFROM = 371, SYS_RECVMSG = 372, SYS_SHUTDOWN = 373, SYS_UTIMENSAT = 320, SYS_UTIMENSAT_TIME64 = 412, SYS_PREAD64 = 180, SYS_PWRITE64 = 181, SYS_WRITEV = 146, SYS_SCHED_YIELD = 158, SYS_NANOSLEEP = 162, SYS_ALARM = 27, SYS_SETITIMER = 104, SYS_GETITIMER = 105, SYS_CLOCK_GETRES = 266, SYS_CLOCK_GETRES64 = 406,
     SYS_RT_SIGACTION = 174, SYS_RT_SIGPROCMASK = 175, SYS_GETCWD = 183,
-    SYS_UGETRLIMIT = 191, SYS_SETRLIMIT = 75, SYS_GETRLIMIT = 76, SYS_MMAP2 = 192, SYS_STAT64 = 195, SYS_FSTAT64 = 197,
+    SYS_UGETRLIMIT = 191, SYS_SETRLIMIT = 75, SYS_GETRLIMIT = 76,
+    SYS_SETUID = 23, SYS_SETGID = 46, SYS_SETREUID = 70, SYS_SETREGID = 71, SYS_GETGROUPS = 80,
+    SYS_SETGROUPS = 81, SYS_SETRESUID = 164, SYS_GETRESUID = 165, SYS_SETRESGID = 170, SYS_GETRESGID = 171,
+    SYS_LCHOWN = 16, SYS_CHOWN = 182, SYS_FCHOWN = 95, SYS_SETFSUID = 138, SYS_SETFSGID = 139,
+    SYS_SETREUID32 = 203, SYS_SETREGID32 = 204, SYS_GETGROUPS32 = 205, SYS_SETGROUPS32 = 206,
+    SYS_FCHOWN32 = 207, SYS_SETRESUID32 = 208, SYS_GETRESUID32 = 209, SYS_SETRESGID32 = 210,
+    SYS_GETRESGID32 = 211, SYS_CHOWN32 = 212, SYS_SETUID32 = 213, SYS_SETGID32 = 214,
+    SYS_SETFSUID32 = 215, SYS_SETFSGID32 = 216, SYS_LCHOWN32 = 198, SYS_FCHOWNAT = 298, SYS_MMAP2 = 192, SYS_STAT64 = 195, SYS_FSTAT64 = 197,
     SYS_GETUID32 = 199, SYS_GETGID32 = 200, SYS_GETEUID32 = 201, SYS_GETEGID32 = 202,
     SYS_GETTID = 224, SYS_SET_THREAD_AREA = 243, SYS_EXIT_GROUP = 252,
     SYS_SET_TID_ADDRESS = 258, SYS_CLOCK_GETTIME = 265, SYS_CLOCK_NANOSLEEP = 267, SYS_OPENAT = 295,
@@ -375,13 +382,19 @@ static int32_t ouvrir(int dossier_fd, uint32_t chemin_u, int drapeaux, uint32_t 
     }
 
     struct fichier_info f;
-    if (fs_chercher(chemin, &f) < 0) {
+    e = fs_chercher(chemin, &f);
+    if (e == -EACCES) return e;                /* un dossier du chemin ne se laisse pas traverser */
+    if (e < 0) {
         if (!(drapeaux & O_CREAT)) return -ENOENT;
-        e = fs_creer(chemin, 0, &f);
+        e = fs_creer(chemin, 0, &f);           /* verifie le droit d'ecrire dans le dossier */
         if (e < 0) return e;
         fs_permissions(&f, (uint16_t)(permissions & 07777 & ~tache_processus()->masque_creation));
     } else if ((drapeaux & O_CREAT) && (drapeaux & O_EXCL)) {
         return -EEXIST;
+    } else {                                   /* un fichier qui existe : les droits de l'appelant */
+        int voulu = ((drapeaux & O_ACCMODE) != O_WRONLY ? DROIT_LIRE : 0) |
+                    ((drapeaux & O_ACCMODE) != 0 || (drapeaux & O_TRUNC) ? DROIT_ECRIRE : 0);
+        if (fs_droit(&f, voulu) < 0) return -EACCES;
     }
     if ((drapeaux & O_DIRECTORY) && !f.dossier) return -ENOTDIR;
     if (f.dossier && (drapeaux & O_ACCMODE) != 0) return -EISDIR;
@@ -555,23 +568,170 @@ static int32_t sys_statfs(uint32_t chemin_u, uint32_t tampon, int en_64, uint32_
     return remplir_statfs(tampon, en_64, taille);
 }
 
-/* chmod / fchmod / fchmodat : LexCore garde les permissions et les rend dans stat
- * (il ne les fait pas encore respecter : tout le monde est root). */
+/* chmod / fchmod / fchmodat : seulement le proprietaire (ou root), comme Linux.
+ * Hors de son groupe, le bit setgid tombe. */
+static int32_t changer_mode(struct fichier_info *f, uint32_t permissions) {
+    const struct identite *i = identite_courante();
+    if (i->euid != 0 && i->euid != f->uid) return -EPERM;
+    if (i->euid != 0 && !f->dossier && !identite_membre(i, f->gid)) permissions &= ~02000u;
+    return fs_permissions(f, (uint16_t)permissions) < 0 ? -EIO : 0;
+}
+
 static int32_t sys_chmod(int dossier_fd, uint32_t chemin_u, uint32_t permissions) {
     char chemin[256];
     int e = chemin_utilisateur(dossier_fd, chemin_u, chemin);
     if (e < 0) return e;
     struct fichier_info f;
-    if (fs_chercher(chemin, &f) < 0) return -ENOENT;
-    return fs_permissions(&f, (uint16_t)permissions) < 0 ? -EIO : 0;
+    e = fs_chercher(chemin, &f);
+    if (e < 0) return e == -EACCES ? e : -ENOENT;
+    return changer_mode(&f, permissions);
 }
 
 static int32_t sys_fchmod(int fd, uint32_t permissions) {
     struct objet *o = descripteur(fd);
     if (!o) return -EBADF;
     if (o->type != OBJ_FICHIER) return 0;
-    return fs_permissions(&o->fichier, (uint16_t)permissions) < 0 ? -EIO : 0;
+    return changer_mode(&o->fichier, permissions);
 }
+
+/* chown : changer le proprietaire est reserve a root ; le proprietaire peut changer
+ * le groupe vers un de ses groupes. -1 = garder. Hors root, setuid et setgid tombent. */
+static int32_t changer_proprietaire(struct fichier_info *f, uint32_t uid, uint32_t gid) {
+    const struct identite *i = identite_courante();
+    if (i->euid != 0) {
+        if (uid != 0xFFFFFFFFu && uid != f->uid) return -EPERM;
+        if (gid != 0xFFFFFFFFu && gid != f->gid && (i->euid != f->uid || !identite_membre(i, gid))) return -EPERM;
+    }
+    if (fs_proprietaire(f, uid, gid) < 0) return -EIO;
+    if (!f->dossier && (f->permissions & 06000) && (uid != 0xFFFFFFFFu || gid != 0xFFFFFFFFu))
+        fs_permissions(f, f->permissions & ~06000u);   /* comme Linux : un chown efface setuid/setgid */
+    return 0;
+}
+
+static int32_t sys_chown(int dossier_fd, uint32_t chemin_u, uint32_t uid, uint32_t gid, int suivre) {
+    char chemin[256];
+    int e = chemin_utilisateur(dossier_fd, chemin_u, chemin);
+    if (e < 0) return e;
+    struct fichier_info f;
+    e = suivre ? fs_chercher(chemin, &f) : fs_chercher_lien(chemin, &f);
+    if (e < 0) return e == -EACCES ? e : -ENOENT;
+    return changer_proprietaire(&f, uid, gid);
+}
+
+static int32_t sys_fchown(int fd, uint32_t uid, uint32_t gid) {
+    struct objet *o = descripteur(fd);
+    if (!o) return -EBADF;
+    if (o->type != OBJ_FICHIER) return 0;
+    return changer_proprietaire(&o->fichier, uid, gid);
+}
+
+/* ---------- Identite : setuid, setresuid, setgroups... (comme Linux) ---------- */
+#define GARDER 0xFFFFFFFFu
+/* un utilisateur ordinaire ne peut prendre qu'un de ses trois uid (reel, effectif, sauve) */
+static int un_des_trois(uint32_t v, uint32_t a, uint32_t b, uint32_t c) { return v == a || v == b || v == c; }
+
+static int32_t sys_setresuid(uint32_t r, uint32_t e, uint32_t s) {
+    struct identite *i = &tache_processus()->id;
+    if (i->euid != 0 && ((r != GARDER && !un_des_trois(r, i->uid, i->euid, i->suid)) ||
+                         (e != GARDER && !un_des_trois(e, i->uid, i->euid, i->suid)) ||
+                         (s != GARDER && !un_des_trois(s, i->uid, i->euid, i->suid)))) return -EPERM;
+    if (r != GARDER) i->uid = r;
+    if (e != GARDER) i->euid = e;
+    if (s != GARDER) i->suid = s;
+    return 0;
+}
+
+static int32_t sys_setresgid(uint32_t r, uint32_t e, uint32_t s) {
+    struct identite *i = &tache_processus()->id;
+    if (i->euid != 0 && ((r != GARDER && !un_des_trois(r, i->gid, i->egid, i->sgid)) ||
+                         (e != GARDER && !un_des_trois(e, i->gid, i->egid, i->sgid)) ||
+                         (s != GARDER && !un_des_trois(s, i->gid, i->egid, i->sgid)))) return -EPERM;
+    if (r != GARDER) i->gid = r;
+    if (e != GARDER) i->egid = e;
+    if (s != GARDER) i->sgid = s;
+    return 0;
+}
+
+/* setuid : root change les trois ; les autres, seulement l'effectif vers le reel ou le sauve */
+static int32_t sys_setuid(uint32_t u) {
+    struct identite *i = &tache_processus()->id;
+    if (i->euid == 0) { i->uid = i->euid = i->suid = u; return 0; }
+    if (u != i->uid && u != i->suid) return -EPERM;
+    i->euid = u;
+    return 0;
+}
+
+static int32_t sys_setgid(uint32_t g) {
+    struct identite *i = &tache_processus()->id;
+    if (i->euid == 0) { i->gid = i->egid = i->sgid = g; return 0; }
+    if (g != i->gid && g != i->sgid) return -EPERM;
+    i->egid = g;
+    return 0;
+}
+
+/* setreuid : si le reel change, ou l'effectif devient autre que l'ancien reel, le sauve suit l'effectif */
+static int32_t sys_setreuid(uint32_t r, uint32_t e) {
+    struct identite *i = &tache_processus()->id;
+    uint32_t ancien_reel = i->uid;
+    if (i->euid != 0 && ((r != GARDER && r != i->uid && r != i->euid) ||
+                         (e != GARDER && !un_des_trois(e, i->uid, i->euid, i->suid)))) return -EPERM;
+    if (r != GARDER) i->uid = r;
+    if (e != GARDER) i->euid = e;
+    if (r != GARDER || (e != GARDER && e != ancien_reel)) i->suid = i->euid;
+    return 0;
+}
+
+static int32_t sys_setregid(uint32_t r, uint32_t e) {
+    struct identite *i = &tache_processus()->id;
+    uint32_t ancien_reel = i->gid;
+    if (i->euid != 0 && ((r != GARDER && r != i->gid && r != i->egid) ||
+                         (e != GARDER && !un_des_trois(e, i->gid, i->egid, i->sgid)))) return -EPERM;
+    if (r != GARDER) i->gid = r;
+    if (e != GARDER) i->egid = e;
+    if (r != GARDER || (e != GARDER && e != ancien_reel)) i->sgid = i->egid;
+    return 0;
+}
+
+/* getresuid / getresgid : en 32 bits, ou 16 bits pour les vieux appels */
+static int32_t sys_getres(uint32_t a, uint32_t b, uint32_t c, int groupe, int en_16bits) {
+    const struct identite *i = identite_courante();
+    uint32_t v[3] = { groupe ? i->gid : i->uid, groupe ? i->egid : i->euid, groupe ? i->sgid : i->suid };
+    uint32_t u[3] = { a, b, c }, taille = en_16bits ? 2 : 4;
+    for (int k = 0; k < 3; k++) {
+        if (!memoire_ok(u[k], taille)) return -EFAULT;
+        if (en_16bits) *(uint16_t *)u[k] = (uint16_t)(v[k] > 0xFFFE ? 0xFFFE : v[k]);
+        else *(uint32_t *)u[k] = v[k];
+    }
+    return 0;
+}
+
+static int32_t sys_getgroups(int n, uint32_t liste, int en_16bits) {
+    const struct identite *i = identite_courante();
+    if (n < 0) return -EINVAL;
+    if (n == 0) return (int32_t)i->nb_groupes;
+    if ((uint32_t)n < i->nb_groupes) return -EINVAL;
+    uint32_t taille = en_16bits ? 2 : 4;
+    if (i->nb_groupes && !memoire_ok(liste, i->nb_groupes * taille)) return -EFAULT;
+    for (uint32_t k = 0; k < i->nb_groupes; k++) {
+        if (en_16bits) ((uint16_t *)liste)[k] = (uint16_t)i->groupes[k];
+        else ((uint32_t *)liste)[k] = i->groupes[k];
+    }
+    return (int32_t)i->nb_groupes;
+}
+
+static int32_t sys_setgroups(int n, uint32_t liste, int en_16bits) {
+    struct identite *i = &tache_processus()->id;
+    if (i->euid != 0) return -EPERM;
+    if (n < 0 || n > GROUPES_MAX) return -EINVAL;
+    uint32_t taille = en_16bits ? 2 : 4;
+    if (n && !memoire_ok(liste, (uint32_t)n * taille)) return -EFAULT;
+    for (int k = 0; k < n; k++) i->groupes[k] = en_16bits ? ((uint16_t *)liste)[k] : ((uint32_t *)liste)[k];
+    i->nb_groupes = (uint32_t)n;
+    return 0;
+}
+
+/* les vieux appels 16 bits : 0xFFFF veut dire "garder" */
+static uint32_t id16(uint32_t v) { v &= 0xFFFF; return v == 0xFFFF ? GARDER : v; }
 
 /* readlink : LexCore n'a pas de liens symboliques sur le disque ; seul /proc en a.
  *   /proc/self -> "<pid>", /proc/<pid>/exe -> le chemin du programme (Wine s'en sert
@@ -639,13 +799,16 @@ static int32_t sys_rename(int fd_a, uint32_t ancien_u, int fd_n, uint32_t nouvea
 
 static int32_t sys_truncate(struct fichier_info *f, uint32_t taille) {
     if (f->dossier) return -EISDIR;
+    if (fs_droit(f, DROIT_ECRIRE) < 0) return -EACCES;
     return fs_tronquer(f, taille);
 }
 
 static int32_t sys_chdir(const char *chemin) {
     struct fichier_info f;
-    if (fs_chercher(chemin, &f) < 0) return -ENOENT;
+    int e = fs_chercher(chemin, &f);
+    if (e < 0) return e == -EACCES ? e : -ENOENT;
     if (!f.dossier) return -ENOTDIR;
+    if (fs_droit(&f, DROIT_EXEC) < 0) return -EACCES;
     copier_chaine(tache_processus()->cwd, chemin);
     return 0;
 }
@@ -722,6 +885,8 @@ static void remplir_stat(uint32_t tampon, int type, const struct fichier_info *f
     *(uint32_t *)(s + 12) = ino;                             /* __st_ino */
     *(uint32_t *)(s + 16) = mode;                            /* st_mode */
     *(uint32_t *)(s + 20) = fichier ? f->liens : 1;          /* st_nlink */
+    *(uint32_t *)(s + 24) = fichier ? f->uid : identite_courante()->euid;   /* st_uid : tube, console... a soi */
+    *(uint32_t *)(s + 28) = fichier ? f->gid : identite_courante()->egid;   /* st_gid */
     *(uint64_t *)(s + 32) = type == OBJ_CONSOLE ? 0x8801 : numero_periph;   /* st_rdev */
     *(int64_t  *)(s + 44) = fichier ? f->taille : 0;         /* st_size */
     *(uint32_t *)(s + 52) = 1024;                            /* st_blksize */
@@ -785,6 +950,12 @@ static int32_t sys_utimensat(int dossier_fd, uint32_t chemin_u, uint32_t temps, 
     }
     uint32_t pas = en_64bits ? 16 : 8;
     if (temps && !memoire_ok(temps, 2 * pas)) return -EFAULT;
+    /* dates precises : proprietaire ou root ; "maintenant" : il suffit de pouvoir ecrire */
+    const struct identite *qui = identite_courante();
+    if (qui->euid != 0 && qui->euid != f.uid) {
+        if (temps) return -EPERM;
+        if (fs_droit(&f, DROIT_ECRIRE) < 0) return -EACCES;
+    }
     uint32_t maintenant = temps_unix(), dates[2];
     if (fs_actualiser(&f) < 0) return -EIO;
     uint32_t anciennes[2] = { f.modification, f.modification };   /* l'acces n'est pas garde a part */
@@ -797,13 +968,19 @@ static int32_t sys_utimensat(int dossier_fd, uint32_t chemin_u, uint32_t temps, 
     return fs_dater(&f, dates[0], dates[1]) < 0 ? -EIO : 0;
 }
 
-static int32_t sys_access(int dossier_fd, uint32_t chemin_u) {
+static int32_t sys_access(int dossier_fd, uint32_t chemin_u, uint32_t mode) {
     char chemin[256];
     struct fichier_info f;
     int e = chemin_utilisateur(dossier_fd, chemin_u, chemin);
     if (e < 0) return e;
     if (peripherique_de(chemin, 0)) return 0;
-    return fs_chercher(chemin, &f) < 0 ? -ENOENT : 0;
+    /* access verifie avec l'identite REELLE (un programme setuid demande "et lui, pourrait-il ?") */
+    struct identite *id = &tache_processus()->id, garde = *id;
+    id->euid = id->uid; id->egid = id->gid;
+    int r = fs_chercher(chemin, &f);
+    r = r == -EACCES ? -EACCES : r < 0 ? -ENOENT : mode & 7 ? (fs_droit(&f, (int)(mode & 7)) < 0 ? -EACCES : 0) : 0;
+    *id = garde;
+    return r;
 }
 
 /* ---------- ioctl, poll, groupes de processus, kill ---------- */
@@ -1037,10 +1214,21 @@ static int32_t sys_setpgid(int pid, int pgid) {
 }
 
 static int32_t sys_kill(int pid, int sig) {
-    if (pid > 0) return signal_envoyer(pid, sig);
-    if (pid == 0) return signal_envoyer_groupe(tache_processus()->pgid, sig);
-    if (pid == -1) return signal_envoyer_groupe(0, sig);
-    return signal_envoyer_groupe((uint32_t)-pid, sig);
+    if (pid > 0) {
+        struct processus_info *p = tache_processus_de((uint32_t)pid);
+        if (p && !signal_permis(p)) return -EPERM;   /* un autre utilisateur : non */
+        return signal_envoyer(pid, sig);
+    }
+    if (pid == 0) return signal_envoyer_groupe_verifie(tache_processus()->pgid, sig);
+    if (pid == -1) return signal_envoyer_groupe_verifie(0, sig);
+    return signal_envoyer_groupe_verifie((uint32_t)-pid, sig);
+}
+
+/* tkill / tgkill : le meme droit que kill */
+static int32_t signal_thread(uint32_t tid, int sig) {
+    struct processus_info *p = tache_processus_de(tid);
+    if (p && !signal_permis(p)) return -EPERM;
+    return signal_envoyer_thread(tid, sig);
 }
 
 /* ---------- Memoire du programme ---------- */
@@ -1052,6 +1240,7 @@ static int32_t sys_kill(int pid, int sig) {
  * par la taille de la table (comme nr_open). */
 static int32_t limite_changer(struct processus_info *p, uint32_t ressource, struct limite n) {
     if (n.douce > n.dure) return -EINVAL;
+    if (n.dure > p->limites[ressource].dure && identite_courante()->euid != 0) return -EPERM;   /* monter la dure : root */
     if (ressource == RLIMIT_NOFILE && n.dure != LIMITE_INFINIE && n.dure > FD_MAX) return -EPERM;
     if (ressource == RLIMIT_NOFILE && n.dure == LIMITE_INFINIE) return -EPERM;
     p->limites[ressource] = n;
@@ -1063,6 +1252,11 @@ static int32_t sys_prlimit64(uint32_t pid, uint32_t ressource, uint32_t nouvelle
     if (ressource >= LIMITES) return -EINVAL;
     struct processus_info *p = pid ? tache_processus_de(pid) : tache_processus();
     if (!p) return -ESRCH;
+    if (p != tache_processus() && identite_courante()->euid != 0) {   /* un autre : memes trois uid, comme Linux */
+        const struct identite *i = identite_courante();
+        if (p->id.uid != i->uid || p->id.euid != i->uid || p->id.suid != i->uid ||
+            p->id.gid != i->gid || p->id.egid != i->gid || p->id.sgid != i->gid) return -EPERM;
+    }
     struct limite n;
     if (nouvelle) {
         if (!memoire_ok(nouvelle, 16)) return -EFAULT;
@@ -1581,7 +1775,13 @@ static int32_t sys_getsockopt(int fd, int niveau, int option, uint32_t valeur, u
     uint32_t v[3] = { 0, 0, 0 }, n = 4;
     if (niveau != SOL_SOCKET) { journal_manque_nombre("getsockopt, niveau", (uint32_t)niveau); return -ENOPROTOOPT; }
     switch (option) {
-    case SO_PEERCRED:   v[0] = prise_pid_pair(p); n = 12; break;   /* pid, uid 0, gid 0 */
+    case SO_PEERCRED: {                        /* pid, uid, gid de l'autre bout */
+        v[0] = prise_pid_pair(p);
+        struct processus_info *pair = v[0] ? tache_processus_de(v[0]) : 0;
+        if (pair) { v[1] = pair->id.euid; v[2] = pair->id.egid; }
+        n = 12;
+        break;
+    }
     case SO_TYPE:       v[0] = (uint32_t)prise_type(p); break;
     case SO_ERROR:      v[0] = 0; break;
     case SO_DOMAIN:     v[0] = AF_UNIX; break;
@@ -1977,12 +2177,13 @@ static int32_t sys_execve(struct registres *r, uint32_t chemin_u, uint32_t argv_
     e = processus_charger(chemin, argv, envp, &c);
     if (e < 0) {
         kfree(zone);
-        return e == -1 || e == -6 ? -ENOENT : e == -4 ? -ENOMEM : e == -7 ? -ENOMEM : e == -8 ? -EACCES : -ENOEXEC;
+        return e == -1 || e == -6 ? -ENOENT : e == -4 ? -ENOMEM : e == -7 ? -ENOMEM : e == -8 || e == -9 ? -EACCES : -ENOEXEC;
     }
     struct processus_info *moi = tache_processus();
     int i = 0;
     for (; i < 255 && c.exe[i]; i++) moi->exe[i] = c.exe[i];
     moi->exe[i] = 0;
+    if (c.vers_wine) processus_devenir_wine(&moi->id);   /* le Portail : Wine ne tourne pas en root */
     tache_remplacer(chemin, &c, r);            /* plus de retour vers l'ancien programme */
     partage_ramasser();                        /* l'ancienne memoire partagee n'est peut-etre plus a personne */
     tache_processus()->monde = c.monde;        /* le Portail a peut-etre change de monde */
@@ -2171,11 +2372,11 @@ uint32_t appel_systeme(struct registres *r) {
         break;
     }
     case SYS_KILL:          res = sys_kill((int)b, (int)c); break;
-    case SYS_TKILL:         res = (int)b <= 0 ? -EINVAL : signal_envoyer_thread(b, (int)c); break;
+    case SYS_TKILL:         res = (int)b <= 0 ? -EINVAL : signal_thread(b, (int)c); break;
     case SYS_TGKILL:                           /* le thread c doit appartenir au processus b */
         if ((int)b <= 0 || (int)c <= 0) res = -EINVAL;
         else if (tache_tgid_de(c) != b) res = -ESRCH;
-        else res = signal_envoyer_thread(c, (int)d);
+        else res = signal_thread(c, (int)d);
         break;
     case SYS_FSYNC:
     case SYS_FDATASYNC:     res = !descripteur((int)b) ? -EBADF : disque_vider() < 0 ? -EIO : 0; break;
@@ -2200,9 +2401,9 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_SYMLINK:       res = sys_symlink(b, AT_FDCWD, c); break;
     case SYS_SYMLINKAT:     res = sys_symlink(b, (int)c, d); break;
     case SYS_FSTATAT64:     res = sys_stat64((int)b, c, d, (int)s); break;
-    case SYS_ACCESS:        res = sys_access(AT_FDCWD, b); break;
+    case SYS_ACCESS:        res = sys_access(AT_FDCWD, b, c); break;
     case SYS_FACCESSAT:
-    case SYS_FACCESSAT2:    res = sys_access((int)b, c); break;
+    case SYS_FACCESSAT2:    res = sys_access((int)b, c, d); break;
     case SYS_IOCTL:         res = sys_ioctl((int)b, c, d); break;
 
     case SYS_BRK:           res = sys_brk(b); break;
@@ -2213,9 +2414,41 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_GETPID:        res = (int32_t)tache_tgid(); break;     /* le processus */
     case SYS_GETTID:        res = (int32_t)tache_id(); break;       /* ce thread */
     case SYS_SET_TID_ADDRESS: tache_effacer_tid(b); res = (int32_t)tache_id(); break;
-    case SYS_GETUID: case SYS_GETGID: case SYS_GETEUID: case SYS_GETEGID:
-    case SYS_GETUID32: case SYS_GETGID32: case SYS_GETEUID32: case SYS_GETEGID32:
-        res = 0; break;                        /* tout le monde est root pour l'instant */
+    case SYS_GETUID:  case SYS_GETUID32:  res = (int32_t)identite_courante()->uid; break;
+    case SYS_GETEUID: case SYS_GETEUID32: res = (int32_t)identite_courante()->euid; break;
+    case SYS_GETGID:  case SYS_GETGID32:  res = (int32_t)identite_courante()->gid; break;
+    case SYS_GETEGID: case SYS_GETEGID32: res = (int32_t)identite_courante()->egid; break;
+    case SYS_SETUID32:      res = sys_setuid(b); break;
+    case SYS_SETUID:        res = sys_setuid(b & 0xFFFF); break;
+    case SYS_SETGID32:      res = sys_setgid(b); break;
+    case SYS_SETGID:        res = sys_setgid(b & 0xFFFF); break;
+    case SYS_SETREUID32:    res = sys_setreuid(b, c); break;
+    case SYS_SETREUID:      res = sys_setreuid(id16(b), id16(c)); break;
+    case SYS_SETREGID32:    res = sys_setregid(b, c); break;
+    case SYS_SETREGID:      res = sys_setregid(id16(b), id16(c)); break;
+    case SYS_SETRESUID32:   res = sys_setresuid(b, c, d); break;
+    case SYS_SETRESUID:     res = sys_setresuid(id16(b), id16(c), id16(d)); break;
+    case SYS_SETRESGID32:   res = sys_setresgid(b, c, d); break;
+    case SYS_SETRESGID:     res = sys_setresgid(id16(b), id16(c), id16(d)); break;
+    case SYS_GETRESUID32:   res = sys_getres(b, c, d, 0, 0); break;
+    case SYS_GETRESUID:     res = sys_getres(b, c, d, 0, 1); break;
+    case SYS_GETRESGID32:   res = sys_getres(b, c, d, 1, 0); break;
+    case SYS_GETRESGID:     res = sys_getres(b, c, d, 1, 1); break;
+    case SYS_GETGROUPS32:   res = sys_getgroups((int)b, c, 0); break;
+    case SYS_GETGROUPS:     res = sys_getgroups((int)b, c, 1); break;
+    case SYS_SETGROUPS32:   res = sys_setgroups((int)b, c, 0); break;
+    case SYS_SETGROUPS:     res = sys_setgroups((int)b, c, 1); break;
+    case SYS_SETFSUID: case SYS_SETFSUID32:      /* pas d'identite "systeme de fichiers" a part : l'effective */
+        res = (int32_t)identite_courante()->euid; break;
+    case SYS_SETFSGID: case SYS_SETFSGID32:
+        res = (int32_t)identite_courante()->egid; break;
+    case SYS_CHOWN32:       res = sys_chown(AT_FDCWD, b, c, d, 1); break;
+    case SYS_CHOWN:         res = sys_chown(AT_FDCWD, b, id16(c), id16(d), 1); break;
+    case SYS_LCHOWN32:      res = sys_chown(AT_FDCWD, b, c, d, 0); break;
+    case SYS_LCHOWN:        res = sys_chown(AT_FDCWD, b, id16(c), id16(d), 0); break;
+    case SYS_FCHOWN32:      res = sys_fchown((int)b, c, d); break;
+    case SYS_FCHOWN:        res = sys_fchown((int)b, id16(c), id16(d)); break;
+    case SYS_FCHOWNAT:      res = sys_chown((int)b, c, d, s, !(di & AT_SYMLINK_NOFOLLOW)); break;
     case SYS_SET_THREAD_AREA: res = sys_set_thread_area(b); break;
     case SYS_UNAME:         res = sys_uname(b); break;
     case SYS_CLOCK_GETTIME: res = sys_clock_gettime((int)b, c, 0); break;

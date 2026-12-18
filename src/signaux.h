@@ -54,6 +54,8 @@ struct processus_info;
 /* Envoie un signal : a un processus (pid > 0), a un groupe (pid < 0). 0 ou -3 (ESRCH). */
 int  signal_envoyer(int pid, int sig);
 int  signal_envoyer_groupe(uint32_t pgid, int sig);
+int  signal_envoyer_groupe_verifie(uint32_t pgid, int sig);   /* kill() : EPERM si aucun permis */
+int  signal_permis(const struct processus_info *cible);       /* l'appelant peut-il le signaler ? */
 void signal_envoyer_a(struct processus_info *p, uint32_t id, int sig);
 /* tkill / tgkill : un signal pour un seul thread (0 ou -ESRCH) */
 int signal_envoyer_thread(uint32_t tid, int sig);

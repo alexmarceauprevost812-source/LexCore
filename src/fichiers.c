@@ -8,6 +8,7 @@
 #include "memoire.h"
 #include "temps.h"
 #include "io.h"
+#include "identite.h"
 
 #define EXT2_MAGIE      0xEF53
 #define INODE_RACINE    2
@@ -19,7 +20,7 @@
 #define TYPE_LIEN       7
 #define TYPE_PRISE      6
 #define MODE_PRISE      0xC000
-enum { E_IO = 5, E_NOENT = 2, E_EXIST = 17, E_NOTDIR = 20, E_ISDIR = 21, E_INVAL = 22,
+enum { E_PERM = 1, E_ACCES = 13, E_IO = 5, E_NOENT = 2, E_EXIST = 17, E_NOTDIR = 20, E_ISDIR = 21, E_INVAL = 22,
        E_NOSPC = 28, E_NAMETOOLONG = 36, E_NOTEMPTY = 39, E_BUSY = 16, E_LOOP = 40 };
 
 struct superbloc {
@@ -229,6 +230,30 @@ static void remplir_info(uint32_t numero, const struct inode *ino, struct fichie
     info->lien = (ino->mode & MODE_TYPE) == MODE_LIEN;
     info->prise = (ino->mode & MODE_TYPE) == MODE_PRISE;
     info->liens = ino->liens;
+    info->uid = ino->uid;
+    info->gid = ino->gid;
+}
+
+/* ---------- Droits (comme Linux : proprietaire, groupe, autres) ---------- */
+static int droit(uint16_t mode, uint32_t uid, uint32_t gid, int voulu) {
+    const struct identite *i = identite_courante();
+    if (i->euid == 0) {                        /* root : tout, sauf executer un fichier sans aucun x */
+        if (!(voulu & DROIT_EXEC) || (mode & MODE_TYPE) == MODE_DOSSIER || (mode & 0111)) return 0;
+        return -E_ACCES;
+    }
+    uint32_t bits = i->euid == uid ? (mode >> 6) & 7u : identite_membre(i, gid) ? (mode >> 3) & 7u : mode & 7u;
+    return ((int)bits & voulu) == voulu ? 0 : -E_ACCES;
+}
+
+int fs_droit(const struct fichier_info *f, int voulu) {
+    uint16_t type = f->dossier ? MODE_DOSSIER : f->lien ? MODE_LIEN : f->prise ? MODE_PRISE : 0x8000;
+    return droit((uint16_t)(type | f->permissions), f->uid, f->gid, voulu);
+}
+
+/* Effacer dans un dossier "collant" (/tmp, bit 01000) : seulement son fichier, ou dans son dossier */
+static int collant_permis(const struct fichier_info *dossier, const struct fichier_info *f) {
+    const struct identite *i = identite_courante();
+    return !(dossier->permissions & 01000) || i->euid == 0 || i->euid == f->uid || i->euid == dossier->uid;
 }
 
 /* Le texte d'un lien : dans l'inode s'il est court (lien « rapide », moins de 60 octets),
@@ -272,6 +297,7 @@ static int resoudre(const char *depart, int suivre, struct fichier_info *info) {
             while (*chemin && *chemin != '/') chemin++;
             uint32_t longueur = (uint32_t)(chemin - debut);
             if ((ino.mode & MODE_TYPE) != MODE_DOSSIER) goto fin;
+            if (droit(ino.mode, ino.uid, ino.gid, DROIT_EXEC) < 0) { res = -E_ACCES; goto fin; }   /* traverser */
             struct recherche r = { debut, longueur, 0 };
             if (parcourir(&ino, comparer, &r) != 1) goto fin;
             struct inode suivant;
@@ -313,8 +339,10 @@ fin:
     return res;
 }
 
-int fs_chercher(const char *chemin, struct fichier_info *info)      { return resoudre(chemin, 1, info) < 0 ? -1 : 0; }
-int fs_chercher_lien(const char *chemin, struct fichier_info *info) { return resoudre(chemin, 0, info) < 0 ? -1 : 0; }
+/* -1 : introuvable ; -13 (EACCES) : un dossier du chemin ne se laisse pas traverser */
+static int resultat(int r) { return r == -E_ACCES ? -E_ACCES : r < 0 ? -1 : 0; }
+int fs_chercher(const char *chemin, struct fichier_info *info)      { return resultat(resoudre(chemin, 1, info)); }
+int fs_chercher_lien(const char *chemin, struct fichier_info *info) { return resultat(resoudre(chemin, 0, info)); }
 
 int fs_lien_lire(const struct fichier_info *f, char *cible, uint32_t taille) {
     struct inode ino;
@@ -337,7 +365,7 @@ static int lister_entree(struct entree_dossier *e, void *ctx) {
     for (int i = 0; i < e->longueur_nom; i++) nom[i] = e->nom[i];
     nom[e->longueur_nom] = 0;
     struct inode ino;
-    struct fichier_info info = { e->inode, 0, 0, 0, 0, 0, 0, 0 };
+    struct fichier_info info = { e->inode, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     if (lire_inode(e->inode, &ino) == 0) remplir_info(e->inode, &ino, &info);
     l->rappel(nom, &info, l->ctx);
     return 0;
@@ -737,9 +765,11 @@ static int creer(const char *chemin, int genre, struct fichier_info *info) {
     int longueur = separer(chemin, parent, &nom);
     if (longueur < 0) return longueur;
     struct fichier_info p, existant;
-    if (fs_chercher(parent, &p) < 0) return -E_NOENT;
+    int e = fs_chercher(parent, &p);
+    if (e < 0) return e == -E_ACCES ? e : -E_NOENT;
     if (!p.dossier) return -E_NOTDIR;
     if (fs_chercher_lien(chemin, &existant) == 0) return -E_EXIST;
+    if (fs_droit(&p, DROIT_ECRIRE | DROIT_EXEC) < 0) return -E_ACCES;   /* ecrire dans le dossier */
 
     uint32_t numero = allouer_inode(dossier);
     if (!numero) { ecrire_meta(); return -E_NOSPC; }
@@ -760,6 +790,10 @@ static int creer(const char *chemin, int genre, struct fichier_info *info) {
     ino.mode = dossier ? 040755 : genre == 2 ? 0120777 : genre == 3 ? 0140755 : 0100644;
     ino.liens = dossier ? 2 : 1;
     ino.acces = ino.creation = ino.modification = temps_unix();
+    const struct identite *qui = identite_courante();   /* le fichier appartient a celui qui le cree */
+    ino.uid = (uint16_t)qui->euid;
+    ino.gid = (uint16_t)((p.permissions & 02000) ? p.gid : qui->egid);   /* dossier setgid : son groupe */
+    if (dossier && (p.permissions & 02000)) ino.mode |= 02000;
     if (dossier) {
         uint32_t bloc = bloc_ecriture(&ino, 0);
         if (!bloc || !b) { kfree(b); liberer_inode(numero, 1); ecrire_meta(); return -E_NOSPC; }
@@ -910,8 +944,12 @@ int fs_supprimer(const char *chemin, int dossier) {
     int longueur = separer(chemin, parent, &nom);
     if (longueur < 0) return longueur;
     struct fichier_info p, f;
-    if (fs_chercher(parent, &p) < 0 || fs_chercher_lien(chemin, &f) < 0) return -E_NOENT;
+    int e = fs_chercher(parent, &p);
+    if (e == -E_ACCES) return e;
+    if (e < 0 || fs_chercher_lien(chemin, &f) < 0) return -E_NOENT;
     if (f.inode == INODE_RACINE) return -E_BUSY;
+    if (fs_droit(&p, DROIT_ECRIRE | DROIT_EXEC) < 0) return -E_ACCES;
+    if (!collant_permis(&p, &f)) return -E_PERM;
     if (dossier && !f.dossier) return -E_NOTDIR;
     if (!dossier && f.dossier) return -E_ISDIR;
 
@@ -950,10 +988,16 @@ int fs_renommer(const char *ancien, const char *nouveau) {
     if (la < 0) return la;
     if (ln < 0) return ln;
     struct fichier_info f, dpa, dpn, cible;
-    if (fs_chercher_lien(ancien, &f) < 0 || fs_chercher(pa, &dpa) < 0) return -E_NOENT;
-    if (fs_chercher(pn, &dpn) < 0) return -E_NOENT;
+    int e = fs_chercher(pa, &dpa);
+    if (e == -E_ACCES) return e;
+    if (e < 0 || fs_chercher_lien(ancien, &f) < 0) return -E_NOENT;
+    e = fs_chercher(pn, &dpn);
+    if (e < 0) return e == -E_ACCES ? e : -E_NOENT;
     if (!dpn.dossier) return -E_NOTDIR;
     if (f.inode == INODE_RACINE) return -E_BUSY;
+    if (fs_droit(&dpa, DROIT_ECRIRE | DROIT_EXEC) < 0 || fs_droit(&dpn, DROIT_ECRIRE | DROIT_EXEC) < 0) return -E_ACCES;
+    if (!collant_permis(&dpa, &f)) return -E_PERM;
+    if (fs_chercher_lien(nouveau, &cible) == 0 && !collant_permis(&dpn, &cible)) return -E_PERM;
     if (fs_chercher_lien(nouveau, &cible) == 0) {
         if (cible.inode == f.inode) return 0;
         if (cible.dossier != f.dossier) return cible.dossier ? -E_ISDIR : -E_NOTDIR;
@@ -1021,6 +1065,16 @@ int fs_permissions(struct fichier_info *f, uint16_t permissions) {
     struct inode ino;
     if (!monte || lire_inode(f->inode, &ino) < 0) return -E_IO;
     ino.mode = (uint16_t)((ino.mode & ~07777) | (permissions & 07777));
+    if (ecrire_inode(f->inode, &ino) < 0) return -E_IO;
+    remplir_info(f->inode, &ino, f);
+    return 0;
+}
+
+int fs_proprietaire(struct fichier_info *f, uint32_t uid, uint32_t gid) {
+    struct inode ino;
+    if (!monte || lire_inode(f->inode, &ino) < 0) return -E_IO;
+    if (uid != 0xFFFFFFFFu) ino.uid = (uint16_t)uid;
+    if (gid != 0xFFFFFFFFu) ino.gid = (uint16_t)gid;
     if (ecrire_inode(f->inode, &ino) < 0) return -E_IO;
     remplir_info(f->inode, &ino, f);
     return 0;

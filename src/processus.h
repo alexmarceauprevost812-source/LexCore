@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "fichiers.h"
 #include "descripteurs.h"
+#include "identite.h"
 #include "signaux.h"
 
 /* Ce que le noyau retient pour chaque processus */
@@ -43,6 +44,7 @@ struct processus_info {
     uint32_t nb_cartes;                 /* total ecrit ; les CARTES_MAX dernieres sont gardees */
     struct limite limites[LIMITES];     /* setrlimit / prlimit */
     uint32_t tics_cpu;                  /* processeur use par tous ses threads (tics de 10 ms) : RLIMIT_CPU */
+    struct identite id;                 /* utilisateur et groupes (0 = root au depart) */
 };
 
 /* Valeurs de depart des limites (le premier processus ; les autres en heritent) */
@@ -56,12 +58,19 @@ struct chargement {
     uint8_t  monde;                     /* le Portail a choisi : Linux ou Windows */
     uint32_t ligne_commande;
     const char *exe;                    /* programme vraiment charge (/proc/self/exe) : wine pour un .exe */
+    int vers_wine;                      /* root lance un .exe : le processus devient l'utilisateur wine */
 };
+
+/* L'utilisateur a part du monde Windows : Wine ne tourne jamais en root */
+#define WINE_UID    1000
+#define WINE_GID    1000
+#define WINE_MAISON "/home/wine"
+void processus_devenir_wine(struct identite *id);
 
 /* Codes d'erreur (negatifs) :
  *   -1 introuvable  -2 format inconnu  -3 adresses interdites  -4 memoire
  *   -5 fonction Windows pas encore recreee par LexCore  -6 interpreteur ELF introuvable
- *   -7 programme trop gros  -8 c'est un dossier */
+ *   -7 programme trop gros  -8 c'est un dossier  -9 pas le droit de l'executer (bit x) */
 int  processus_charger(const char *chemin, char *const argv[], char *const envp[],
                        struct chargement *res);
 void processus_reinitialiser_memoire(struct processus_info *proc, const struct chargement *c);

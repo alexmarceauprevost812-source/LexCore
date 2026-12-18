@@ -170,6 +170,18 @@ static int portail_natif_demande(char *const envp[]) {
     return 0;
 }
 
+/* Commence par ce prefixe ("HOME=") ? */
+static int commence_par(const char *s, const char *prefixe) {
+    while (*prefixe) if (*s++ != *prefixe++) return 0;
+    return 1;
+}
+
+void processus_devenir_wine(struct identite *id) {
+    id->uid = id->euid = id->suid = WINE_UID;
+    id->gid = id->egid = id->sgid = WINE_GID;
+    id->nb_groupes = 0;
+}
+
 static int par_wine(const char *chemin, char *const argv[], char *const envp[], struct chargement *res) {
     char *nouveaux[ARGS_MAX];
     int n = 0;
@@ -177,7 +189,27 @@ static int par_wine(const char *chemin, char *const argv[], char *const envp[], 
     nouveaux[n++] = (char *)chemin;            /* Wine le voit comme Z:\chemin */
     for (int i = 1; argv && argv[0] && argv[i] && n < ARGS_MAX - 1; i++) nouveaux[n++] = argv[i];
     nouveaux[n] = 0;
-    return processus_charger(WINE_LANCEUR, nouveaux, envp, res);
+    /* Root lance un .exe : Wine tournera sous l'utilisateur wine, chez lui (/home/wine/.wine),
+     * jamais en root. Il faut que /home/wine existe et lui appartienne. Un autre utilisateur
+     * garde son identite et son propre dossier de Wine. */
+    struct fichier_info maison;
+    int vers_wine = identite_courante()->euid == 0 && fs_chercher(WINE_MAISON, &maison) == 0 &&
+                    maison.dossier && maison.uid == WINE_UID;
+    char *env[ARGS_MAX];
+    if (vers_wine) {
+        int k = 0;
+        for (int i = 0; envp && envp[i] && k < ARGS_MAX - 4; i++)
+            if (!commence_par(envp[i], "HOME=") && !commence_par(envp[i], "USER=") &&
+                !commence_par(envp[i], "LOGNAME=") && !commence_par(envp[i], "WINEPREFIX="))
+                env[k++] = envp[i];
+        env[k++] = "HOME=" WINE_MAISON;
+        env[k++] = "USER=wine";
+        env[k++] = "LOGNAME=wine";
+        env[k] = 0;
+    }
+    int r = processus_charger(WINE_LANCEUR, nouveaux, vers_wine ? env : envp, res);
+    if (r == 0) res->vers_wine = vers_wine;    /* l'identite change seulement si le chargement reussit */
+    return r;
 }
 
 /* Charge un ELF dans un espace memoire neuf et prepare la pile de demarrage.
@@ -189,8 +221,12 @@ int processus_charger(const char *chemin, char *const argv[], char *const envp[]
                       struct chargement *res) {
     struct fichier_info f;
     res->exe = chemin;
-    if (fs_chercher(chemin, &f) < 0) return -1;
+    res->vers_wine = 0;
+    int trouve = fs_chercher(chemin, &f);
+    if (trouve == -13) return -9;              /* un dossier du chemin ne se laisse pas traverser */
+    if (trouve < 0) return -1;
     if (f.dossier) return -8;                  /* un dossier ne se lance pas (EACCES) */
+    if (fs_droit(&f, DROIT_LIRE) < 0) return -9;   /* il faut au moins pouvoir le lire */
     if (f.taille > PROGRAMME_MAX) return -7;
     uint32_t taille_image = 0;
     uint8_t *image = lire_fichier(chemin, &taille_image);
@@ -208,6 +244,10 @@ int processus_charger(const char *chemin, char *const argv[], char *const envp[]
         kfree(image);
         return r;
     }
+    /* Un programme Linux demande le bit x, meme pour root. Un .exe non : comme
+     * "wine fichier.exe" sous Linux, le lire suffit (Wine installe les siens en 644,
+     * et un .exe venu d'une cle USB n'a pas de bit x). */
+    if (fs_droit(&f, DROIT_EXEC) < 0) { kfree(image); return -9; }
     if (!elf_valide(image, taille_image, 0)) { kfree(image); return -2; }
     struct elf_entete *e = (struct elf_entete *)image;
 
@@ -229,6 +269,8 @@ int processus_charger(const char *chemin, char *const argv[], char *const envp[]
     }
     uint8_t *image_interp = 0;
     uint32_t taille_interp = 0;
+    struct fichier_info fi;
+    if (interp[0] && fs_chercher(interp, &fi) == 0 && fs_droit(&fi, DROIT_EXEC) < 0) { kfree(image); return -9; }
     if (interp[0]) {
         image_interp = lire_fichier(interp, &taille_interp);
         if (!image_interp || !elf_valide(image_interp, taille_interp, 1)) {
@@ -366,6 +408,7 @@ int processus_lancer(const char *chemin, char *const argv[]) {
     proc->masque_creation = 022;
     processus_limites_defaut(proc);
     for (int i = 0; i < 255 && c.exe[i]; i++) proc->exe[i] = c.exe[i];
+    if (c.vers_wine) processus_devenir_wine(&proc->id);
     processus_reinitialiser_memoire(proc, &c);
     proc->monde = c.monde;
     proc->ligne_commande = c.ligne_commande;
@@ -386,6 +429,7 @@ const char *processus_erreur(int code) {
     case -6: return "interpreteur (ld-linux.so.2) introuvable ou invalide";
     case -7: return "programme trop gros (64 Mo au plus)";
     case -8: return "c'est un dossier";
+    case -9: return "permission refusee (il faut le droit d'execution, x)";
     default: return "erreur inconnue";
     }
 }

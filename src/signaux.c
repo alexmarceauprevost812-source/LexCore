@@ -122,23 +122,38 @@ int signal_envoyer(int pid, int sig) {
     return 0;
 }
 
-struct envoi { uint32_t pgid; int sig, trouves; };
+/* Qui peut signaler qui (comme Linux) : root, ou si l'utilisateur reel ou effectif
+ * de l'envoyeur est l'utilisateur reel ou sauve de la cible. Sinon un .exe pourrait
+ * tuer wineserver ou le shell de root. */
+int signal_permis(const struct processus_info *cible) {
+    const struct identite *e = identite_courante();
+    if (e->euid == 0) return 1;
+    return e->uid == cible->id.uid || e->uid == cible->id.suid ||
+           e->euid == cible->id.uid || e->euid == cible->id.suid;
+}
+
+struct envoi { uint32_t pgid; int sig, trouves, refuses, verifier; };
 
 static void envoyer_si_groupe(uint32_t id, struct processus_info *p, void *ctx) {
     struct envoi *e = ctx;
     if (e->pgid != 0 && p->pgid != e->pgid) return;
-    if (e->pgid == 0 && id == 1) return;
+    if (e->pgid == 0 && (id == 1 || p == tache_processus())) return;   /* kill(-1) : ni init, ni soi-meme (Linux) */
+    if (e->verifier && !signal_permis(p)) { e->refuses++; return; }
     e->trouves++;
     if (e->sig) signal_envoyer_a(p, id, e->sig);
 }
 
-/* pgid = 0 : tous les processus (kill -1) */
-int signal_envoyer_groupe(uint32_t pgid, int sig) {
+static int envoyer_groupe(uint32_t pgid, int sig, int verifier) {
     if (sig < 0 || sig > NSIG) return -EINVAL;
-    struct envoi e = { pgid, sig, 0 };
+    struct envoi e = { pgid, sig, 0, 0, verifier };
     tache_pour_chaque_processus(envoyer_si_groupe, &e);
-    return e.trouves ? 0 : -ESRCH;
+    return e.trouves ? 0 : e.refuses ? -EPERM : -ESRCH;
 }
+
+/* pgid = 0 : tous les processus (kill -1). Le noyau (Ctrl+C du terminal) ne verifie pas. */
+int signal_envoyer_groupe(uint32_t pgid, int sig) { return envoyer_groupe(pgid, sig, 0); }
+/* kill d'un programme : seulement ceux qu'il a le droit de signaler */
+int signal_envoyer_groupe_verifie(uint32_t pgid, int sig) { return envoyer_groupe(pgid, sig, 1); }
 
 static uint64_t livrables(struct signaux *s) {
     struct masque_thread *m = tache_masque();

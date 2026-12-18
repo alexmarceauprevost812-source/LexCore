@@ -37,7 +37,27 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.25 (blindage : les limites par processus)
+## État actuel : v0.26 (blindage : de vrais utilisateurs, et Wine ne tourne plus en root)
+
+**Chaque processus a maintenant une identité, comme sous Linux.** Il y a deux utilisateurs : `root` (0), le système, et `wine` (1000), le monde Windows. Avant, tout tournait en root et les permissions des fichiers étaient gardées sans être respectées. Maintenant, LexCore les fait respecter.
+
+- **Les trois identités** : réelle, effective et sauvée (`setuid`, `setgid`, `setreuid`, `setresuid`, `setgroups`, `getresuid`... en 16 et 32 bits). C'est l'identité **effective** qui décide des droits. Un utilisateur ordinaire ne peut reprendre qu'un de ses trois uid, donc il ne redevient jamais root.
+- **Les droits des fichiers** (propriétaire, groupe, autres) sont vérifiés à `open` (lire, écrire, `O_TRUNC`), `truncate`, `chdir`, `execve` et `access`. `access` utilise l'identité **réelle**, comme Linux. Pour atteindre un fichier, il faut aussi le droit **x sur chaque dossier du chemin** : wine ne peut pas entrer dans `/root` (700).
+- **Root passe outre** la lecture et l'écriture, mais il lui faut au moins un bit x pour lancer un programme Linux.
+- **Créer, effacer ou renommer** demande d'écrire dans le dossier. Dans un dossier « collant » comme `/tmp` (1777), on n'efface et on ne renomme que ses propres fichiers. Un fichier créé appartient à celui qui le crée.
+- **`chmod`** est réservé au propriétaire ou à root. **`chown`** est réservé à root ; le propriétaire peut seulement changer le groupe vers un de ses groupes.
+- **Les signaux** : on ne peut signaler (`kill`, `tkill`, `tgkill`) que ses propres processus, sauf root. Un `.exe` ne peut donc pas tuer `wineserver` ni le shell de root. `prlimit` sur un autre processus suit la même règle, et seul root peut monter une limite dure.
+- **`stat`** et **`SO_PEERCRED`** rendent maintenant le vrai propriétaire et le vrai uid.
+- **Le Portail** : quand root lance un `.exe`, Wine démarre sous l'utilisateur `wine`, chez lui (`HOME=/home/wine`, `/home/wine/.wine`), jamais en root. Un `.exe` n'a pas besoin du bit x, comme `wine fichier.exe` sous Linux (Wine installe les siens en 644) : il suffit de pouvoir le lire.
+- **Le disque** : `outils/disque.sh` construit l'image avec les vrais propriétaires (root partout, wine pour `/home/wine`) grâce à `fakeroot`, sans `sudo`. Les modes sont normalisés : 755 et 644, `/tmp` en 1777, `/root` en 700. `/etc/passwd` et `/etc/group` connaissent `wine`.
+
+**Nouvel essai `/bin/utilisateurs`** : un enfant devient wine, puis essaie de lire, écrire, vider, effacer et renommer des fichiers de root, de traverser `/root`, de faire `chmod`/`chown`, d'envoyer un `SIGKILL` à root, et de redevenir root. Tout doit être refusé (`EACCES` ou `EPERM`), et ses propres fichiers doivent rester à lui. **Contre-épreuve** : quand la vérification des droits est coupée dans le noyau, l'essai tombe en échec. **`make test-wine`** vérifie maintenant que `wineserver` a tourné sous l'uid 1000 (`/tmp/.wine-1000`, et pas de `/tmp/.wine-0`).
+
+Cet essai a aussi trouvé un vieux bogue : `kill(-1)` envoyait le signal à l'appelant lui-même. Sous Linux, il l'épargne ; c'est corrigé.
+
+Limites honnêtes : les bits setuid et setgid des fichiers sont gardés mais **pas appliqués** (lancer un programme setuid ne change pas d'identité). Il n'y a pas d'identité « système de fichiers » à part (`setfsuid` rend l'effective). Les ACL et les « capabilities » de Linux n'existent pas : root a tout ou rien. Wine voit encore tout le disque en lecture par `Z:\` (l'« enclos » serait une étape à part).
+
+### v0.25 : blindage, les limites par processus
 
 **Un programme qui s'emballe ne peut plus prendre toute la machine.** `setrlimit`, `getrlimit` et `prlimit64` existent pour de vrai : chaque processus a ses limites (avant, `getrlimit` rendait des valeurs fixes et `setrlimit` n'existait pas). Comme sous Linux, elles sont héritées au `fork` et gardées par `execve`, et la limite douce ne peut jamais dépasser la dure.
 
@@ -50,7 +70,7 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 
 **Nouvel essai `/bin/limites`** (10 vérifications) : chaque limite est posée dans un enfant, puis dépassée. BusyBox (`ulimit -n`) confirme qu'elle passe par `execve`.
 
-Limites honnêtes : `RLIMIT_DATA` ne compte que le tas (`brk`), alors que Linux compte aussi la mémoire privée de `mmap` ; tous les programmes tournent encore en root, donc ils peuvent remonter leur limite dure (ça changera avec l'utilisateur à part pour Wine) ; `RLIMIT_NPROC` et `RLIMIT_FSIZE` sont gardées et rendues, mais pas encore appliquées.
+Limites honnêtes : `RLIMIT_DATA` ne compte que le tas (`brk`), alors que Linux compte aussi la mémoire privée de `mmap` ; seul root peut remonter une limite dure (depuis la v0.26) ; `RLIMIT_NPROC` et `RLIMIT_FSIZE` sont gardées et rendues, mais pas encore appliquées.
 
 ### v0.24 : blindage, les fichiers orphelins libérés au démarrage
 
@@ -369,7 +389,7 @@ Depuis Windows (PowerShell) :
    - étape 1 ✅ premier `.exe` natif (chargeur PE, kernel32 minimal : 4 fonctions) ;
    - étape 2 : un côté Linux assez fort pour Wine — a. bibliothèques dynamiques ✅ ; b. threads (`clone`, `futex`, TLS) ✅ ; c. mémoire partagée ✅, journal `trace` ✅, sockets Unix avec `SCM_RIGHTS` ✅, `poll`/`select`/`epoll`/`eventfd` ✅, minuteries et `MAP_FIXED` bas ✅ ; d. ce que Wine demande : verrous, permissions, `/proc/self/exe` ✅, `wine --version` et `wineserver` ✅ ;
    - étape 3 ✅ Wine en mode console, branché au Portail : `wineboot -i` ✅, `bonjour.exe` et `cmd /c echo` par Wine ✅, le Portail confie les `.exe` à Wine ✅ (le chargeur maison reste en secours) ;
-   - étape 3b, blindage (en cours : Portail strict ✅, audit des pointeurs ✅, copie qui rend `EFAULT` ✅, orphelins libérés au démarrage ✅, limites par processus ✅) : que les deux mondes ne puissent pas se nuire. Limites par processus (mémoire, processeur, fichiers ouverts) que LexCore fait respecter ; permissions de fichiers appliquées et un utilisateur à part pour Wine ; un Portail qui refuse proprement tout fichier douteux (ELF ou `.exe` tronqué, invalide, piégé), avec un essai pour chaque cas; au démarrage, libérer les fichiers « orphelins » (effacés mais encore ouverts quand la machine a été coupée), comme Linux ;
+   - étape 3b, blindage (en cours : Portail strict ✅, audit des pointeurs ✅, copie qui rend `EFAULT` ✅, orphelins libérés au démarrage ✅, limites par processus ✅, vrais utilisateurs et Wine sous l'utilisateur `wine` ✅) : que les deux mondes ne puissent pas se nuire. Limites par processus (mémoire, processeur, fichiers ouverts) que LexCore fait respecter ; permissions de fichiers appliquées et un utilisateur à part pour Wine ; un Portail qui refuse proprement tout fichier douteux (ELF ou `.exe` tronqué, invalide, piégé), avec un essai pour chaque cas; au démarrage, libérer les fichiers « orphelins » (effacés mais encore ouverts quand la machine a été coupée), comme Linux ;
    - étape 4 : graphisme (framebuffer, serveur d'affichage), le Bloc-notes de Wine ;
    - étape 4b, vrai PC : démarrer LexCore depuis une **clé USB**, sans toucher au disque de l'ordinateur. Il faut le démarrage UEFI (GRUB), un pilote de disque moderne (AHCI, puis NVMe) et le clavier USB. Une partition sur le disque, seulement quand tout marche sur la clé ;
    - étape 5 : vers les jeux (64 bits, souris, son, réseau, Vulkan, DXVK), à discuter avant de commencer.

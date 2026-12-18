@@ -115,10 +115,15 @@ $(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) 
 	if [ -d "$(WINE_INSTALLE)" ]; then mkdir -p $(RACINE)/opt && cp -a "$(WINE_INSTALLE)" $(RACINE)/opt/wine && \
 	  mkdir -p $(RACINE)/opt/wine/share/doc/wine && \
 	  cp $(WINE_SOURCES)/LICENSE $(WINE_SOURCES)/COPYING.LIB $(WINE_SOURCES)/AUTHORS $(RACINE)/opt/wine/share/doc/wine/ && \
-	  mkdir -p $(RACINE)/root/.wine && cp racine/etc/wine/user.reg $(RACINE)/root/.wine/; fi
-	mkdir -p $(RACINE)/root
-	dd if=/dev/zero of=$@ bs=1M count=0 seek=2048 status=none
-	mke2fs -q -F -t ext2 -b 1024 -d $(RACINE) $@ 2095104
+	  mkdir -p $(RACINE)/home/wine/.wine && cp racine/etc/wine/user.reg $(RACINE)/home/wine/.wine/; fi
+	mkdir -p $(RACINE)/root $(RACINE)/home/wine
+	# Des modes normaux (sous WSL, ce qui vient de C: est en 777) ; /opt/wine garde les siens
+	find $(RACINE) -path $(RACINE)/opt -prune -o -type d -exec chmod 755 {} +
+	find $(RACINE) -path $(RACINE)/opt -prune -o -type f -exec chmod 644 {} +
+	chmod 755 $(RACINE)/bin/* $(RACINE)/lib/* $(RACINE)/lib32/*
+	chmod 1777 $(RACINE)/tmp $(RACINE)/dev/shm
+	chmod 700 $(RACINE)/root
+	sh outils/disque.sh $(RACINE) $@
 	@echo "==> $@ construit"
 
 build/%.c.o: src/%.c $(wildcard src/*.h)
