@@ -240,6 +240,7 @@ void tache_terminer_courante(int code) {
     uint32_t f = irq_couper();
     courante->etat = TERMINEE;
     dernier_code = code;
+    if (courante->proc) descripteurs_fermer(courante->proc, 0);   /* les tubes voient la fin */
     /* ses propres zombies ne seront jamais lus : on les oublie */
     for (struct zombie **z = &zombies; *z; ) {
         if ((*z)->ppid == courante->id) { struct zombie *x = *z; *z = x->suivant; kfree(x); }
@@ -340,6 +341,7 @@ int tache_fork(struct registres *r) {
         return -1;
     }
     *proc = *courante->proc;
+    descripteurs_dupliquer(proc);              /* l'enfant partage les fichiers et tubes ouverts */
     t->proc = proc;
     t->fpu = fpu;
     if (fpu) __asm__ volatile ("fxsave (%0)" : : "r"(fpu) : "memory");
@@ -360,6 +362,7 @@ void tache_remplacer(const char *nom, struct chargement *c, struct registres *r)
     pages_activer(c->repertoire);
     pages_detruire_espace(ancien);
     copier_nom(courante->nom, nom);
+    descripteurs_fermer(courante->proc, 1);    /* ceux marques FD_CLOEXEC */
     processus_reinitialiser_memoire(courante->proc, c->brk);
     gdt_tls(0, 0);
     if (courante->fpu) {

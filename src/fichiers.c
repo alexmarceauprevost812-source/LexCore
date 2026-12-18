@@ -5,6 +5,7 @@
 #include "disque.h"
 #include "memoire.h"
 #include "temps.h"
+#include "io.h"
 
 #define EXT2_MAGIE      0xEF53
 #define INODE_RACINE    2
@@ -49,9 +50,51 @@ static uint32_t taille_bloc, nb_groupes, taille_inode;
 static struct groupe *groupes;
 static int monte;
 
+/* ---------- Cache des blocs ----------
+ * Les derniers blocs lus restent en memoire (comme le "page cache" de Linux) :
+ * relancer un programme ou relire une table d'indirection ne touche plus le disque.
+ * Les ecritures vont toujours tout de suite sur le disque (cache "write-through"). */
+#define CACHE_BLOCS 1024
+
+struct case_cache { uint32_t bloc; int valide; };
+static struct case_cache cache[CACHE_BLOCS];
+static uint8_t *cache_donnees;
+
+static void cache_copier(void *dest, const void *src) {
+    uint32_t *d = dest; const uint32_t *s = src;
+    for (uint32_t i = 0; i < taille_bloc / 4; i++) d[i] = s[i];
+}
+
+static void cache_ranger(uint32_t bloc, const void *donnees) {
+    if (!cache_donnees) return;
+    uint32_t i = bloc % CACHE_BLOCS;
+    uint32_t f = irq_couper();
+    cache_copier(cache_donnees + i * taille_bloc, donnees);
+    cache[i].bloc = bloc;
+    cache[i].valide = 1;
+    irq_restaurer(f);
+}
+
+static void cache_oublier(uint32_t bloc) {
+    uint32_t i = bloc % CACHE_BLOCS;
+    if (cache[i].bloc == bloc) cache[i].valide = 0;
+}
+
 static int lire_bloc(uint32_t bloc, void *tampon) {
+    if (cache_donnees) {
+        uint32_t i = bloc % CACHE_BLOCS;
+        uint32_t f = irq_couper();
+        if (cache[i].valide && cache[i].bloc == bloc) {
+            cache_copier(tampon, cache_donnees + i * taille_bloc);
+            irq_restaurer(f);
+            return 0;
+        }
+        irq_restaurer(f);
+    }
     uint32_t spb = taille_bloc / TAILLE_SECTEUR;
-    return disque_lire(bloc * spb, spb, tampon);
+    if (disque_lire(bloc * spb, spb, tampon) < 0) return -1;
+    cache_ranger(bloc, tampon);
+    return 0;
 }
 
 int fs_monter(void) {
@@ -71,6 +114,7 @@ int fs_monter(void) {
     for (uint32_t i = 0; i < nb_blocs; i++)
         if (lire_bloc(sb.premier_bloc_donnees + 1 + i, table + i * taille_bloc) < 0) { kfree(table); return -1; }
     groupes = (struct groupe *)table;
+    cache_donnees = kmalloc(CACHE_BLOCS * taille_bloc);    /* sans cache, on lit le disque a chaque fois */
     monte = 1;
     return 0;
 }
@@ -241,7 +285,9 @@ static int meta_sale;
 
 static int ecrire_bloc(uint32_t bloc, const void *tampon) {
     uint32_t spb = taille_bloc / TAILLE_SECTEUR;
-    return disque_ecrire(bloc * spb, spb, tampon);
+    if (disque_ecrire(bloc * spb, spb, tampon) < 0) { cache_oublier(bloc); return -1; }
+    cache_ranger(bloc, tampon);
+    return 0;
 }
 
 static int ecrire_inode(uint32_t numero, const struct inode *ino) {
@@ -265,6 +311,7 @@ static int ecrire_meta(void) {
     if (disque_lire(2, 2, tampon) < 0) return -E_IO;
     *(struct superbloc *)tampon = sb;
     if (disque_ecrire(2, 2, tampon) < 0) return -E_IO;
+    cache_oublier(1024 / taille_bloc);                    /* le bloc du superbloc */
     uint32_t nb_blocs = (nb_groupes * sizeof(struct groupe) + taille_bloc - 1) / taille_bloc;
     for (uint32_t i = 0; i < nb_blocs; i++)
         if (ecrire_bloc(sb.premier_bloc_donnees + 1 + i, (uint8_t *)groupes + i * taille_bloc) < 0) return -E_IO;
@@ -758,3 +805,10 @@ int fs_entree_suivante(const struct fichier_info *dossier, uint32_t *pos, char *
 }
 
 uint32_t fs_inodes_libres(void) { return sb.inodes_libres; }
+
+int fs_actualiser(struct fichier_info *f) {
+    struct inode ino;
+    if (!monte || lire_inode(f->inode, &ino) < 0) return -1;
+    remplir_info(f->inode, &ino, f);
+    return 0;
+}

@@ -13,7 +13,7 @@
 #include "processus.h"
 #include "temps.h"
 
-#define LEXCORE_VERSION "0.8"
+#define LEXCORE_VERSION "0.9"
 
 static int echecs;
 
@@ -231,6 +231,21 @@ static void essais_programmes(void) {
     verifier(processus_lancer("/bienvenue.txt", 0) == -2, "Chargeur : refuse un fichier qui n'est pas un programme");
 }
 
+/* ---------- BusyBox : le vrai shell Linux et ses outils ---------- */
+static void essais_busybox(void) {
+    struct fichier_info f;
+    if (fs_chercher("/bin/busybox", &f) < 0) { kprintf("  (BusyBox absent du disque : essais sautes)\n"); return; }
+    /* combien de nombres de 1 a 1000 contiennent un 7 ? (reponse : 271) */
+    char *argv[] = { "sh", "-c", "seq 1 1000 | grep 7 | wc -l > /essais/busybox.txt", 0 };
+    int id = processus_lancer("/bin/sh", argv);
+    if (id > 0) tache_attendre((uint32_t)id);
+    char lu[8] = {0};
+    verifier(id > 0 && tache_dernier_code() == 0 && fs_chercher("/essais/busybox.txt", &f) == 0
+             && fs_lire(&f, 0, lu, 4) == 4 && commence_par(lu, "271\n"),
+             "BusyBox : sh lance \"seq | grep | wc > fichier\" (tubes + redirection)");
+    fs_supprimer("/essais/busybox.txt", 0);
+}
+
 /* ---------- Essais de la compatibilite Linux ---------- */
 static int lancer_et_attendre(const char *chemin) {
     int id = processus_lancer(chemin, 0);
@@ -257,6 +272,8 @@ static void essais_linux(void) {
 
     verifier(lancer_et_attendre("/bin/famille") == 0, "Linux : fork, execve, waitpid (programme glibc)");
     verifier(lancer_et_attendre("/bin/fichiers") == 0, "Linux : creer, ecrire, renommer, lister, supprimer (glibc)");
+    verifier(lancer_et_attendre("/bin/tubes") == 0, "Linux : tubes, dup2, fcntl, dossier courant (glibc)");
+    essais_busybox();
     tache_dormir(30);
     lancer_et_attendre("/bin/famille");          /* deuxieme passage : rien ne doit fuir */
     tache_dormir(30);

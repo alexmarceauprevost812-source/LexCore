@@ -12,7 +12,11 @@
 
 /* Numeros Linux i386 (arch/x86/entry/syscalls/syscall_32.tbl) */
 enum {
-    SYS_EXIT = 1, SYS_FORK = 2, SYS_UNLINK = 10, SYS_TIME = 13, SYS_RENAME = 38,
+    SYS_EXIT = 1, SYS_FORK = 2, SYS_CHDIR = 12, SYS_KILL = 37, SYS_DUP = 41, SYS_PIPE = 42,
+    SYS_FCNTL = 55, SYS_SETPGID = 57, SYS_UMASK = 60, SYS_DUP2 = 63, SYS_GETPGRP = 65, SYS_SETSID = 66,
+    SYS_GETPGID = 132, SYS_FCHDIR = 133, SYS_READV = 145, SYS_GETSID = 147, SYS_LSTAT64 = 196,
+    SYS_FCNTL64 = 221, SYS_TGKILL = 270, SYS_FACCESSAT = 307, SYS_DUP3 = 330, SYS_PIPE2 = 331,
+    SYS_FACCESSAT2 = 439, SYS_PRCTL = 172, SYS_SENDFILE = 187, SYS_SENDFILE64 = 239, SYS_UNLINK = 10, SYS_TIME = 13, SYS_RENAME = 38,
     SYS_MKDIR = 39, SYS_RMDIR = 40, SYS_GETTIMEOFDAY = 78, SYS_TRUNCATE = 92, SYS_FTRUNCATE = 93,
     SYS_FSYNC = 118, SYS_FDATASYNC = 148, SYS_TRUNCATE64 = 193, SYS_FTRUNCATE64 = 194,
     SYS_GETDENTS64 = 220, SYS_MKDIRAT = 296, SYS_UNLINKAT = 301, SYS_RENAMEAT = 302,
@@ -33,7 +37,7 @@ enum {
 };
 
 /* Codes d'erreur Linux */
-enum { EEXIST = 17, EACCES = 13, ENOENT = 2, E2BIG = 7, ENOEXEC = 8, EBADF = 9, ECHILD = 10, EAGAIN = 11, ENOMEM = 12, EFAULT = 14, ENOTDIR = 20, EISDIR = 21,
+enum { EIO = 5, ERANGE = 34, ENAMETOOLONG = 36, ESRCH = 3, EPERM = 1, EEXIST = 17, EACCES = 13, ENOENT = 2, E2BIG = 7, ENOEXEC = 8, EBADF = 9, ECHILD = 10, EAGAIN = 11, ENOMEM = 12, EFAULT = 14, ENOTDIR = 20, EISDIR = 21,
        EINVAL = 22, EMFILE = 24, ENOTTY = 25, EROFS = 30, ESPIPE = 29, ENOSYS = 38 };
 
 #define AT_FDCWD        -100
@@ -45,7 +49,18 @@ enum { EEXIST = 17, EACCES = 13, ENOENT = 2, E2BIG = 7, ENOEXEC = 8, EBADF = 9, 
 #define O_EXCL          0200
 #define O_TRUNC         01000
 #define O_APPEND        02000
+#define O_NONBLOCK      04000
 #define O_DIRECTORY     0200000
+#define O_CLOEXEC       02000000
+#define F_DUPFD         0
+#define F_GETFD         1
+#define F_SETFD         2
+#define F_GETFL         3
+#define F_SETFL         4
+#define F_GETLK         5
+#define F_SETLK         6
+#define F_SETLKW        7
+#define F_DUPFD_CLOEXEC 1030
 #define AT_REMOVEDIR    0x200
 #define MAP_PRIVATE     0x02
 #define MAP_FIXED       0x10
@@ -73,33 +88,42 @@ static void mettre_zero(void *p, uint32_t n) { uint8_t *o = p; while (n--) *o++ 
 
 static void copier_chaine(char *dest, const char *src) { while ((*dest++ = *src++)) { } }
 
-/* ---------- Console et fichiers ---------- */
+/* ---------- Descripteurs : console, fichiers, tubes ---------- */
 
-static struct fd_ouvert *descripteur(int fd) {
+static struct objet *descripteur(int fd) {
     struct processus_info *p = tache_processus();
-    if (!p || fd < 0 || fd >= FD_MAX || !p->fds[fd].utilise) return 0;
-    return &p->fds[fd];
+    if (!p || fd < 0 || fd >= FD_MAX) return 0;
+    return p->fds[fd];
+}
+
+/* Range l'objet dans le plus petit descripteur libre >= min */
+static int installer(struct objet *o, int min, int fermer_exec) {
+    struct processus_info *p = tache_processus();
+    for (int fd = min < 0 ? 0 : min; fd < FD_MAX; fd++)
+        if (!p->fds[fd]) { p->fds[fd] = o; p->fermer_exec[fd] = (uint8_t)(fermer_exec != 0); return fd; }
+    return -EMFILE;
 }
 
 static int32_t sys_write(int fd, uint32_t tampon, uint32_t taille) {
+    struct objet *o = descripteur(fd);
+    if (!o) return -EBADF;
     if (!memoire_ok(tampon, taille)) return -EFAULT;
-    if (fd >= 3) {                             /* fichier sur le disque */
-        struct fd_ouvert *d = descripteur(fd);
-        if (!d) return -EBADF;
-        if ((d->drapeaux & O_ACCMODE) == 0) return -EBADF;
-        if (d->fichier.dossier) return -EISDIR;
-        if (taille == 0) return 0;
-        if (d->drapeaux & O_APPEND) d->position = d->fichier.taille;
-        int n = fs_ecrire(&d->fichier, d->position, (const void *)tampon, taille);
-        if (n > 0) d->position += (uint32_t)n;
-        return n;
+    if ((o->drapeaux & O_ACCMODE) == 0) return -EBADF;
+    if (o->type == OBJ_CONSOLE) {
+        const char *p = (const char *)tampon;
+        if (fd == 2) console_couleur(ROUGE_CLAIR, NOIR);
+        for (uint32_t i = 0; i < taille; i++) kputc(p[i]);
+        if (fd == 2) console_couleur(GRIS_CLAIR, NOIR);
+        return (int32_t)taille;
     }
-    if (fd != 1 && fd != 2) return descripteur(fd) ? -EBADF : -EBADF;
-    const char *p = (const char *)tampon;
-    if (fd == 2) console_couleur(ROUGE_CLAIR, NOIR);
-    for (uint32_t i = 0; i < taille; i++) kputc(p[i]);
-    if (fd == 2) console_couleur(GRIS_CLAIR, NOIR);
-    return (int32_t)taille;
+    if (o->type == OBJ_TUBE)
+        return tube_ecrire(o->tube, (const uint8_t *)tampon, taille, o->drapeaux & O_NONBLOCK);
+    if (o->fichier.dossier) return -EISDIR;
+    if (taille == 0) return 0;
+    if (o->drapeaux & O_APPEND) { fs_actualiser(&o->fichier); o->position = o->fichier.taille; }
+    int n = fs_ecrire(&o->fichier, o->position, (const void *)tampon, taille);
+    if (n > 0) o->position += (uint32_t)n;
+    return n;
 }
 
 static int32_t sys_writev(int fd, uint32_t iov, int nombre) {
@@ -107,6 +131,7 @@ static int32_t sys_writev(int fd, uint32_t iov, int nombre) {
     int32_t total = 0;
     for (int i = 0; i < nombre; i++) {
         uint32_t *v = (uint32_t *)(iov + (uint32_t)i * 8);
+        if (!v[1]) continue;
         int32_t r = sys_write(fd, v[0], v[1]);
         if (r < 0) return total ? total : r;
         total += r;
@@ -114,42 +139,66 @@ static int32_t sys_writev(int fd, uint32_t iov, int nombre) {
     return total;
 }
 
-static int32_t sys_read(int fd, uint32_t tampon, uint32_t taille) {
-    if (!memoire_ok(tampon, taille)) return -EFAULT;
-    if (taille == 0) return 0;
-    if (fd == 0) {                             /* clavier, en mode ligne avec echo */
-        char *p = (char *)tampon;
-        uint32_t n = 0;
-        while (n < taille) {
-            char c = entree_lire();
-            if (c == '\b') { if (n) { n--; kputc('\b'); } continue; }
-            kputc(c);
-            p[n++] = c;
-            if (c == '\n') break;
-        }
-        return (int32_t)n;
+/* Clavier en mode ligne avec echo ; Ctrl+D en debut de ligne = fin */
+static int32_t console_lire(char *p, uint32_t taille) {
+    uint32_t n = 0;
+    while (n < taille) {
+        char c = entree_lire();
+        if (c == 4) { if (n == 0) return 0; break; }
+        if (c == '\b' || c == 127) { if (n) { n--; kputc('\b'); } continue; }
+        kputc(c);
+        p[n++] = c;
+        if (c == '\n') break;
     }
-    struct fd_ouvert *d = descripteur(fd);
-    if (!d || fd < 3) return -EBADF;
-    if ((d->drapeaux & O_ACCMODE) == O_WRONLY) return -EBADF;
-    if (d->fichier.dossier) return -EISDIR;
-    int n = fs_lire(&d->fichier, d->position, (void *)tampon, taille);
-    if (n < 0) return -EFAULT;
-    d->position += (uint32_t)n;
+    return (int32_t)n;
+}
+
+static int32_t sys_read(int fd, uint32_t tampon, uint32_t taille) {
+    struct objet *o = descripteur(fd);
+    if (!o) return -EBADF;
+    if (!memoire_ok(tampon, taille)) return -EFAULT;
+    if ((o->drapeaux & O_ACCMODE) == O_WRONLY) return -EBADF;
+    if (taille == 0) return 0;
+    if (o->type == OBJ_CONSOLE) return console_lire((char *)tampon, taille);
+    if (o->type == OBJ_TUBE) return tube_lire(o->tube, (uint8_t *)tampon, taille, o->drapeaux & O_NONBLOCK);
+    if (o->fichier.dossier) return -EISDIR;
+    int n = fs_lire(&o->fichier, o->position, (void *)tampon, taille);
+    if (n < 0) return -EIO;
+    o->position += (uint32_t)n;
     return n;
 }
 
-/* Lit un chemin du programme ; le repertoire courant est toujours "/" */
-static int chemin_utilisateur(int dossier_fd, uint32_t chemin_u, char *chemin) {
-    int e = chaine_utilisateur(chemin_u, chemin, 256);
-    if (e < 0) return e;
-    if (!chemin[0]) return -ENOENT;
-    if (chemin[0] != '/' && dossier_fd != AT_FDCWD) {
-        struct fd_ouvert *d = descripteur(dossier_fd);
-        if (!d) return -EBADF;
-        if (d->fichier.inode != 2) return -EINVAL;   /* seul "/" sert de dossier de depart */
+static int32_t sys_readv(int fd, uint32_t iov, int nombre) {
+    if (nombre < 0 || nombre > 1024 || !memoire_ok(iov, (uint32_t)nombre * 8)) return -EINVAL;
+    int32_t total = 0;
+    for (int i = 0; i < nombre; i++) {
+        uint32_t *v = (uint32_t *)(iov + (uint32_t)i * 8);
+        if (!v[1]) continue;
+        int32_t r = sys_read(fd, v[0], v[1]);
+        if (r < 0) return total ? total : r;
+        total += r;
+        if ((uint32_t)r < v[1]) break;
     }
-    return 0;
+    return total;
+}
+
+/* Chemin complet d'un chemin du programme, relatif au dossier courant ou a un dossier ouvert */
+static int chemin_utilisateur(int dossier_fd, uint32_t chemin_u, char *chemin) {
+    char brut[256];
+    int e = chaine_utilisateur(chemin_u, brut, sizeof brut);
+    if (e < 0) return e == -EINVAL ? -ENAMETOOLONG : e;
+    if (!brut[0]) return -ENOENT;
+    const char *base = "/";
+    if (brut[0] != '/') {
+        if (dossier_fd == AT_FDCWD) base = tache_processus()->cwd;
+        else {
+            struct objet *o = descripteur(dossier_fd);
+            if (!o) return -EBADF;
+            if (o->type != OBJ_FICHIER || !o->fichier.dossier) return -ENOTDIR;
+            base = o->chemin;
+        }
+    }
+    return chemin_resoudre(base, brut, chemin);
 }
 
 static int32_t ouvrir(int dossier_fd, uint32_t chemin_u, int drapeaux) {
@@ -171,24 +220,72 @@ static int32_t ouvrir(int dossier_fd, uint32_t chemin_u, int drapeaux) {
         e = fs_tronquer(&f, 0);
         if (e < 0) return e;
     }
-
-    struct processus_info *p = tache_processus();
-    for (int fd = 3; fd < FD_MAX; fd++) {
-        if (p->fds[fd].utilise) continue;
-        p->fds[fd].utilise = 1;
-        p->fds[fd].drapeaux = drapeaux;
-        p->fds[fd].fichier = f;
-        p->fds[fd].position = 0;
-        return fd;
-    }
-    return -EMFILE;
+    struct objet *o = objet_nouveau(OBJ_FICHIER, drapeaux & ~(O_CREAT | O_EXCL | O_TRUNC | O_CLOEXEC));
+    if (!o) return -ENOMEM;
+    o->fichier = f;
+    copier_chaine(o->chemin, chemin);
+    int fd = installer(o, 0, drapeaux & O_CLOEXEC);
+    if (fd < 0) objet_lacher(o);
+    return fd;
 }
 
-/* Un autre descripteur ouvert sur le meme fichier doit voir la nouvelle taille */
-static void taille_partout(uint32_t inode, uint32_t taille) {
+static int32_t sys_close(int fd) {
+    struct objet *o = descripteur(fd);
+    if (!o) return -EBADF;
+    tache_processus()->fds[fd] = 0;
+    objet_lacher(o);
+    return 0;
+}
+
+static int32_t sys_dup2(int ancien, int nouveau, int drapeaux, int dup3) {
+    struct objet *o = descripteur(ancien);
+    if (!o || nouveau < 0 || nouveau >= FD_MAX) return -EBADF;
+    if (ancien == nouveau) return dup3 ? -EINVAL : nouveau;
     struct processus_info *p = tache_processus();
-    for (int fd = 3; fd < FD_MAX; fd++)
-        if (p->fds[fd].utilise && p->fds[fd].fichier.inode == inode) p->fds[fd].fichier.taille = taille;
+    struct objet *vieux = p->fds[nouveau];
+    p->fds[nouveau] = objet_prendre(o);
+    p->fermer_exec[nouveau] = (uint8_t)((drapeaux & O_CLOEXEC) != 0);
+    objet_lacher(vieux);
+    return nouveau;
+}
+
+static int32_t sys_pipe(uint32_t tableau, int drapeaux) {
+    if (!memoire_ok(tableau, 8)) return -EFAULT;
+    struct objet *l, *e;
+    if (tube_creer(&l, &e) < 0) return -ENOMEM;
+    l->drapeaux |= drapeaux & O_NONBLOCK;
+    e->drapeaux |= drapeaux & O_NONBLOCK;
+    int fl = installer(l, 0, drapeaux & O_CLOEXEC);
+    int fe = fl < 0 ? -EMFILE : installer(e, 0, drapeaux & O_CLOEXEC);
+    if (fe < 0) {
+        if (fl >= 0) tache_processus()->fds[fl] = 0;
+        objet_lacher(l); objet_lacher(e);
+        return -EMFILE;
+    }
+    ((int32_t *)tableau)[0] = fl;
+    ((int32_t *)tableau)[1] = fe;
+    return 0;
+}
+
+static int32_t sys_fcntl(int fd, int commande, uint32_t arg) {
+    struct objet *o = descripteur(fd);
+    if (!o) return -EBADF;
+    struct processus_info *p = tache_processus();
+    switch (commande) {
+    case F_DUPFD:
+    case F_DUPFD_CLOEXEC: {
+        if ((int)arg < 0 || (int)arg >= FD_MAX) return -EINVAL;
+        int n = installer(objet_prendre(o), (int)arg, commande == F_DUPFD_CLOEXEC);
+        if (n < 0) objet_lacher(o);
+        return n;
+    }
+    case F_GETFD: return p->fermer_exec[fd];
+    case F_SETFD: p->fermer_exec[fd] = (uint8_t)(arg & 1); return 0;
+    case F_GETFL: return o->drapeaux;
+    case F_SETFL: o->drapeaux = (o->drapeaux & ~(O_APPEND | O_NONBLOCK)) | ((int)arg & (O_APPEND | O_NONBLOCK)); return 0;
+    case F_GETLK: case F_SETLK: case F_SETLKW: return 0;   /* verrous : un seul utilisateur */
+    default: return -EINVAL;
+    }
 }
 
 static int32_t sys_unlink(int dossier_fd, uint32_t chemin_u, int drapeaux) {
@@ -215,16 +312,32 @@ static int32_t sys_rename(int fd_a, uint32_t ancien_u, int fd_n, uint32_t nouvea
 
 static int32_t sys_truncate(struct fichier_info *f, uint32_t taille) {
     if (f->dossier) return -EISDIR;
-    int e = fs_tronquer(f, taille);
-    if (e == 0) taille_partout(f->inode, taille);
-    return e;
+    return fs_tronquer(f, taille);
+}
+
+static int32_t sys_chdir(const char *chemin) {
+    struct fichier_info f;
+    if (fs_chercher(chemin, &f) < 0) return -ENOENT;
+    if (!f.dossier) return -ENOTDIR;
+    copier_chaine(tache_processus()->cwd, chemin);
+    return 0;
+}
+
+static int32_t sys_getcwd(uint32_t tampon, uint32_t taille) {
+    const char *cwd = tache_processus()->cwd;
+    uint32_t n = 0;
+    while (cwd[n]) n++;
+    if (taille < n + 1) return -ERANGE;
+    if (!memoire_ok(tampon, n + 1)) return -EFAULT;
+    copier_chaine((char *)tampon, cwd);
+    return (int32_t)(n + 1);
 }
 
 /* getdents64 : struct linux_dirent64 { u64 ino; s64 off; u16 reclen; u8 type; char nom[] } */
 static int32_t sys_getdents64(int fd, uint32_t tampon, uint32_t taille) {
-    struct fd_ouvert *d = descripteur(fd);
-    if (!d || fd < 3) return -EBADF;
-    if (!d->fichier.dossier) return -ENOTDIR;
+    struct objet *d = descripteur(fd);
+    if (!d) return -EBADF;
+    if (d->type != OBJ_FICHIER || !d->fichier.dossier) return -ENOTDIR;
     if (!memoire_ok(tampon, taille)) return -EFAULT;
     uint32_t rempli = 0;
     char nom[256];
@@ -249,61 +362,68 @@ static int32_t sys_getdents64(int fd, uint32_t tampon, uint32_t taille) {
     return (int32_t)rempli;
 }
 
-static int32_t sys_close(int fd) {
-    struct fd_ouvert *d = descripteur(fd);
-    if (!d) return -EBADF;
-    if (fd >= 3) d->utilise = 0;
-    return 0;
-}
-
 static int64_t deplacer(int fd, int64_t decalage, int depart) {
-    struct fd_ouvert *d = descripteur(fd);
-    if (!d) return -EBADF;
-    if (fd < 3) return -ESPIPE;
-    int64_t base = depart == 0 ? 0 : depart == 1 ? (int64_t)d->position
-                 : depart == 2 ? (int64_t)d->fichier.taille : -1;
+    struct objet *o = descripteur(fd);
+    if (!o) return -EBADF;
+    if (o->type != OBJ_FICHIER) return -ESPIPE;
+    if (depart == 2) fs_actualiser(&o->fichier);
+    int64_t base = depart == 0 ? 0 : depart == 1 ? (int64_t)o->position
+                 : depart == 2 ? (int64_t)o->fichier.taille : -1;
     if (base < 0 || base + decalage < 0 || base + decalage > 0xFFFFFFFFll) return -EINVAL;
-    d->position = (uint32_t)(base + decalage);
-    return d->position;
+    o->position = (uint32_t)(base + decalage);
+    return o->position;
 }
 
 /* struct stat64 de Linux i386 (96 octets) */
-static void remplir_stat(uint32_t tampon, int console, const struct fichier_info *f) {
+static void remplir_stat(uint32_t tampon, int type, const struct fichier_info *f) {
     uint8_t *s = (uint8_t *)tampon;
     mettre_zero(s, 96);
-    uint32_t mode = console ? 0020620 : f->dossier ? 0040755 : 0100644;
-    *(uint32_t *)(s + 12) = console ? 1 : f->inode;          /* __st_ino */
+    int fichier = type == OBJ_FICHIER;
+    uint32_t mode = type == OBJ_CONSOLE ? 0020620 : type == OBJ_TUBE ? 0010600
+                  : f->dossier ? 0040755 : 0100755;
+    uint32_t ino = fichier ? f->inode : 1;
+    *(uint32_t *)(s + 12) = ino;                             /* __st_ino */
     *(uint32_t *)(s + 16) = mode;                            /* st_mode */
     *(uint32_t *)(s + 20) = 1;                               /* st_nlink */
-    *(uint64_t *)(s + 32) = console ? 0x8801 : 0;            /* st_rdev (tty) */
-    *(int64_t  *)(s + 44) = console ? 0 : f->taille;         /* st_size */
+    *(uint64_t *)(s + 32) = type == OBJ_CONSOLE ? 0x8801 : 0;   /* st_rdev (tty) */
+    *(int64_t  *)(s + 44) = fichier ? f->taille : 0;         /* st_size */
     *(uint32_t *)(s + 52) = 1024;                            /* st_blksize */
-    *(uint64_t *)(s + 56) = console ? 0 : (f->taille + 511) / 512;   /* st_blocks */
-    uint32_t date = console ? temps_unix() : f->modification;
+    *(uint64_t *)(s + 56) = fichier ? (f->taille + 511) / 512 : 0;   /* st_blocks */
+    uint32_t date = fichier ? f->modification : temps_unix();
     *(uint32_t *)(s + 64) = date;                            /* st_atime */
     *(uint32_t *)(s + 72) = date;                            /* st_mtime */
     *(uint32_t *)(s + 80) = date;                            /* st_ctime */
-    *(uint64_t *)(s + 88) = console ? 1 : f->inode;          /* st_ino */
+    *(uint64_t *)(s + 88) = ino;                             /* st_ino */
 }
 
 static int32_t sys_fstat64(int fd, uint32_t tampon) {
-    struct fd_ouvert *d = descripteur(fd);
-    if (!d) return -EBADF;
+    struct objet *o = descripteur(fd);
+    if (!o) return -EBADF;
     if (!memoire_ok(tampon, 96)) return -EFAULT;
-    remplir_stat(tampon, fd < 3, &d->fichier);
+    if (o->type == OBJ_FICHIER) fs_actualiser(&o->fichier);
+    remplir_stat(tampon, o->type, &o->fichier);
     return 0;
 }
 
 static int32_t sys_stat64(int dossier_fd, uint32_t chemin_u, uint32_t tampon, int drapeaux) {
     char chemin[256];
-    int e = chaine_utilisateur(chemin_u, chemin, sizeof chemin);
+    if ((drapeaux & AT_EMPTY_PATH) && memoire_ok(chemin_u, 1) && !*(const char *)chemin_u)
+        return sys_fstat64(dossier_fd, tampon);
+    int e = chemin_utilisateur(dossier_fd, chemin_u, chemin);
     if (e < 0) return e;
-    if (!chemin[0] && (drapeaux & AT_EMPTY_PATH)) return sys_fstat64(dossier_fd, tampon);
     if (!memoire_ok(tampon, 96)) return -EFAULT;
     struct fichier_info f;
     if (fs_chercher(chemin, &f) < 0) return -ENOENT;
-    remplir_stat(tampon, 0, &f);
+    remplir_stat(tampon, OBJ_FICHIER, &f);
     return 0;
+}
+
+static int32_t sys_access(int dossier_fd, uint32_t chemin_u) {
+    char chemin[256];
+    struct fichier_info f;
+    int e = chemin_utilisateur(dossier_fd, chemin_u, chemin);
+    if (e < 0) return e;
+    return fs_chercher(chemin, &f) < 0 ? -ENOENT : 0;
 }
 
 /* ---------- Memoire du programme ---------- */
@@ -402,12 +522,6 @@ static int32_t sys_getrandom(uint32_t tampon, uint32_t taille) {
     return (int32_t)taille;
 }
 
-static int32_t sys_getcwd(uint32_t tampon, uint32_t taille) {
-    if (taille < 2) return -EINVAL;
-    if (!memoire_ok(tampon, 2)) return -EFAULT;
-    copier_chaine((char *)tampon, "/");
-    return 2;
-}
 
 static int32_t sys_nanosleep(uint32_t demande) {
     if (!memoire_ok(demande, 8)) return -EFAULT;
@@ -459,7 +573,7 @@ static int32_t sys_execve(struct registres *r, uint32_t chemin_u, uint32_t argv_
     if (!zone) return -ENOMEM;
     char **argv = (char **)(zone + EXEC_OCTETS), **envp = argv + EXEC_ARGS;
     uint32_t utilise = 0;
-    int e = chaine_utilisateur(chemin_u, zone, 256);
+    int e = chemin_utilisateur(AT_FDCWD, chemin_u, zone);
     char *chemin = zone;
     if (e == 0) { while (zone[utilise]) utilise++; utilise++; }
     if (e == 0) e = copier_tableau(argv_u, argv, zone, &utilise);
@@ -551,8 +665,8 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_GETDENTS64:    res = sys_getdents64((int)b, c, d); break;
     case SYS_FTRUNCATE:
     case SYS_FTRUNCATE64: {
-        struct fd_ouvert *o = descripteur((int)b);
-        if (!o || b < 3 || (o->drapeaux & O_ACCMODE) == 0) { res = -EBADF; break; }
+        struct objet *o = descripteur((int)b);
+        if (!o || o->type != OBJ_FICHIER || (o->drapeaux & O_ACCMODE) == 0) { res = -EBADF; break; }
         if (r->eax == SYS_FTRUNCATE64 && d) { res = -EINVAL; break; }   /* plus de 4 Go */
         res = sys_truncate(&o->fichier, c);
         break;
@@ -564,6 +678,41 @@ uint32_t appel_systeme(struct registres *r) {
         if (res == 0) res = fs_chercher(chemin, &f) < 0 ? -ENOENT : sys_truncate(&f, c);
         break;
     }
+    case SYS_READV:         res = sys_readv((int)b, c, (int)d); break;
+    case SYS_DUP: {
+        struct objet *o = descripteur((int)b);
+        if (!o) { res = -EBADF; break; }
+        res = installer(objet_prendre(o), 0, 0);
+        if (res < 0) objet_lacher(o);
+        break;
+    }
+    case SYS_DUP2:          res = sys_dup2((int)b, (int)c, 0, 0); break;
+    case SYS_DUP3:          res = (c & ~O_CLOEXEC) ? -EINVAL : sys_dup2((int)b, (int)c, (int)d, 1); break;
+    case SYS_PIPE:          res = sys_pipe(b, 0); break;
+    case SYS_PIPE2:         res = sys_pipe(b, (int)c); break;
+    case SYS_FCNTL:
+    case SYS_FCNTL64:       res = sys_fcntl((int)b, (int)c, d); break;
+    case SYS_CHDIR: {
+        char chemin[256];
+        res = chemin_utilisateur(AT_FDCWD, b, chemin);
+        if (res == 0) res = sys_chdir(chemin);
+        break;
+    }
+    case SYS_FCHDIR: {
+        struct objet *o = descripteur((int)b);
+        res = !o ? -EBADF : (o->type != OBJ_FICHIER || !o->fichier.dossier) ? -ENOTDIR : sys_chdir(o->chemin);
+        break;
+    }
+    case SYS_UMASK:         res = 022; break;
+    case SYS_SETPGID:
+    case SYS_SETSID:        res = r->eax == SYS_SETSID ? (int32_t)tache_id() : 0; break;
+    case SYS_GETPGRP:
+    case SYS_GETPGID:
+    case SYS_GETSID:        res = (int32_t)tache_id(); break;
+    case SYS_KILL:
+    case SYS_TGKILL:                           /* signaux : seul "existe-t-il ?" (signal 0) */
+        res = (r->eax == SYS_KILL ? c : d) == 0 ? 0 : -ENOSYS;
+        break;
     case SYS_FSYNC:
     case SYS_FDATASYNC:     res = descripteur((int)b) ? 0 : -EBADF; break;   /* deja ecrit sur le disque */
     case SYS_TIME:
@@ -575,14 +724,12 @@ uint32_t appel_systeme(struct registres *r) {
         if (b) { ((uint32_t *)b)[0] = temps_unix(); ((uint32_t *)b)[1] = (horloge_ticks() % 100) * 10000; }
         res = 0;
         break;
-    case SYS_STAT64:        res = sys_stat64(AT_FDCWD, b, c, 0); break;
+    case SYS_STAT64:
+    case SYS_LSTAT64:       res = sys_stat64(AT_FDCWD, b, c, 0); break;
     case SYS_FSTATAT64:     res = sys_stat64((int)b, c, d, (int)s); break;
-    case SYS_ACCESS: {
-        char chemin[256]; struct fichier_info f;
-        res = chaine_utilisateur(b, chemin, sizeof chemin);
-        if (res == 0) res = fs_chercher(chemin, &f) < 0 ? -ENOENT : 0;
-        break;
-    }
+    case SYS_ACCESS:        res = sys_access(AT_FDCWD, b); break;
+    case SYS_FACCESSAT:
+    case SYS_FACCESSAT2:    res = sys_access((int)b, c); break;
     case SYS_IOCTL:         res = descripteur((int)b) ? -ENOTTY : -EBADF; break;
 
     case SYS_BRK:           res = sys_brk(b); break;
@@ -615,6 +762,9 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_SET_ROBUST_LIST: res = 0; break;  /* signaux : plus tard */
     case SYS_READLINK:
     case SYS_READLINKAT:    res = -ENOENT; break;
+    case SYS_PRCTL:         res = -EINVAL; break;      /* nom du processus, etc. : pas encore */
+    case SYS_SENDFILE:
+    case SYS_SENDFILE64:                       /* BusyBox se rabat sur read + write */
     case SYS_STATX:                            /* glibc se rabat sur fstatat64 */
     case SYS_PRLIMIT64:
     case SYS_ARCH_PRCTL:

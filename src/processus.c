@@ -208,11 +208,14 @@ int processus_lancer(const char *chemin, char *const argv[]) {
     if (!proc) { pages_detruire_espace(c.repertoire); return -4; }
     uint8_t *z = (uint8_t *)proc;
     for (uint32_t i = 0; i < sizeof *proc; i++) z[i] = 0;
-    for (int i = 0; i < 3; i++) proc->fds[i].utilise = 1;
+    struct objet *console = objet_nouveau(OBJ_CONSOLE, 2);   /* 0, 1, 2 = la console */
+    if (!console) { pages_detruire_espace(c.repertoire); kfree(proc); return -4; }
+    for (int i = 0; i < 3; i++) proc->fds[i] = i ? objet_prendre(console) : console;
+    proc->cwd[0] = '/';
     processus_reinitialiser_memoire(proc, c.brk);
 
     int id = tache_creer_utilisateur(chemin, c.repertoire, c.entree, c.pile, proc);
-    if (id < 0) { pages_detruire_espace(c.repertoire); kfree(proc); return -4; }
+    if (id < 0) { pages_detruire_espace(c.repertoire); descripteurs_fermer(proc, 0); kfree(proc); return -4; }
     return id;
 }
 

@@ -2,22 +2,16 @@
 #pragma once
 #include <stdint.h>
 #include "fichiers.h"
-
-#define FD_MAX 16
-
-struct fd_ouvert {
-    int utilise;
-    int drapeaux;                       /* O_RDONLY / O_WRONLY / O_RDWR, O_APPEND */
-    struct fichier_info fichier;
-    uint32_t position;
-};
+#include "descripteurs.h"
 
 /* Ce que le noyau retient pour chaque processus */
 struct processus_info {
     uint32_t brk_debut, brk_actuel;     /* tas du programme (appel brk) */
     uint32_t mmap_bas;                  /* les zones mmap descendent a partir d'ici */
     uint32_t tls_base, tls_limite;      /* segment %gs du programme (set_thread_area) */
-    struct fd_ouvert fds[FD_MAX];       /* 0, 1, 2 = console ; 3+ = fichiers */
+    struct objet *fds[FD_MAX];          /* descripteurs ouverts (0 = libre) */
+    uint8_t fermer_exec[FD_MAX];        /* FD_CLOEXEC : ferme par execve */
+    char cwd[256];                      /* dossier courant (chemin complet) */
 };
 
 /* Resultat du chargement d'un ELF dans un espace memoire neuf */

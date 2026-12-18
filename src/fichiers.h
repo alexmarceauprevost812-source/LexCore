@@ -20,6 +20,7 @@ uint32_t fs_taille_bloc(void);
 uint32_t fs_blocs_total(void);
 uint32_t fs_blocs_libres(void);
 uint32_t fs_inodes_libres(void);
+int fs_actualiser(struct fichier_info *f);              /* relire taille et date sur le disque */
 
 /* Ecriture. Les erreurs sont des codes errno de Linux, en negatif
  * (-2 ENOENT, -17 EEXIST, -20 ENOTDIR, -21 EISDIR, -28 ENOSPC, -39 ENOTEMPTY...). */

@@ -39,10 +39,26 @@ build/linux/%: linux/%.c
 	$(CC) -m32 -static -O2 $< -o $@
 	strip $@
 
-$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX)
+# BusyBox : le vrai paquet Debian i386 (statique, glibc), verifie par son empreinte.
+# Plus de 300 outils Linux dans un seul programme : sh, ls, grep, sed, awk, vi...
+BUSYBOX_DEB := busybox-static_1.37.0-6+b10_i386.deb
+BUSYBOX_SHA := f1952785ffb38752279e11fb0de26f44cdc27586234cca330c256f518042c3c8
+BUSYBOX     := externe/busybox
+
+$(BUSYBOX):
+	@mkdir -p externe
+	curl -sfL -o externe/$(BUSYBOX_DEB) https://deb.debian.org/debian/pool/main/b/busybox/$(BUSYBOX_DEB)
+	echo "$(BUSYBOX_SHA)  externe/$(BUSYBOX_DEB)" | sha256sum -c --quiet
+	dpkg-deb --fsys-tarfile externe/$(BUSYBOX_DEB) | tar -xO ./usr/bin/busybox > $@
+	chmod +x $@
+
+$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX)
 	@mkdir -p build
 	rm -rf build/racine && cp -r racine build/racine
 	mkdir -p build/racine/bin && cp $(PROGS) $(LINUX) build/racine/bin/
+	cp $(BUSYBOX) build/racine/bin/busybox
+	for outil in $$($(BUSYBOX) --list); do \
+	  [ -e build/racine/bin/$$outil ] || ln build/racine/bin/busybox build/racine/bin/$$outil; done
 	mkdir -p build/racine/essais && seq 1 10000 > build/racine/essais/grand.txt
 	dd if=/dev/zero of=$@ bs=1M count=16 status=none
 	mke2fs -q -F -t ext2 -b 1024 -d build/racine $@ 14336
@@ -66,9 +82,13 @@ run: all
 
 # Test sans ecran : demarre, tape quelques commandes par le port serie, affiche tout
 test: all
-	(sleep 12; for c in "ls /essais" "cat /essais/souvenir.txt" lsh "args a b c" crash exit disque mem; \
+	(sleep 14; for c in "sh -i" "echo Bonjour de BusyBox sur \$$(uname -s)" \
+	   "cat /lexos/portail.txt | grep -i windows | tr a-z A-Z" "seq 1 1000 | grep 7 | wc -l" \
+	   "cd /essais && pwd && ls -l && cat /etc/hostname" "for x in un deux trois; do echo \"-> \$$x\"; done" \
+	   "echo 'ecrit par BusyBox' > note.txt && cat note.txt && rm note.txt" \
+	   "ls /bin | wc -l" "awk 'BEGIN { print 6 * 7 }'" "busybox | head -1" exit taches mem; \
 	   do printf '%s\r' "$$c"; sleep 1.5; done; sleep 1) | \
-	   timeout 30 $(QEMU) -display none -serial stdio || true
+	   timeout 45 $(QEMU) -display none -serial stdio || true
 	@echo "==> Verification du disque par e2fsck (l'outil officiel de Linux)"
 	e2fsck -fn $(DISQUE)
 
