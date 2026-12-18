@@ -11,8 +11,9 @@
 #include "entree.h"
 #include "shell.h"
 #include "processus.h"
+#include "temps.h"
 
-#define LEXCORE_VERSION "0.7"
+#define LEXCORE_VERSION "0.8"
 
 static int echecs;
 
@@ -109,6 +110,64 @@ static int commence_par(const char *s, const char *debut) {
     return 1;
 }
 
+/* ---------- Essais de l'ecriture ext2 ---------- */
+static void essais_ecriture(void) {
+    fs_supprimer("/essais/noyau.txt", 0);       /* restes d'un demarrage precedent */
+    fs_supprimer("/essais/renomme.txt", 0);
+    fs_supprimer("/essais/dossier", 1);
+    uint32_t blocs = fs_blocs_libres(), inodes = fs_inodes_libres();
+
+    struct fichier_info f;
+    verifier(fs_creer("/essais/noyau.txt", 0, &f) == 0 && f.taille == 0, "ext2 : creer un fichier");
+    verifier(fs_creer("/essais/noyau.txt", 0, 0) == -17, "ext2 : un nom deja pris est refuse");
+
+    /* 304 Ko : blocs directs + simple et double indirection */
+    const uint32_t taille = 38 * 8192;
+    uint8_t *tampon = kmalloc(8192);
+    int ok_ecrit = 1;
+    for (uint32_t pos = 0; pos < taille && ok_ecrit; pos += 8192) {
+        for (uint32_t i = 0; i < 8192; i++) tampon[i] = (uint8_t)((pos + i) * 13 + ((pos + i) >> 10));
+        if (fs_ecrire(&f, pos, tampon, 8192) != 8192) ok_ecrit = 0;
+    }
+    verifier(ok_ecrit && f.taille == taille, "ext2 : ecrire 304 Ko (blocs indirects)");
+
+    struct fichier_info g;
+    int ok_relu = fs_chercher("/essais/noyau.txt", &g) == 0 && g.taille == taille;
+    for (uint32_t pos = 0; pos < taille && ok_relu; pos += 8192) {
+        if (fs_lire(&g, pos, tampon, 8192) != 8192) { ok_relu = 0; break; }
+        for (uint32_t i = 0; i < 8192; i++)
+            if (tampon[i] != (uint8_t)((pos + i) * 13 + ((pos + i) >> 10))) { ok_relu = 0; break; }
+    }
+    verifier(ok_relu, "ext2 : relire et comparer octet par octet");
+
+    /* ecrire au milieu d'un bloc, sans toucher le reste */
+    char lu[8] = {0};
+    fs_ecrire(&g, 1500, "LexCore", 7);
+    uint8_t avant = 0, apres = 0;
+    fs_lire(&g, 1499, &avant, 1); fs_lire(&g, 1507, &apres, 1);
+    verifier(fs_lire(&g, 1500, lu, 7) == 7 && commence_par(lu, "LexCore")
+             && avant == (uint8_t)(1499 * 13 + 1) && apres == (uint8_t)(1507 * 13 + 1),
+             "ext2 : modifier le milieu d'un fichier");
+
+    verifier(fs_tronquer(&g, 1000) == 0 && g.taille == 1000 &&
+             fs_blocs_libres() == blocs - 1, "ext2 : tronquer rend les blocs au disque");
+    kfree(tampon);
+
+    verifier(fs_creer("/essais/dossier", 1, 0) == 0 && fs_creer("/essais/dossier/dedans", 0, 0) == 0
+             && fs_chercher("/essais/dossier/dedans", &f) == 0, "ext2 : creer un dossier et un fichier dedans");
+    verifier(fs_supprimer("/essais/dossier", 1) == -39, "ext2 : un dossier non vide n'est pas supprime");
+    verifier(fs_renommer("/essais/noyau.txt", "/essais/dossier/renomme.txt") == 0
+             && fs_chercher("/essais/noyau.txt", &f) < 0
+             && fs_chercher("/essais/dossier/renomme.txt", &f) == 0 && f.taille == 1000,
+             "ext2 : renommer / deplacer un fichier");
+    fs_supprimer("/essais/dossier/renomme.txt", 0);
+    fs_supprimer("/essais/dossier/dedans", 0);
+    verifier(fs_supprimer("/essais/dossier", 1) == 0 && fs_chercher("/essais/dossier", &f) < 0,
+             "ext2 : supprimer fichiers et dossier");
+    verifier(fs_blocs_libres() == blocs && fs_inodes_libres() == inodes,
+             "ext2 : tout l'espace est rendu (blocs et inodes)");
+}
+
 static int essais_disque(void) {
     if (disque_init() < 0) {
         console_couleur(JAUNE, NOIR); kputs("[ -- ] Aucun disque ATA : fichiers indisponibles\n");
@@ -144,6 +203,7 @@ static int essais_disque(void) {
     int ok_grand = fs_chercher("/essais/grand.txt", &f) == 0 && f.taille == 48894
                 && fs_lire(&f, f.taille - 6, fin, 6) == 6 && commence_par(fin, "10000\n");
     verifier(ok_grand, "ext2 : gros fichier (blocs indirects)");
+    essais_ecriture();
     return 0;
 }
 
@@ -196,6 +256,7 @@ static void essais_linux(void) {
              "Linux : memoire des programmes entierement rendue");
 
     verifier(lancer_et_attendre("/bin/famille") == 0, "Linux : fork, execve, waitpid (programme glibc)");
+    verifier(lancer_et_attendre("/bin/fichiers") == 0, "Linux : creer, ecrire, renommer, lister, supprimer (glibc)");
     tache_dormir(30);
     lancer_et_attendre("/bin/famille");          /* deuxieme passage : rien ne doit fuir */
     tache_dormir(30);
@@ -252,6 +313,7 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
     essais_memoire();
 
     horloge_init(100);   ok("Horloge (100 Hz)");
+    temps_init();
     clavier_init();      ok("Clavier");
     __asm__ volatile ("sti");
 

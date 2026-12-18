@@ -8,10 +8,15 @@
 #include "tache.h"
 #include "processus.h"
 #include "fichiers.h"
+#include "temps.h"
 
 /* Numeros Linux i386 (arch/x86/entry/syscalls/syscall_32.tbl) */
 enum {
-    SYS_EXIT = 1, SYS_FORK = 2, SYS_WAITPID = 7, SYS_EXECVE = 11, SYS_GETPPID = 64,
+    SYS_EXIT = 1, SYS_FORK = 2, SYS_UNLINK = 10, SYS_TIME = 13, SYS_RENAME = 38,
+    SYS_MKDIR = 39, SYS_RMDIR = 40, SYS_GETTIMEOFDAY = 78, SYS_TRUNCATE = 92, SYS_FTRUNCATE = 93,
+    SYS_FSYNC = 118, SYS_FDATASYNC = 148, SYS_TRUNCATE64 = 193, SYS_FTRUNCATE64 = 194,
+    SYS_GETDENTS64 = 220, SYS_MKDIRAT = 296, SYS_UNLINKAT = 301, SYS_RENAMEAT = 302,
+    SYS_RENAMEAT2 = 353, SYS_WAITPID = 7, SYS_EXECVE = 11, SYS_GETPPID = 64,
     SYS_WAIT4 = 114, SYS_CLONE = 120, SYS_VFORK = 190, SYS_READ = 3, SYS_WRITE = 4, SYS_OPEN = 5, SYS_CLOSE = 6,
     SYS_LSEEK = 19, SYS_GETPID = 20, SYS_GETUID = 24, SYS_ACCESS = 33, SYS_BRK = 45,
     SYS_GETGID = 47, SYS_GETEUID = 49, SYS_GETEGID = 50, SYS_IOCTL = 54,
@@ -28,13 +33,20 @@ enum {
 };
 
 /* Codes d'erreur Linux */
-enum { ENOENT = 2, E2BIG = 7, ENOEXEC = 8, EBADF = 9, ECHILD = 10, EAGAIN = 11, ENOMEM = 12, EFAULT = 14, ENOTDIR = 20, EISDIR = 21,
+enum { EEXIST = 17, EACCES = 13, ENOENT = 2, E2BIG = 7, ENOEXEC = 8, EBADF = 9, ECHILD = 10, EAGAIN = 11, ENOMEM = 12, EFAULT = 14, ENOTDIR = 20, EISDIR = 21,
        EINVAL = 22, EMFILE = 24, ENOTTY = 25, EROFS = 30, ESPIPE = 29, ENOSYS = 38 };
 
 #define AT_FDCWD        -100
 #define AT_EMPTY_PATH   0x1000
 #define O_ACCMODE       3
+#define O_WRONLY        1
+#define O_RDWR          2
+#define O_CREAT         0100
+#define O_EXCL          0200
+#define O_TRUNC         01000
+#define O_APPEND        02000
 #define O_DIRECTORY     0200000
+#define AT_REMOVEDIR    0x200
 #define MAP_PRIVATE     0x02
 #define MAP_FIXED       0x10
 #define MAP_ANONYMOUS   0x20
@@ -70,8 +82,19 @@ static struct fd_ouvert *descripteur(int fd) {
 }
 
 static int32_t sys_write(int fd, uint32_t tampon, uint32_t taille) {
-    if (fd != 1 && fd != 2) return descripteur(fd) ? -EROFS : -EBADF;
     if (!memoire_ok(tampon, taille)) return -EFAULT;
+    if (fd >= 3) {                             /* fichier sur le disque */
+        struct fd_ouvert *d = descripteur(fd);
+        if (!d) return -EBADF;
+        if ((d->drapeaux & O_ACCMODE) == 0) return -EBADF;
+        if (d->fichier.dossier) return -EISDIR;
+        if (taille == 0) return 0;
+        if (d->drapeaux & O_APPEND) d->position = d->fichier.taille;
+        int n = fs_ecrire(&d->fichier, d->position, (const void *)tampon, taille);
+        if (n > 0) d->position += (uint32_t)n;
+        return n;
+    }
+    if (fd != 1 && fd != 2) return descripteur(fd) ? -EBADF : -EBADF;
     const char *p = (const char *)tampon;
     if (fd == 2) console_couleur(ROUGE_CLAIR, NOIR);
     for (uint32_t i = 0; i < taille; i++) kputc(p[i]);
@@ -108,6 +131,7 @@ static int32_t sys_read(int fd, uint32_t tampon, uint32_t taille) {
     }
     struct fd_ouvert *d = descripteur(fd);
     if (!d || fd < 3) return -EBADF;
+    if ((d->drapeaux & O_ACCMODE) == O_WRONLY) return -EBADF;
     if (d->fichier.dossier) return -EISDIR;
     int n = fs_lire(&d->fichier, d->position, (void *)tampon, taille);
     if (n < 0) return -EFAULT;
@@ -115,26 +139,114 @@ static int32_t sys_read(int fd, uint32_t tampon, uint32_t taille) {
     return n;
 }
 
+/* Lit un chemin du programme ; le repertoire courant est toujours "/" */
+static int chemin_utilisateur(int dossier_fd, uint32_t chemin_u, char *chemin) {
+    int e = chaine_utilisateur(chemin_u, chemin, 256);
+    if (e < 0) return e;
+    if (!chemin[0]) return -ENOENT;
+    if (chemin[0] != '/' && dossier_fd != AT_FDCWD) {
+        struct fd_ouvert *d = descripteur(dossier_fd);
+        if (!d) return -EBADF;
+        if (d->fichier.inode != 2) return -EINVAL;   /* seul "/" sert de dossier de depart */
+    }
+    return 0;
+}
+
 static int32_t ouvrir(int dossier_fd, uint32_t chemin_u, int drapeaux) {
     char chemin[256];
-    int e = chaine_utilisateur(chemin_u, chemin, sizeof chemin);
+    int e = chemin_utilisateur(dossier_fd, chemin_u, chemin);
     if (e < 0) return e;
-    if (chemin[0] != '/' && dossier_fd != AT_FDCWD) return -EINVAL;   /* repertoire courant = / */
-    if ((drapeaux & O_ACCMODE) != 0) return -EROFS;                   /* ext2 en lecture seule */
 
     struct fichier_info f;
-    if (fs_chercher(chemin, &f) < 0) return -ENOENT;
+    if (fs_chercher(chemin, &f) < 0) {
+        if (!(drapeaux & O_CREAT)) return -ENOENT;
+        e = fs_creer(chemin, 0, &f);
+        if (e < 0) return e;
+    } else if ((drapeaux & O_CREAT) && (drapeaux & O_EXCL)) {
+        return -EEXIST;
+    }
     if ((drapeaux & O_DIRECTORY) && !f.dossier) return -ENOTDIR;
+    if (f.dossier && (drapeaux & O_ACCMODE) != 0) return -EISDIR;
+    if ((drapeaux & O_TRUNC) && (drapeaux & O_ACCMODE) != 0 && f.taille) {
+        e = fs_tronquer(&f, 0);
+        if (e < 0) return e;
+    }
 
     struct processus_info *p = tache_processus();
     for (int fd = 3; fd < FD_MAX; fd++) {
         if (p->fds[fd].utilise) continue;
         p->fds[fd].utilise = 1;
+        p->fds[fd].drapeaux = drapeaux;
         p->fds[fd].fichier = f;
         p->fds[fd].position = 0;
         return fd;
     }
     return -EMFILE;
+}
+
+/* Un autre descripteur ouvert sur le meme fichier doit voir la nouvelle taille */
+static void taille_partout(uint32_t inode, uint32_t taille) {
+    struct processus_info *p = tache_processus();
+    for (int fd = 3; fd < FD_MAX; fd++)
+        if (p->fds[fd].utilise && p->fds[fd].fichier.inode == inode) p->fds[fd].fichier.taille = taille;
+}
+
+static int32_t sys_unlink(int dossier_fd, uint32_t chemin_u, int drapeaux) {
+    char chemin[256];
+    int e = chemin_utilisateur(dossier_fd, chemin_u, chemin);
+    if (e < 0) return e;
+    return fs_supprimer(chemin, (drapeaux & AT_REMOVEDIR) != 0);
+}
+
+static int32_t sys_mkdir(int dossier_fd, uint32_t chemin_u) {
+    char chemin[256];
+    int e = chemin_utilisateur(dossier_fd, chemin_u, chemin);
+    if (e < 0) return e;
+    return fs_creer(chemin, 1, 0);
+}
+
+static int32_t sys_rename(int fd_a, uint32_t ancien_u, int fd_n, uint32_t nouveau_u) {
+    char ancien[256], nouveau[256];
+    int e = chemin_utilisateur(fd_a, ancien_u, ancien);
+    if (e == 0) e = chemin_utilisateur(fd_n, nouveau_u, nouveau);
+    if (e < 0) return e;
+    return fs_renommer(ancien, nouveau);
+}
+
+static int32_t sys_truncate(struct fichier_info *f, uint32_t taille) {
+    if (f->dossier) return -EISDIR;
+    int e = fs_tronquer(f, taille);
+    if (e == 0) taille_partout(f->inode, taille);
+    return e;
+}
+
+/* getdents64 : struct linux_dirent64 { u64 ino; s64 off; u16 reclen; u8 type; char nom[] } */
+static int32_t sys_getdents64(int fd, uint32_t tampon, uint32_t taille) {
+    struct fd_ouvert *d = descripteur(fd);
+    if (!d || fd < 3) return -EBADF;
+    if (!d->fichier.dossier) return -ENOTDIR;
+    if (!memoire_ok(tampon, taille)) return -EFAULT;
+    uint32_t rempli = 0;
+    char nom[256];
+    for (;;) {
+        uint32_t pos = d->position, inode;
+        uint8_t type;
+        int r = fs_entree_suivante(&d->fichier, &pos, nom, &inode, &type);
+        if (r <= 0) break;
+        uint32_t lg = 0; while (nom[lg]) lg++;
+        uint32_t taille_entree = (19 + lg + 1 + 7) & ~7u;
+        if (rempli + taille_entree > taille) { if (!rempli) return -EINVAL; break; }
+        uint8_t *e = (uint8_t *)(tampon + rempli);
+        *(uint64_t *)e = inode;
+        *(int64_t *)(e + 8) = pos;
+        *(uint16_t *)(e + 16) = (uint16_t)taille_entree;
+        e[18] = type == 2 ? 4 : type == 1 ? 8 : 0;      /* DT_DIR = 4, DT_REG = 8 */
+        for (uint32_t k = 0; k <= lg; k++) e[19 + k] = (uint8_t)nom[k];
+        for (uint32_t k = 19 + lg + 1; k < taille_entree; k++) e[k] = 0;
+        rempli += taille_entree;
+        d->position = pos;
+    }
+    return (int32_t)rempli;
 }
 
 static int32_t sys_close(int fd) {
@@ -167,6 +279,10 @@ static void remplir_stat(uint32_t tampon, int console, const struct fichier_info
     *(int64_t  *)(s + 44) = console ? 0 : f->taille;         /* st_size */
     *(uint32_t *)(s + 52) = 1024;                            /* st_blksize */
     *(uint64_t *)(s + 56) = console ? 0 : (f->taille + 511) / 512;   /* st_blocks */
+    uint32_t date = console ? temps_unix() : f->modification;
+    *(uint32_t *)(s + 64) = date;                            /* st_atime */
+    *(uint32_t *)(s + 72) = date;                            /* st_mtime */
+    *(uint32_t *)(s + 80) = date;                            /* st_ctime */
     *(uint64_t *)(s + 88) = console ? 1 : f->inode;          /* st_ino */
 }
 
@@ -259,14 +375,17 @@ static int32_t sys_uname(uint32_t tampon) {
     return 0;
 }
 
-static int32_t sys_clock_gettime(uint32_t ts, int en_64bits) {
+/* Horloges "REALTIME" : heure reelle ; les autres : temps depuis le demarrage */
+static int32_t sys_clock_gettime(int horloge, uint32_t ts, int en_64bits) {
     if (!memoire_ok(ts, en_64bits ? 16 : 8)) return -EFAULT;
     uint32_t t = horloge_ticks();
+    int reelle = horloge == 0 || horloge == 5 || horloge == 8 || horloge == 11;  /* REALTIME, _COARSE, _ALARM, TAI */
+    uint32_t sec = reelle ? temps_unix() : t / 100;
     if (en_64bits) {
-        ((int64_t *)ts)[0] = t / 100;
+        ((int64_t *)ts)[0] = sec;
         ((int64_t *)ts)[1] = (int64_t)(t % 100) * 10000000;
     } else {
-        ((int32_t *)ts)[0] = (int32_t)(t / 100);
+        ((int32_t *)ts)[0] = (int32_t)sec;
         ((int32_t *)ts)[1] = (int32_t)(t % 100) * 10000000;
     }
     return 0;
@@ -421,6 +540,41 @@ uint32_t appel_systeme(struct registres *r) {
         break;
     }
     case SYS_FSTAT64:       res = sys_fstat64((int)b, c); break;
+    case SYS_UNLINK:        res = sys_unlink(AT_FDCWD, b, 0); break;
+    case SYS_UNLINKAT:      res = sys_unlink((int)b, c, (int)d); break;
+    case SYS_RMDIR:         res = sys_unlink(AT_FDCWD, b, AT_REMOVEDIR); break;
+    case SYS_MKDIR:         res = sys_mkdir(AT_FDCWD, b); break;
+    case SYS_MKDIRAT:       res = sys_mkdir((int)b, c); break;
+    case SYS_RENAME:        res = sys_rename(AT_FDCWD, b, AT_FDCWD, c); break;
+    case SYS_RENAMEAT:
+    case SYS_RENAMEAT2:     res = sys_rename((int)b, c, (int)d, s); break;
+    case SYS_GETDENTS64:    res = sys_getdents64((int)b, c, d); break;
+    case SYS_FTRUNCATE:
+    case SYS_FTRUNCATE64: {
+        struct fd_ouvert *o = descripteur((int)b);
+        if (!o || b < 3 || (o->drapeaux & O_ACCMODE) == 0) { res = -EBADF; break; }
+        if (r->eax == SYS_FTRUNCATE64 && d) { res = -EINVAL; break; }   /* plus de 4 Go */
+        res = sys_truncate(&o->fichier, c);
+        break;
+    }
+    case SYS_TRUNCATE:
+    case SYS_TRUNCATE64: {
+        char chemin[256]; struct fichier_info f;
+        res = chemin_utilisateur(AT_FDCWD, b, chemin);
+        if (res == 0) res = fs_chercher(chemin, &f) < 0 ? -ENOENT : sys_truncate(&f, c);
+        break;
+    }
+    case SYS_FSYNC:
+    case SYS_FDATASYNC:     res = descripteur((int)b) ? 0 : -EBADF; break;   /* deja ecrit sur le disque */
+    case SYS_TIME:
+        res = (int32_t)temps_unix();
+        if (b && memoire_ok(b, 4)) *(uint32_t *)b = (uint32_t)res;
+        break;
+    case SYS_GETTIMEOFDAY:
+        if (b && !memoire_ok(b, 8)) { res = -EFAULT; break; }
+        if (b) { ((uint32_t *)b)[0] = temps_unix(); ((uint32_t *)b)[1] = (horloge_ticks() % 100) * 10000; }
+        res = 0;
+        break;
     case SYS_STAT64:        res = sys_stat64(AT_FDCWD, b, c, 0); break;
     case SYS_FSTATAT64:     res = sys_stat64((int)b, c, d, (int)s); break;
     case SYS_ACCESS: {
@@ -444,8 +598,8 @@ uint32_t appel_systeme(struct registres *r) {
         res = 0; break;                        /* tout le monde est root pour l'instant */
     case SYS_SET_THREAD_AREA: res = sys_set_thread_area(b); break;
     case SYS_UNAME:         res = sys_uname(b); break;
-    case SYS_CLOCK_GETTIME: res = sys_clock_gettime(c, 0); break;
-    case SYS_CLOCK_GETTIME64: res = sys_clock_gettime(c, 1); break;
+    case SYS_CLOCK_GETTIME: res = sys_clock_gettime((int)b, c, 0); break;
+    case SYS_CLOCK_GETTIME64: res = sys_clock_gettime((int)b, c, 1); break;
     case SYS_GETRANDOM:     res = sys_getrandom(b, c); break;
     case SYS_GETCWD:        res = sys_getcwd(b, c); break;
     case SYS_UGETRLIMIT:                       /* limites : pile 256 Ko, le reste illimite */

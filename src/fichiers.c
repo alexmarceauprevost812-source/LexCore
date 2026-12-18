@@ -1,9 +1,10 @@
-/* LexCore - lecteur ext2
+/* LexCore - systeme de fichiers ext2 (lecture et ecriture)
  * Superbloc -> descripteurs de groupes -> table des inodes -> blocs de donnees.
  * Gere les blocs directs, simple et double indirection (fichiers jusqu'a ~64 Mo en blocs de 1 Ko). */
 #include "fichiers.h"
 #include "disque.h"
 #include "memoire.h"
+#include "temps.h"
 
 #define EXT2_MAGIE      0xEF53
 #define INODE_RACINE    2
@@ -34,7 +35,7 @@ struct inode {
     uint16_t gid, liens;
     uint32_t secteurs, drapeaux, os1;
     uint32_t blocs[15];
-} __attribute__((packed));
+};                              /* champs deja alignes : pas besoin de "packed" */
 
 struct entree_dossier {
     uint32_t inode;
@@ -164,6 +165,7 @@ static void remplir_info(uint32_t numero, const struct inode *ino, struct fichie
     info->inode = numero;
     info->taille = ino->taille;
     info->dossier = (ino->mode & MODE_TYPE) == MODE_DOSSIER;
+    info->modification = ino->modification;
 }
 
 int fs_chercher(const char *chemin, struct fichier_info *info) {
@@ -201,7 +203,7 @@ static int lister_entree(struct entree_dossier *e, void *ctx) {
     for (int i = 0; i < e->longueur_nom; i++) nom[i] = e->nom[i];
     nom[e->longueur_nom] = 0;
     struct inode ino;
-    struct fichier_info info = { e->inode, 0, 0 };
+    struct fichier_info info = { e->inode, 0, 0, 0 };
     if (lire_inode(e->inode, &ino) == 0) remplir_info(e->inode, &ino, &info);
     l->rappel(nom, &info, l->ctx);
     return 0;
@@ -219,3 +221,540 @@ int fs_lister(const char *chemin, rappel_lister rappel, void *contexte) {
 uint32_t fs_taille_bloc(void)  { return taille_bloc; }
 uint32_t fs_blocs_total(void)  { return sb.blocs_total; }
 uint32_t fs_blocs_libres(void) { return sb.blocs_libres; }
+
+/* =====================================================================
+ *  Ecriture ext2
+ *  Toute modification suit le meme chemin : on lit le bloc, on le change,
+ *  on le reecrit. Les compteurs (superbloc, groupes) sont reecrits a la
+ *  fin de chaque operation publique (ecrire_meta).
+ * ===================================================================== */
+
+enum { E_IO = 5, E_NOENT = 2, E_EXIST = 17, E_NOTDIR = 20, E_ISDIR = 21, E_INVAL = 22,
+       E_NOSPC = 28, E_NAMETOOLONG = 36, E_NOTEMPTY = 39, E_BUSY = 16 };
+
+#define FL_INDEX        0x1000          /* repertoire indexe (htree) */
+#define TYPE_FICHIER    1
+#define TYPE_DOSSIER    2
+#define ALIGNER4(n)     (((n) + 3u) & ~3u)
+
+static int meta_sale;
+
+static int ecrire_bloc(uint32_t bloc, const void *tampon) {
+    uint32_t spb = taille_bloc / TAILLE_SECTEUR;
+    return disque_ecrire(bloc * spb, spb, tampon);
+}
+
+static int ecrire_inode(uint32_t numero, const struct inode *ino) {
+    uint32_t g = (numero - 1) / sb.inodes_par_groupe;
+    uint32_t pos = ((numero - 1) % sb.inodes_par_groupe) * taille_inode;
+    uint8_t *b = kmalloc(taille_bloc);
+    if (!b) return -E_IO;
+    uint32_t bloc = groupes[g].table_inodes + pos / taille_bloc;
+    int r = lire_bloc(bloc, b);
+    if (r == 0) {
+        *(struct inode *)(b + pos % taille_bloc) = *ino;    /* le reste de l'inode est garde */
+        r = ecrire_bloc(bloc, b);
+    }
+    kfree(b);
+    return r < 0 ? -E_IO : 0;
+}
+
+static int ecrire_meta(void) {
+    if (!meta_sale) return 0;
+    uint8_t tampon[1024];
+    if (disque_lire(2, 2, tampon) < 0) return -E_IO;
+    *(struct superbloc *)tampon = sb;
+    if (disque_ecrire(2, 2, tampon) < 0) return -E_IO;
+    uint32_t nb_blocs = (nb_groupes * sizeof(struct groupe) + taille_bloc - 1) / taille_bloc;
+    for (uint32_t i = 0; i < nb_blocs; i++)
+        if (ecrire_bloc(sb.premier_bloc_donnees + 1 + i, (uint8_t *)groupes + i * taille_bloc) < 0) return -E_IO;
+    meta_sale = 0;
+    return 0;
+}
+
+/* Cherche un bit libre dans une carte (blocs ou inodes) et le prend */
+static uint32_t prendre_bit(uint32_t carte, uint32_t limite) {
+    uint8_t *b = kmalloc(taille_bloc);
+    if (!b || lire_bloc(carte, b) < 0) { kfree(b); return 0xFFFFFFFF; }
+    for (uint32_t i = 0; i < limite; i++) {
+        if (b[i / 8] & (1 << (i % 8))) continue;
+        b[i / 8] |= (uint8_t)(1 << (i % 8));
+        int r = ecrire_bloc(carte, b);
+        kfree(b);
+        return r < 0 ? 0xFFFFFFFF : i;
+    }
+    kfree(b);
+    return 0xFFFFFFFF;
+}
+
+static void rendre_bit(uint32_t carte, uint32_t i) {
+    uint8_t *b = kmalloc(taille_bloc);
+    if (b && lire_bloc(carte, b) == 0) {
+        b[i / 8] &= (uint8_t)~(1 << (i % 8));
+        ecrire_bloc(carte, b);
+    }
+    kfree(b);
+}
+
+/* Nouveau bloc, rempli de zeros. 0 si le disque est plein. */
+static uint32_t allouer_bloc(void) {
+    for (uint32_t g = 0; g < nb_groupes; g++) {
+        if (!groupes[g].blocs_libres) continue;
+        uint32_t premier = sb.premier_bloc_donnees + g * sb.blocs_par_groupe;
+        uint32_t limite = sb.blocs_par_groupe;
+        if (premier + limite > sb.blocs_total) limite = sb.blocs_total - premier;
+        uint32_t i = prendre_bit(groupes[g].carte_blocs, limite);
+        if (i == 0xFFFFFFFF) continue;
+        groupes[g].blocs_libres--;
+        sb.blocs_libres--;
+        meta_sale = 1;
+        uint8_t *z = kmalloc(taille_bloc);
+        if (z) { for (uint32_t k = 0; k < taille_bloc; k++) z[k] = 0; ecrire_bloc(premier + i, z); kfree(z); }
+        return premier + i;
+    }
+    return 0;
+}
+
+static void liberer_bloc(uint32_t bloc) {
+    if (!bloc) return;
+    uint32_t g = (bloc - sb.premier_bloc_donnees) / sb.blocs_par_groupe;
+    rendre_bit(groupes[g].carte_blocs, (bloc - sb.premier_bloc_donnees) % sb.blocs_par_groupe);
+    groupes[g].blocs_libres++;
+    sb.blocs_libres++;
+    meta_sale = 1;
+}
+
+static uint32_t allouer_inode(int dossier) {
+    for (uint32_t g = 0; g < nb_groupes; g++) {
+        if (!groupes[g].inodes_libres) continue;
+        uint32_t i = prendre_bit(groupes[g].carte_inodes, sb.inodes_par_groupe);
+        if (i == 0xFFFFFFFF) continue;
+        groupes[g].inodes_libres--;
+        if (dossier) groupes[g].dossiers++;
+        sb.inodes_libres--;
+        meta_sale = 1;
+        return g * sb.inodes_par_groupe + i + 1;
+    }
+    return 0;
+}
+
+static void liberer_inode(uint32_t numero, int dossier) {
+    uint32_t g = (numero - 1) / sb.inodes_par_groupe;
+    rendre_bit(groupes[g].carte_inodes, (numero - 1) % sb.inodes_par_groupe);
+    groupes[g].inodes_libres++;
+    if (dossier) groupes[g].dossiers--;
+    sb.inodes_libres++;
+    meta_sale = 1;
+}
+
+/* ---------- Blocs d'un fichier ---------- */
+
+static uint32_t assurer(uint32_t *case_bloc, struct inode *ino) {
+    if (!*case_bloc) {
+        *case_bloc = allouer_bloc();
+        if (*case_bloc) ino->secteurs += taille_bloc / 512;
+    }
+    return *case_bloc;
+}
+
+/* Numero du n-ieme bloc du fichier, alloue au besoin (0 si disque plein) */
+static uint32_t bloc_ecriture(struct inode *ino, uint32_t n) {
+    uint32_t par_bloc = taille_bloc / 4;
+    if (n < 12) return assurer(&ino->blocs[n], ino);
+    n -= 12;
+    uint32_t *t = kmalloc(taille_bloc);
+    if (!t) return 0;
+    uint32_t res = 0;
+    if (n < par_bloc) {
+        uint32_t ind = assurer(&ino->blocs[12], ino);
+        if (ind && lire_bloc(ind, t) == 0) {
+            if (!t[n]) { assurer(&t[n], ino); ecrire_bloc(ind, t); }
+            res = t[n];
+        }
+    } else if ((n -= par_bloc) < par_bloc * par_bloc) {
+        uint32_t dbl = assurer(&ino->blocs[13], ino);
+        if (dbl && lire_bloc(dbl, t) == 0) {
+            uint32_t i1 = n / par_bloc;
+            if (!t[i1]) { assurer(&t[i1], ino); ecrire_bloc(dbl, t); }
+            uint32_t niv1 = t[i1];
+            if (niv1 && lire_bloc(niv1, t) == 0) {
+                uint32_t i2 = n % par_bloc;
+                if (!t[i2]) { assurer(&t[i2], ino); ecrire_bloc(niv1, t); }
+                res = t[i2];
+            }
+        }
+    }
+    kfree(t);
+    return res;
+}
+
+/* Libere une table indirecte a partir de l'entree "depuis" ; libere la table si elle devient vide */
+static void liberer_table(uint32_t *case_table, uint32_t depuis, int niveau, struct inode *ino) {
+    if (!*case_table) return;
+    uint32_t par_bloc = taille_bloc / 4;
+    uint32_t *t = kmalloc(taille_bloc);
+    if (!t || lire_bloc(*case_table, t) < 0) { kfree(t); return; }
+    uint32_t couvre = niveau == 2 ? par_bloc : 1;      /* blocs de donnees par entree */
+    for (uint32_t i = 0; i < par_bloc; i++) {
+        if (!t[i]) continue;
+        uint32_t debut = i * couvre;
+        if (debut + couvre <= depuis) continue;           /* entierement avant : on garde */
+        if (niveau == 2) {
+            liberer_table(&t[i], depuis > debut ? depuis - debut : 0, 1, ino);
+        } else {
+            liberer_bloc(t[i]); t[i] = 0; ino->secteurs -= taille_bloc / 512;
+        }
+    }
+    int vide = 1;
+    for (uint32_t i = 0; i < par_bloc; i++) if (t[i]) vide = 0;
+    if (vide) { liberer_bloc(*case_table); *case_table = 0; ino->secteurs -= taille_bloc / 512; }
+    else ecrire_bloc(*case_table, t);
+    kfree(t);
+}
+
+/* Libere tous les blocs de donnees a partir du bloc n */
+static void liberer_depuis(struct inode *ino, uint32_t n) {
+    uint32_t par_bloc = taille_bloc / 4;
+    for (uint32_t i = n; i < 12; i++)
+        if (ino->blocs[i]) { liberer_bloc(ino->blocs[i]); ino->blocs[i] = 0; ino->secteurs -= taille_bloc / 512; }
+    liberer_table(&ino->blocs[12], n > 12 ? n - 12 : 0, 1, ino);
+    uint32_t base2 = 12 + par_bloc;
+    liberer_table(&ino->blocs[13], n > base2 ? n - base2 : 0, 2, ino);
+}
+
+int fs_ecrire(struct fichier_info *f, uint32_t pos, const void *tampon, uint32_t taille) {
+    struct inode ino;
+    if (!monte || lire_inode(f->inode, &ino) < 0) return -E_IO;
+    if ((ino.mode & MODE_TYPE) == MODE_DOSSIER) return -E_ISDIR;
+    if (pos + taille < pos) return -E_INVAL;
+    const uint8_t *src = tampon;
+    uint8_t *bloc = kmalloc(taille_bloc);
+    if (!bloc) return -E_IO;
+    uint32_t ecrit = 0;
+    int erreur = 0;
+    while (ecrit < taille) {
+        uint32_t p = pos + ecrit, idx = p / taille_bloc, dans = p % taille_bloc;
+        uint32_t morceau = taille_bloc - dans;
+        if (morceau > taille - ecrit) morceau = taille - ecrit;
+        uint32_t numero = bloc_ecriture(&ino, idx);
+        if (!numero) { erreur = -E_NOSPC; break; }
+        if (morceau < taille_bloc && lire_bloc(numero, bloc) < 0) { erreur = -E_IO; break; }
+        for (uint32_t i = 0; i < morceau; i++) bloc[dans + i] = src[ecrit + i];
+        if (ecrire_bloc(numero, bloc) < 0) { erreur = -E_IO; break; }
+        ecrit += morceau;
+    }
+    kfree(bloc);
+    if (pos + ecrit > ino.taille) ino.taille = pos + ecrit;
+    ino.modification = ino.creation = temps_unix();
+    ecrire_inode(f->inode, &ino);
+    ecrire_meta();
+    f->taille = ino.taille;
+    f->modification = ino.modification;
+    return ecrit ? (int)ecrit : erreur;
+}
+
+int fs_tronquer(struct fichier_info *f, uint32_t taille) {
+    struct inode ino;
+    if (!monte || lire_inode(f->inode, &ino) < 0) return -E_IO;
+    if ((ino.mode & MODE_TYPE) == MODE_DOSSIER) return -E_ISDIR;
+    if (taille < ino.taille) {
+        liberer_depuis(&ino, (taille + taille_bloc - 1) / taille_bloc);
+        if (taille % taille_bloc) {                       /* effacer la fin du dernier bloc garde */
+            uint32_t numero = bloc_du_fichier(&ino, taille / taille_bloc);
+            uint8_t *b = kmalloc(taille_bloc);
+            if (numero && b && lire_bloc(numero, b) == 0) {
+                for (uint32_t i = taille % taille_bloc; i < taille_bloc; i++) b[i] = 0;
+                ecrire_bloc(numero, b);
+            }
+            kfree(b);
+        }
+    }
+    ino.taille = taille;                                  /* plus grand : un "trou" lu comme des zeros */
+    ino.modification = ino.creation = temps_unix();
+    ecrire_inode(f->inode, &ino);
+    ecrire_meta();
+    f->taille = taille;
+    return 0;
+}
+
+/* ---------- Dossiers ---------- */
+
+/* Coupe "a/b/c" en parent "a/b" et nom "c" */
+static int separer(const char *chemin, char *parent, const char **nom) {
+    int n = 0, dernier = -1;
+    for (; chemin[n]; n++) if (chemin[n] == '/' && chemin[n + 1]) dernier = n;
+    while (n > 1 && chemin[n - 1] == '/') n--;            /* "a/b/" -> "a/b" */
+    if (dernier < 0) { parent[0] = '/'; parent[1] = 0; *nom = chemin; }
+    else {
+        for (int i = 0; i < dernier && i < 255; i++) parent[i] = chemin[i];
+        parent[dernier > 0 ? (dernier < 255 ? dernier : 255) : 0] = 0;
+        if (dernier == 0) { parent[0] = '/'; parent[1] = 0; }
+        *nom = chemin + dernier + 1;
+    }
+    int longueur = 0;
+    while ((*nom)[longueur] && (*nom)[longueur] != '/') longueur++;
+    if (longueur == 0) return -E_INVAL;
+    if (longueur > 255) return -E_NAMETOOLONG;
+    if ((longueur == 1 && (*nom)[0] == '.') || (longueur == 2 && (*nom)[0] == '.' && (*nom)[1] == '.'))
+        return -E_INVAL;
+    return longueur;
+}
+
+static int ajouter_entree(uint32_t dossier, const char *nom, int longueur, uint32_t inode, uint8_t type) {
+    struct inode d;
+    if (lire_inode(dossier, &d) < 0) return -E_IO;
+    uint32_t besoin = ALIGNER4(8u + (uint32_t)longueur);
+    uint8_t *b = kmalloc(taille_bloc);
+    if (!b) return -E_IO;
+    uint32_t nb = d.taille / taille_bloc;
+    for (uint32_t idx = 0; idx < nb; idx++) {
+        uint32_t numero = bloc_du_fichier(&d, idx);
+        if (!numero || lire_bloc(numero, b) < 0) continue;
+        for (uint32_t i = 0; i < taille_bloc; ) {
+            struct entree_dossier *e = (struct entree_dossier *)(b + i);
+            if (e->longueur < 8) break;
+            uint32_t reel = e->inode ? ALIGNER4(8u + e->longueur_nom) : 0;
+            if (e->longueur - reel >= besoin) {
+                struct entree_dossier *n = e;
+                if (e->inode) {                           /* couper l'entree en deux */
+                    n = (struct entree_dossier *)(b + i + reel);
+                    n->longueur = (uint16_t)(e->longueur - reel);
+                    e->longueur = (uint16_t)reel;
+                }
+                n->inode = inode;
+                n->longueur_nom = (uint8_t)longueur;
+                n->type = type;
+                for (int k = 0; k < longueur; k++) n->nom[k] = nom[k];
+                int r = ecrire_bloc(numero, b);
+                kfree(b);
+                d.drapeaux &= ~FL_INDEX;
+                d.modification = temps_unix();
+                ecrire_inode(dossier, &d);
+                return r < 0 ? -E_IO : 0;
+            }
+            i += e->longueur;
+        }
+    }
+    /* pas de place : un nouveau bloc pour le dossier */
+    uint32_t numero = bloc_ecriture(&d, nb);
+    if (!numero) { kfree(b); return -E_NOSPC; }
+    for (uint32_t k = 0; k < taille_bloc; k++) b[k] = 0;
+    struct entree_dossier *n = (struct entree_dossier *)b;
+    n->inode = inode;
+    n->longueur = (uint16_t)taille_bloc;
+    n->longueur_nom = (uint8_t)longueur;
+    n->type = type;
+    for (int k = 0; k < longueur; k++) n->nom[k] = nom[k];
+    int r = ecrire_bloc(numero, b);
+    kfree(b);
+    d.taille += taille_bloc;
+    d.drapeaux &= ~FL_INDEX;
+    d.modification = temps_unix();
+    ecrire_inode(dossier, &d);
+    return r < 0 ? -E_IO : 0;
+}
+
+/* Retire l'entree "nom" du dossier ; renvoie son inode (0 si absente) */
+static uint32_t retirer_entree(uint32_t dossier, const char *nom, int longueur) {
+    struct inode d;
+    if (lire_inode(dossier, &d) < 0) return 0;
+    uint8_t *b = kmalloc(taille_bloc);
+    if (!b) return 0;
+    for (uint32_t idx = 0; idx < d.taille / taille_bloc; idx++) {
+        uint32_t numero = bloc_du_fichier(&d, idx);
+        if (!numero || lire_bloc(numero, b) < 0) continue;
+        struct entree_dossier *prec = 0;
+        for (uint32_t i = 0; i < taille_bloc; ) {
+            struct entree_dossier *e = (struct entree_dossier *)(b + i);
+            if (e->longueur < 8) break;
+            int pareil = e->inode && e->longueur_nom == longueur;
+            for (int k = 0; pareil && k < longueur; k++) if (e->nom[k] != nom[k]) pareil = 0;
+            if (pareil) {
+                uint32_t inode = e->inode;
+                if (prec) prec->longueur = (uint16_t)(prec->longueur + e->longueur);
+                else e->inode = 0;
+                ecrire_bloc(numero, b);
+                kfree(b);
+                d.drapeaux &= ~FL_INDEX;
+                d.modification = temps_unix();
+                ecrire_inode(dossier, &d);
+                return inode;
+            }
+            prec = e;
+            i += e->longueur;
+        }
+    }
+    kfree(b);
+    return 0;
+}
+
+static int compter_entrees(struct entree_dossier *e, void *ctx) {
+    int estpoint = (e->longueur_nom == 1 && e->nom[0] == '.') ||
+                   (e->longueur_nom == 2 && e->nom[0] == '.' && e->nom[1] == '.');
+    if (!estpoint) (*(int *)ctx)++;
+    return 0;
+}
+
+int fs_creer(const char *chemin, int dossier, struct fichier_info *info) {
+    if (!monte) return -E_IO;
+    char parent[256];
+    const char *nom;
+    int longueur = separer(chemin, parent, &nom);
+    if (longueur < 0) return longueur;
+    struct fichier_info p, existant;
+    if (fs_chercher(parent, &p) < 0) return -E_NOENT;
+    if (!p.dossier) return -E_NOTDIR;
+    if (fs_chercher(chemin, &existant) == 0) return -E_EXIST;
+
+    uint32_t numero = allouer_inode(dossier);
+    if (!numero) { ecrire_meta(); return -E_NOSPC; }
+
+    /* inode neuf : tout l'inode sur disque est remis a zero */
+    uint32_t g = (numero - 1) / sb.inodes_par_groupe;
+    uint32_t pos = ((numero - 1) % sb.inodes_par_groupe) * taille_inode;
+    uint8_t *b = kmalloc(taille_bloc);
+    if (b && lire_bloc(groupes[g].table_inodes + pos / taille_bloc, b) == 0) {
+        for (uint32_t k = 0; k < taille_inode; k++) b[pos % taille_bloc + k] = 0;
+        ecrire_bloc(groupes[g].table_inodes + pos / taille_bloc, b);
+    }
+
+    struct inode ino;
+    uint8_t *z = (uint8_t *)&ino;
+    for (uint32_t k = 0; k < sizeof ino; k++) z[k] = 0;
+    ino.mode = dossier ? 040755 : 0100644;
+    ino.liens = dossier ? 2 : 1;
+    ino.acces = ino.creation = ino.modification = temps_unix();
+    if (dossier) {
+        uint32_t bloc = bloc_ecriture(&ino, 0);
+        if (!bloc || !b) { kfree(b); liberer_inode(numero, 1); ecrire_meta(); return -E_NOSPC; }
+        for (uint32_t k = 0; k < taille_bloc; k++) b[k] = 0;
+        struct entree_dossier *point = (struct entree_dossier *)b;
+        point->inode = numero; point->longueur = 12; point->longueur_nom = 1; point->type = TYPE_DOSSIER;
+        point->nom[0] = '.';
+        struct entree_dossier *pp = (struct entree_dossier *)(b + 12);
+        pp->inode = p.inode; pp->longueur = (uint16_t)(taille_bloc - 12); pp->longueur_nom = 2;
+        pp->type = TYPE_DOSSIER; pp->nom[0] = '.'; pp->nom[1] = '.';
+        ecrire_bloc(bloc, b);
+        ino.taille = taille_bloc;
+    }
+    kfree(b);
+    ecrire_inode(numero, &ino);
+
+    int r = ajouter_entree(p.inode, nom, longueur, numero, dossier ? TYPE_DOSSIER : TYPE_FICHIER);
+    if (r < 0) {
+        liberer_depuis(&ino, 0);
+        liberer_inode(numero, dossier);
+        ecrire_meta();
+        return r;
+    }
+    if (dossier) {                                         /* ".." du nouveau dossier pointe le parent */
+        struct inode pi;
+        if (lire_inode(p.inode, &pi) == 0) { pi.liens++; ecrire_inode(p.inode, &pi); }
+    }
+    ecrire_meta();
+    if (info) remplir_info(numero, &ino, info);
+    return 0;
+}
+
+int fs_supprimer(const char *chemin, int dossier) {
+    if (!monte) return -E_IO;
+    char parent[256];
+    const char *nom;
+    int longueur = separer(chemin, parent, &nom);
+    if (longueur < 0) return longueur;
+    struct fichier_info p, f;
+    if (fs_chercher(parent, &p) < 0 || fs_chercher(chemin, &f) < 0) return -E_NOENT;
+    if (f.inode == INODE_RACINE) return -E_BUSY;
+    if (dossier && !f.dossier) return -E_NOTDIR;
+    if (!dossier && f.dossier) return -E_ISDIR;
+
+    struct inode ino;
+    if (lire_inode(f.inode, &ino) < 0) return -E_IO;
+    if (dossier) {
+        int n = 0;
+        parcourir(&ino, compter_entrees, &n);
+        if (n) return -E_NOTEMPTY;
+    }
+    if (!retirer_entree(p.inode, nom, longueur)) return -E_NOENT;
+    if (dossier) {
+        struct inode pi;
+        if (lire_inode(p.inode, &pi) == 0) { pi.liens--; ecrire_inode(p.inode, &pi); }
+        ino.liens = 0;
+    } else if (ino.liens) {
+        ino.liens--;
+    }
+    if (ino.liens == 0) {
+        liberer_depuis(&ino, 0);
+        ino.taille = 0;
+        ino.suppression = temps_unix();
+        liberer_inode(f.inode, dossier);
+    }
+    ecrire_inode(f.inode, &ino);
+    ecrire_meta();
+    return 0;
+}
+
+int fs_renommer(const char *ancien, const char *nouveau) {
+    if (!monte) return -E_IO;
+    char pa[256], pn[256];
+    const char *na, *nn;
+    int la = separer(ancien, pa, &na), ln = separer(nouveau, pn, &nn);
+    if (la < 0) return la;
+    if (ln < 0) return ln;
+    struct fichier_info f, dpa, dpn, cible;
+    if (fs_chercher(ancien, &f) < 0 || fs_chercher(pa, &dpa) < 0) return -E_NOENT;
+    if (fs_chercher(pn, &dpn) < 0) return -E_NOENT;
+    if (!dpn.dossier) return -E_NOTDIR;
+    if (f.inode == INODE_RACINE) return -E_BUSY;
+    if (fs_chercher(nouveau, &cible) == 0) {
+        if (cible.inode == f.inode) return 0;
+        if (cible.dossier != f.dossier) return cible.dossier ? -E_ISDIR : -E_NOTDIR;
+        int r = fs_supprimer(nouveau, cible.dossier);
+        if (r < 0) return r;
+    }
+    int r = ajouter_entree(dpn.inode, nn, ln, f.inode, f.dossier ? TYPE_DOSSIER : TYPE_FICHIER);
+    if (r < 0) return r;
+    retirer_entree(dpa.inode, na, la);
+    if (f.dossier && dpa.inode != dpn.inode) {             /* deplacer un dossier : ".." et liens */
+        struct inode d, a, n;
+        uint8_t *b = kmalloc(taille_bloc);
+        if (b && lire_inode(f.inode, &d) == 0 && lire_bloc(d.blocs[0], b) == 0) {
+            struct entree_dossier *point = (struct entree_dossier *)b;
+            ((struct entree_dossier *)(b + point->longueur))->inode = dpn.inode;
+            ecrire_bloc(d.blocs[0], b);
+        }
+        kfree(b);
+        if (lire_inode(dpa.inode, &a) == 0) { a.liens--; ecrire_inode(dpa.inode, &a); }
+        if (lire_inode(dpn.inode, &n) == 0) { n.liens++; ecrire_inode(dpn.inode, &n); }
+    }
+    ecrire_meta();
+    return 0;
+}
+
+/* Lecture des entrees d'un dossier une a une (pour getdents64) */
+int fs_entree_suivante(const struct fichier_info *dossier, uint32_t *pos, char *nom,
+                       uint32_t *inode, uint8_t *type) {
+    struct inode d;
+    if (lire_inode(dossier->inode, &d) < 0) return -E_IO;
+    uint8_t *b = kmalloc(taille_bloc);
+    if (!b) return -E_IO;
+    while (*pos < d.taille) {
+        uint32_t idx = *pos / taille_bloc, dans = *pos % taille_bloc;
+        uint32_t numero = bloc_du_fichier(&d, idx);
+        if (!numero || lire_bloc(numero, b) < 0) { *pos = (idx + 1) * taille_bloc; continue; }
+        struct entree_dossier *e = (struct entree_dossier *)(b + dans);
+        if (e->longueur < 8) { *pos = (idx + 1) * taille_bloc; continue; }
+        *pos += e->longueur;
+        if (!e->inode) continue;
+        for (int k = 0; k < e->longueur_nom; k++) nom[k] = e->nom[k];
+        nom[e->longueur_nom] = 0;
+        *inode = e->inode;
+        *type = e->type;
+        kfree(b);
+        return 1;
+    }
+    kfree(b);
+    return 0;
+}
+
+uint32_t fs_inodes_libres(void) { return sb.inodes_libres; }

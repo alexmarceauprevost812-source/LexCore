@@ -1,4 +1,4 @@
-/* LexCore - systeme de fichiers ext2 (lecture)
+/* LexCore - systeme de fichiers ext2 (lecture et ecriture)
  * Les chemins commencent par / ou sont relatifs a la racine : "lexos/portail.txt". */
 #pragma once
 #include <stdint.h>
@@ -7,6 +7,7 @@ struct fichier_info {
     uint32_t inode;
     uint32_t taille;
     int dossier;
+    uint32_t modification;      /* date (secondes depuis 1970) */
 };
 
 typedef void (*rappel_lister)(const char *nom, const struct fichier_info *info, void *contexte);
@@ -18,3 +19,14 @@ int  fs_lister(const char *chemin, rappel_lister rappel, void *contexte);
 uint32_t fs_taille_bloc(void);
 uint32_t fs_blocs_total(void);
 uint32_t fs_blocs_libres(void);
+uint32_t fs_inodes_libres(void);
+
+/* Ecriture. Les erreurs sont des codes errno de Linux, en negatif
+ * (-2 ENOENT, -17 EEXIST, -20 ENOTDIR, -21 EISDIR, -28 ENOSPC, -39 ENOTEMPTY...). */
+int fs_ecrire(struct fichier_info *f, uint32_t decalage, const void *tampon, uint32_t taille);
+int fs_tronquer(struct fichier_info *f, uint32_t taille);
+int fs_creer(const char *chemin, int dossier, struct fichier_info *info);
+int fs_supprimer(const char *chemin, int dossier);
+int fs_renommer(const char *ancien, const char *nouveau);
+int fs_entree_suivante(const struct fichier_info *dossier, uint32_t *pos, char *nom,
+                       uint32_t *inode, uint8_t *type);

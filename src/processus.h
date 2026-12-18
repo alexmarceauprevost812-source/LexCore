@@ -7,6 +7,7 @@
 
 struct fd_ouvert {
     int utilise;
+    int drapeaux;                       /* O_RDONLY / O_WRONLY / O_RDWR, O_APPEND */
     struct fichier_info fichier;
     uint32_t position;
 };

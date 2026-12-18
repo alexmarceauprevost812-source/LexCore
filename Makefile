@@ -66,9 +66,11 @@ run: all
 
 # Test sans ecran : demarre, tape quelques commandes par le port serie, affiche tout
 test: all
-	(sleep 9; for c in "args bonjour LexOS" lsh "args a b c" salut nexiste crash exit taches mem; \
+	(sleep 12; for c in "ls /essais" "cat /essais/souvenir.txt" lsh "args a b c" crash exit disque mem; \
 	   do printf '%s\r' "$$c"; sleep 1.5; done; sleep 1) | \
 	   timeout 30 $(QEMU) -display none -serial stdio || true
+	@echo "==> Verification du disque par e2fsck (l'outil officiel de Linux)"
+	e2fsck -fn $(DISQUE)
 
 clean:
 	rm -rf build

@@ -4,9 +4,9 @@
 
 LexCore doit à terme se placer au centre de LexOS, entre le côté libre (programmes Linux) et le côté Windows, accessible par le Portail LexOS.
 
-## État actuel : v0.7 (les programmes lancent des programmes)
+## État actuel : v0.8 (LexCore écrit sur le disque)
 
-Un programme C ordinaire compilé pour Linux avec `gcc -m32 -static` (glibc) démarre et tourne sur LexCore sans aucune modification : `printf`, `malloc`, `fopen`, `fscanf`, virgule flottante, etc. Ils peuvent aussi lancer d'autres programmes avec `fork`, `execve` et `waitpid` : `lsh`, un mini-shell Linux ordinaire, tourne sur LexCore. Voir `linux/`.
+Un programme C ordinaire compilé pour Linux avec `gcc -m32 -static` (glibc) démarre et tourne sur LexCore sans aucune modification : `printf`, `malloc`, `fopen`, `fscanf`, virgule flottante, etc. Ils peuvent aussi lancer d'autres programmes avec `fork`, `execve` et `waitpid` : `lsh`, un mini-shell Linux ordinaire, tourne sur LexCore. Et ils peuvent créer, écrire, renommer et supprimer des fichiers et des dossiers : le disque ext2 reste parfaitement sain aux yeux de `e2fsck`, l'outil officiel de Linux. Voir `linux/`.
 
 | Pièce | Rôle | État |
 |---|---|---|
@@ -19,13 +19,14 @@ Un programme C ordinaire compilé pour Linux avec `gcc -m32 -static` (glibc) dé
 | `src/tas.c` | Tas du noyau : `kmalloc` / `kfree` | ✅ |
 | `src/tache.c` | Tâches, ordonnanceur préemptif (tourniquet de 10 ms), sommeil | ✅ |
 | `src/disque.c` | Pilote de disque ATA (IDE), lecture et écriture | ✅ |
-| `src/fichiers.c` | Système de fichiers ext2, en lecture (le format de Linux) | ✅ |
+| `src/fichiers.c` | Système de fichiers ext2 en lecture et écriture (le format de Linux) : créer, écrire, tronquer, renommer, supprimer, dossiers | ✅ |
+| `src/temps.c` | Heure réelle (horloge CMOS du PC) pour dater les fichiers | ✅ |
 | `src/entree.c` | Touches du clavier et du port série | ✅ |
 | `src/shell.c` | `lexsh` : `aide`, `ls`, `cat`, `taches`, `mem`, `disque` | ✅ |
 | `src/processus.c` | Chargeur ELF, pile de démarrage Linux (argc, argv, envp, auxv), anneau 3 | ✅ |
-| `src/appels.c` | **Couche de compatibilité Linux** : ~55 appels système i386 (`fork`/`clone`, `execve`, `waitpid`/`wait4`, fichiers, `brk`, `mmap2`, TLS, `uname`, `stat64`, horloge…) | ✅ |
+| `src/appels.c` | **Couche de compatibilité Linux** : ~75 appels système i386 (`fork`/`clone`, `execve`, `waitpid`/`wait4`, `open`/`write`/`unlink`/`mkdir`/`rename`/`getdents64`, `brk`, `mmap2`, TLS, `uname`, `stat64`, horloge…) | ✅ |
 | `programmes/` | Programmes LexCore d'essai : `bonjour`, `compte`, `crash` | ✅ |
-| `linux/` | Programmes Linux ordinaires (gcc + glibc) : `salut`, `lire`, `args`, `famille`, `lsh` (mini-shell) | ✅ |
+| `linux/` | Programmes Linux ordinaires (gcc + glibc) : `salut`, `lire`, `args`, `famille`, `fichiers`, `lsh` (mini-shell) | ✅ |
 | `src/noyau.c` | `kmain` : démarre chaque pièce et lance les essais | ✅ |
 
 ## Construire et lancer
@@ -36,7 +37,7 @@ Le contenu du dossier `racine/` est copié sur le disque virtuel `build/disque.i
 ```sh
 make        # construit build/lexcore.bin
 make run    # ouvre LexCore dans QEMU
-make test   # démarre 4 s sans écran et montre la sortie
+make test   # démarre sans écran, tape des commandes, puis vérifie le disque avec e2fsck
 ```
 
 Depuis Windows (PowerShell) :
@@ -51,8 +52,8 @@ Depuis Windows (PowerShell) :
 1. ✅ Démarrage, écran, interruptions, horloge, clavier
 2. ✅ Gestion de la mémoire (pages physiques, pagination, tas)
 3. ✅ Multitâche (tâches noyau préemptives)
-4. ✅ Disque et système de fichiers (ATA + ext2 en lecture, shell)
+4. ✅ Disque et système de fichiers (ATA + ext2 en lecture et écriture, shell)
 5. ✅ Programmes en mode utilisateur, appels système (les programmes de `programmes/` tournent aussi tels quels sous Linux)
-6. 🟡 Couche de compatibilité Linux : programmes statiques glibc ✅, `fork`/`execve`/`waitpid` ✅ ; à venir : écriture sur disque, tubes (`pipe`), signaux, bibliothèques dynamiques, threads
+6. 🟡 Couche de compatibilité Linux : programmes statiques glibc ✅, `fork`/`execve`/`waitpid` ✅, écriture sur disque ✅ ; à venir : tubes (`pipe`), signaux, bibliothèques dynamiques, threads
 7. ⬜ Intégration au Portail LexOS (côté Windows via Proton/Wine, dual-boot avec Secure Boot)
 8. ⬜ Habillage LexOS-pro
