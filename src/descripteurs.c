@@ -75,10 +75,12 @@ void objet_lacher(struct objet *o) {
     if (!o) return;
     uint32_t f = irq_couper();
     if (--o->refs > 0) { irq_restaurer(f); return; }
+    if (o->type != OBJ_TUBE) tache_es_signaler(0);   /* fermeture : l'autre bout voit la fin (tube : plus bas) */
     verrous_lacher_tout((uint32_t)o);          /* verrous OFD de ce fichier ouvert */
     if (o->type == OBJ_TUBE) {
         struct tube *t = o->tube;
         if ((o->drapeaux & 3) == 0) { t->lecteurs--; t->departs++; } else { t->ecrivains--; t->arrivees++; }
+        tache_es_signaler(t);
         if (t->lecteurs == 0 && t->ecrivains == 0) kfree(t);
     }
     irq_restaurer(f);
@@ -86,6 +88,7 @@ void objet_lacher(struct objet *o) {
     if (o->type == OBJ_PRISE) prise_detruire(o->prise);   /* peut lacher des descripteurs en vol */
     if (o->type == OBJ_VEILLE) veille_detruire(o->veille);
     if (o->type == OBJ_COMPTEUR) kfree(o->compteur);
+    if (o->type == OBJ_FICHIER) fs_ouvert_lacher(o->fichier.inode);
     kfree(o);
 }
 
@@ -104,6 +107,7 @@ int tube_creer(struct objet **lecture, struct objet **ecriture) {
 /* Lire attend qu'il y ait des donnees ; 0 = fin (plus aucun ecrivain) */
 int tube_lire(struct tube *t, uint8_t *dest, uint32_t taille, int sans_attente) {
     for (;;) {
+        uint32_t gen_es = tache_es_generation();
         uint32_t f = irq_couper();
         if (t->taille) {
             uint32_t n = taille < t->taille ? taille : t->taille;
@@ -111,6 +115,7 @@ int tube_lire(struct tube *t, uint8_t *dest, uint32_t taille, int sans_attente) 
             t->debut = (t->debut + n) % TUBE_TAILLE;
             t->taille -= n;
             t->departs++;
+            tache_es_signaler(t);
             irq_restaurer(f);
             return (int)n;
         }
@@ -119,7 +124,7 @@ int tube_lire(struct tube *t, uint8_t *dest, uint32_t taille, int sans_attente) 
         if (fini) return 0;
         if (sans_attente) return -EAGAIN;
         if (signal_interrompt()) return -EINTR;
-        tache_dormir(10);
+        tache_attendre_es(gen_es, t, 10);
     }
 }
 
@@ -127,6 +132,7 @@ int tube_lire(struct tube *t, uint8_t *dest, uint32_t taille, int sans_attente) 
 int tube_ecrire(struct tube *t, const uint8_t *src, uint32_t taille, int sans_attente) {
     uint32_t ecrit = 0;
     while (ecrit < taille) {
+        uint32_t gen_es = tache_es_generation();
         uint32_t f = irq_couper();
         if (t->lecteurs == 0) { irq_restaurer(f); return ecrit ? (int)ecrit : -EPIPE; }
         uint32_t place = TUBE_TAILLE - t->taille;
@@ -136,6 +142,7 @@ int tube_ecrire(struct tube *t, const uint8_t *src, uint32_t taille, int sans_at
                 t->donnees[(t->debut + t->taille + i) % TUBE_TAILLE] = src[ecrit + i];
             t->taille += n;
             t->arrivees++;
+            tache_es_signaler(t);
             ecrit += n;
             irq_restaurer(f);
             continue;
@@ -143,7 +150,7 @@ int tube_ecrire(struct tube *t, const uint8_t *src, uint32_t taille, int sans_at
         irq_restaurer(f);
         if (sans_attente) return ecrit ? (int)ecrit : -EAGAIN;
         if (signal_interrompt()) return ecrit ? (int)ecrit : -EINTR;
-        tache_dormir(10);
+        tache_attendre_es(gen_es, t, 10);
     }
     return (int)ecrit;
 }

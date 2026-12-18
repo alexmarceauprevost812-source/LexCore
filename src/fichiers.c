@@ -12,6 +12,14 @@
 #define INODE_RACINE    2
 #define MODE_TYPE       0xF000
 #define MODE_DOSSIER    0x4000
+#define MODE_LIEN       0xA000
+#define TYPE_FICHIER    1
+#define TYPE_DOSSIER    2
+#define TYPE_LIEN       7
+#define TYPE_PRISE      6
+#define MODE_PRISE      0xC000
+enum { E_IO = 5, E_NOENT = 2, E_EXIST = 17, E_NOTDIR = 20, E_ISDIR = 21, E_INVAL = 22,
+       E_NOSPC = 28, E_NAMETOOLONG = 36, E_NOTEMPTY = 39, E_BUSY = 16, E_LOOP = 40 };
 
 struct superbloc {
     uint32_t inodes_total, blocs_total, blocs_reserves, blocs_libres, inodes_libres;
@@ -54,11 +62,13 @@ static int monte;
 /* ---------- Cache des blocs ----------
  * Les derniers blocs lus restent en memoire (comme le "page cache" de Linux) :
  * relancer un programme ou relire une table d'indirection ne touche plus le disque.
- * Les ecritures vont toujours tout de suite sur le disque (cache "write-through"). */
-#define CACHE_BLOCS 1024
+ * Les ecritures vont toujours tout de suite sur le disque (cache "write-through").
+ * 16 Mo : les DLL de Wine (160 Mo en tout) sont relues souvent. */
+#define CACHE_MAX 16384
 
 struct case_cache { uint32_t bloc; int valide; };
-static struct case_cache cache[CACHE_BLOCS];
+static struct case_cache cache[CACHE_MAX];
+static uint32_t cache_blocs = CACHE_MAX;
 static uint8_t *cache_donnees;
 
 static void cache_copier(void *dest, const void *src) {
@@ -68,7 +78,7 @@ static void cache_copier(void *dest, const void *src) {
 
 static void cache_ranger(uint32_t bloc, const void *donnees) {
     if (!cache_donnees) return;
-    uint32_t i = bloc % CACHE_BLOCS;
+    uint32_t i = bloc % cache_blocs;
     uint32_t f = irq_couper();
     cache_copier(cache_donnees + i * taille_bloc, donnees);
     cache[i].bloc = bloc;
@@ -77,13 +87,13 @@ static void cache_ranger(uint32_t bloc, const void *donnees) {
 }
 
 static void cache_oublier(uint32_t bloc) {
-    uint32_t i = bloc % CACHE_BLOCS;
+    uint32_t i = bloc % cache_blocs;
     if (cache[i].bloc == bloc) cache[i].valide = 0;
 }
 
 static int lire_bloc(uint32_t bloc, void *tampon) {
     if (cache_donnees) {
-        uint32_t i = bloc % CACHE_BLOCS;
+        uint32_t i = bloc % cache_blocs;
         uint32_t f = irq_couper();
         if (cache[i].valide && cache[i].bloc == bloc) {
             cache_copier(tampon, cache_donnees + i * taille_bloc);
@@ -115,7 +125,10 @@ int fs_monter(void) {
     for (uint32_t i = 0; i < nb_blocs; i++)
         if (lire_bloc(sb.premier_bloc_donnees + 1 + i, table + i * taille_bloc) < 0) { kfree(table); return -1; }
     groupes = (struct groupe *)table;
-    cache_donnees = kmalloc(CACHE_BLOCS * taille_bloc);    /* sans cache, on lit le disque a chaque fois */
+    /* sans cache, on lit le disque a chaque fois ; si la memoire manque, un cache plus petit */
+    for (cache_blocs = CACHE_MAX; cache_blocs >= 256 && !cache_donnees; cache_blocs /= 4)
+        cache_donnees = kmalloc(cache_blocs * taille_bloc);
+    if (cache_donnees) cache_blocs *= 4;               /* la boucle a divise une fois de trop */
     monte = 1;
     return 0;
 }
@@ -212,27 +225,101 @@ static void remplir_info(uint32_t numero, const struct inode *ino, struct fichie
     info->dossier = (ino->mode & MODE_TYPE) == MODE_DOSSIER;
     info->modification = ino->modification;
     info->permissions = ino->mode & 07777;
+    info->lien = (ino->mode & MODE_TYPE) == MODE_LIEN;
+    info->prise = (ino->mode & MODE_TYPE) == MODE_PRISE;
+    info->liens = ino->liens;
 }
 
-int fs_chercher(const char *chemin, struct fichier_info *info) {
-    if (!monte) return -1;
-    uint32_t numero = INODE_RACINE;
-    struct inode ino;
-    if (lire_inode(numero, &ino) < 0) return -1;
-
-    while (*chemin) {
-        while (*chemin == '/') chemin++;
-        if (!*chemin) break;
-        const char *debut = chemin;
-        while (*chemin && *chemin != '/') chemin++;
-        if ((ino.mode & MODE_TYPE) != MODE_DOSSIER) return -1;
-        struct recherche r = { debut, (uint32_t)(chemin - debut), 0 };
-        if (parcourir(&ino, comparer, &r) != 1) return -1;
-        numero = r.trouve;
-        if (lire_inode(numero, &ino) < 0) return -1;
+/* Le texte d'un lien : dans l'inode s'il est court (lien « rapide », moins de 60 octets),
+ * sinon dans son premier bloc de donnees. */
+static int lire_lien(const struct inode *ino, char *cible, uint32_t taille) {
+    uint32_t n = ino->taille;
+    if (n >= taille) return -E_NAMETOOLONG;
+    if (ino->secteurs == 0 && n < 60) {
+        const char *t = (const char *)ino->blocs;
+        for (uint32_t i = 0; i < n; i++) cible[i] = t[i];
+    } else if (lire_contenu(ino, 0, cible, n) < 0) {
+        return -E_IO;
     }
-    remplir_info(numero, &ino, info);
-    return 0;
+    cible[n] = 0;
+    return (int)n;
+}
+
+/* Suit le chemin depuis la racine. Un lien rencontre en route (ou au bout, si suivre)
+ * est remplace par son texte et on recommence : au plus 40 sauts, comme Linux. */
+#define CHEMIN_MAX 512
+static int resoudre(const char *depart, int suivre, struct fichier_info *info) {
+    if (!monte) return -1;
+    char *zones = kmalloc(3 * CHEMIN_MAX);
+    if (!zones) return -1;
+    char *chemins[2] = { zones, zones + CHEMIN_MAX }, *dossier = zones + 2 * CHEMIN_MAX;
+    int cote = 0, sauts = 0, res = -1;
+    uint32_t k = 0;
+    for (; depart[k] && k < CHEMIN_MAX - 1; k++) chemins[0][k] = depart[k];
+    chemins[0][k] = 0;
+    for (;;) {
+        const char *chemin = chemins[cote];
+        uint32_t numero = INODE_RACINE, lg_dossier = 0;
+        struct inode ino;
+        int recommencer = 0;
+        dossier[0] = 0;
+        if (lire_inode(numero, &ino) < 0) goto fin;
+        while (*chemin) {
+            while (*chemin == '/') chemin++;
+            if (!*chemin) break;
+            const char *debut = chemin;
+            while (*chemin && *chemin != '/') chemin++;
+            uint32_t longueur = (uint32_t)(chemin - debut);
+            if ((ino.mode & MODE_TYPE) != MODE_DOSSIER) goto fin;
+            struct recherche r = { debut, longueur, 0 };
+            if (parcourir(&ino, comparer, &r) != 1) goto fin;
+            struct inode suivant;
+            if (lire_inode(r.trouve, &suivant) < 0) goto fin;
+            const char *reste = chemin;
+            while (*reste == '/') reste++;
+            if ((suivant.mode & MODE_TYPE) == MODE_LIEN && (*reste || suivre)) {
+                if (++sauts > 40) { res = -E_LOOP; goto fin; }
+                char *neuf = chemins[cote ^ 1];
+                uint32_t n = 0;
+                char cible[256];
+                if (lire_lien(&suivant, cible, sizeof cible) < 0) goto fin;
+                if (cible[0] != '/') {                     /* relatif au dossier du lien */
+                    for (uint32_t i = 0; i < lg_dossier && n < CHEMIN_MAX - 2; i++) neuf[n++] = dossier[i];
+                    neuf[n++] = '/';
+                }
+                for (uint32_t i = 0; cible[i] && n < CHEMIN_MAX - 2; i++) neuf[n++] = cible[i];
+                if (*reste) {
+                    neuf[n++] = '/';
+                    for (uint32_t i = 0; reste[i] && n < CHEMIN_MAX - 1; i++) neuf[n++] = reste[i];
+                }
+                neuf[n] = 0;
+                cote ^= 1;
+                recommencer = 1;
+                break;
+            }
+            if (lg_dossier + longueur + 2 < CHEMIN_MAX) {  /* le chemin deja parcouru, pour les liens relatifs */
+                dossier[lg_dossier++] = '/';
+                for (uint32_t i = 0; i < longueur; i++) dossier[lg_dossier++] = debut[i];
+                dossier[lg_dossier] = 0;
+            }
+            numero = r.trouve;
+            ino = suivant;
+        }
+        if (!recommencer) { remplir_info(numero, &ino, info); res = 0; goto fin; }
+    }
+fin:
+    kfree(zones);
+    return res;
+}
+
+int fs_chercher(const char *chemin, struct fichier_info *info)      { return resoudre(chemin, 1, info) < 0 ? -1 : 0; }
+int fs_chercher_lien(const char *chemin, struct fichier_info *info) { return resoudre(chemin, 0, info) < 0 ? -1 : 0; }
+
+int fs_lien_lire(const struct fichier_info *f, char *cible, uint32_t taille) {
+    struct inode ino;
+    if (!monte || lire_inode(f->inode, &ino) < 0) return -E_IO;
+    if ((ino.mode & MODE_TYPE) != MODE_LIEN) return -E_INVAL;
+    return lire_lien(&ino, cible, taille);
 }
 
 int fs_lire(const struct fichier_info *f, uint32_t decalage, void *tampon, uint32_t taille) {
@@ -249,7 +336,7 @@ static int lister_entree(struct entree_dossier *e, void *ctx) {
     for (int i = 0; i < e->longueur_nom; i++) nom[i] = e->nom[i];
     nom[e->longueur_nom] = 0;
     struct inode ino;
-    struct fichier_info info = { e->inode, 0, 0, 0, 0 };
+    struct fichier_info info = { e->inode, 0, 0, 0, 0, 0, 0, 0 };
     if (lire_inode(e->inode, &ino) == 0) remplir_info(e->inode, &ino, &info);
     l->rappel(nom, &info, l->ctx);
     return 0;
@@ -275,12 +362,7 @@ uint32_t fs_blocs_libres(void) { return sb.blocs_libres; }
  *  fin de chaque operation publique (ecrire_meta).
  * ===================================================================== */
 
-enum { E_IO = 5, E_NOENT = 2, E_EXIST = 17, E_NOTDIR = 20, E_ISDIR = 21, E_INVAL = 22,
-       E_NOSPC = 28, E_NAMETOOLONG = 36, E_NOTEMPTY = 39, E_BUSY = 16 };
-
 #define FL_INDEX        0x1000          /* repertoire indexe (htree) */
-#define TYPE_FICHIER    1
-#define TYPE_DOSSIER    2
 #define ALIGNER4(n)     (((n) + 3u) & ~3u)
 
 static int meta_sale;
@@ -644,10 +726,11 @@ static int compter_entrees(struct entree_dossier *e, void *ctx) {
     return 0;
 }
 
-int fs_creer(const char *chemin, int dossier, struct fichier_info *info) {
+static int creer(const char *chemin, int genre, struct fichier_info *info) {
+    int dossier = genre == 1;
     if (!monte) return -E_IO;
     struct fichier_info deja;
-    if (fs_chercher(chemin, &deja) == 0) return -E_EXIST;   /* "/", "x/." ou un nom pris : comme Linux */
+    if (fs_chercher_lien(chemin, &deja) == 0) return -E_EXIST;   /* "/", "x/." ou un nom pris : comme Linux */
     char parent[256];
     const char *nom;
     int longueur = separer(chemin, parent, &nom);
@@ -655,7 +738,7 @@ int fs_creer(const char *chemin, int dossier, struct fichier_info *info) {
     struct fichier_info p, existant;
     if (fs_chercher(parent, &p) < 0) return -E_NOENT;
     if (!p.dossier) return -E_NOTDIR;
-    if (fs_chercher(chemin, &existant) == 0) return -E_EXIST;
+    if (fs_chercher_lien(chemin, &existant) == 0) return -E_EXIST;
 
     uint32_t numero = allouer_inode(dossier);
     if (!numero) { ecrire_meta(); return -E_NOSPC; }
@@ -673,7 +756,7 @@ int fs_creer(const char *chemin, int dossier, struct fichier_info *info) {
     struct inode ino;
     uint8_t *z = (uint8_t *)&ino;
     for (uint32_t k = 0; k < sizeof ino; k++) z[k] = 0;
-    ino.mode = dossier ? 040755 : 0100644;
+    ino.mode = dossier ? 040755 : genre == 2 ? 0120777 : genre == 3 ? 0140755 : 0100644;
     ino.liens = dossier ? 2 : 1;
     ino.acces = ino.creation = ino.modification = temps_unix();
     if (dossier) {
@@ -692,7 +775,8 @@ int fs_creer(const char *chemin, int dossier, struct fichier_info *info) {
     kfree(b);
     ecrire_inode(numero, &ino);
 
-    int r = ajouter_entree(p.inode, nom, longueur, numero, dossier ? TYPE_DOSSIER : TYPE_FICHIER);
+    int r = ajouter_entree(p.inode, nom, longueur, numero, dossier ? TYPE_DOSSIER : genre == 2 ? TYPE_LIEN
+                                                           : genre == 3 ? TYPE_PRISE : TYPE_FICHIER);
     if (r < 0) {
         liberer_depuis(&ino, 0);
         liberer_inode(numero, dossier);
@@ -708,6 +792,85 @@ int fs_creer(const char *chemin, int dossier, struct fichier_info *info) {
     return 0;
 }
 
+int fs_creer(const char *chemin, int dossier, struct fichier_info *info) {
+    return creer(chemin, dossier ? 1 : 0, info);
+}
+
+int fs_prise_creer(const char *chemin, uint16_t permissions) {
+    struct fichier_info f;
+    int e = creer(chemin, 3, &f);
+    if (e < 0) return e;
+    return fs_permissions(&f, permissions);
+}
+
+/* symlink : un texte court reste dans l'inode, un long va dans un bloc */
+int fs_lien_creer(const char *cible, const char *chemin) {
+    uint32_t n = 0;
+    while (cible[n]) n++;
+    if (n == 0) return -E_NOENT;
+    if (n >= 256 || n >= taille_bloc) return -E_NAMETOOLONG;
+    struct fichier_info f;
+    int e = creer(chemin, 2, &f);
+    if (e < 0) return e;
+    if (n < 60) {
+        struct inode ino;
+        if (lire_inode(f.inode, &ino) < 0) return -E_IO;
+        char *t = (char *)ino.blocs;
+        for (uint32_t i = 0; i < n; i++) t[i] = cible[i];
+        ino.taille = n;
+        ecrire_inode(f.inode, &ino);
+        return 0;
+    }
+    return fs_ecrire(&f, 0, cible, n) < 0 ? -E_NOSPC : 0;
+}
+
+/* ---------- Fichiers ouverts ----------
+ * Comme sous Linux, effacer un fichier encore ouvert lui retire seulement son nom :
+ * ses donnees restent lisibles et modifiables par les descripteurs ouverts, et
+ * l'inode n'est libere qu'a la derniere fermeture (wineserver s'en sert pour
+ * ses fichiers temporaires). */
+#define OUVERTS_MAX 512
+static struct { uint32_t inode; uint16_t ouverts; uint8_t orphelin, dossier; } ouverts[OUVERTS_MAX];
+
+static int ouvert_trouver(uint32_t inode) {
+    for (int i = 0; i < OUVERTS_MAX; i++) if (ouverts[i].ouverts && ouverts[i].inode == inode) return i;
+    return -1;
+}
+
+void fs_ouvert_prendre(uint32_t inode) {
+    uint32_t f = irq_couper();
+    int i = ouvert_trouver(inode);
+    if (i < 0) for (i = 0; i < OUVERTS_MAX && ouverts[i].ouverts; i++) { }
+    if (i < OUVERTS_MAX) {                     /* table pleine : le fichier sera libere tout de suite s'il est efface */
+        if (!ouverts[i].ouverts) { ouverts[i].inode = inode; ouverts[i].orphelin = 0; }
+        ouverts[i].ouverts++;
+    }
+    irq_restaurer(f);
+}
+
+static void liberer_fichier(uint32_t numero, struct inode *ino, int lien, int dossier) {
+    partage_oublier(numero);                   /* sa memoire partagee ne retourne plus au disque */
+    if (lien && ino->secteurs == 0) for (int k = 0; k < 15; k++) ino->blocs[k] = 0;   /* texte, pas des blocs */
+    else liberer_depuis(ino, 0);
+    ino->taille = 0;
+    ino->suppression = temps_unix();
+    liberer_inode(numero, dossier);
+}
+
+void fs_ouvert_lacher(uint32_t inode) {
+    uint32_t f = irq_couper();
+    int i = ouvert_trouver(inode);
+    int liberer = i >= 0 && --ouverts[i].ouverts == 0 && ouverts[i].orphelin;
+    int dossier = i >= 0 ? ouverts[i].dossier : 0;
+    irq_restaurer(f);
+    if (!liberer || !monte) return;
+    struct inode ino;                          /* derniere fermeture d'un fichier efface : on le libere enfin */
+    if (lire_inode(inode, &ino) < 0) return;
+    liberer_fichier(inode, &ino, 0, dossier);
+    ecrire_inode(inode, &ino);
+    ecrire_meta();
+}
+
 int fs_supprimer(const char *chemin, int dossier) {
     if (!monte) return -E_IO;
     char parent[256];
@@ -715,7 +878,7 @@ int fs_supprimer(const char *chemin, int dossier) {
     int longueur = separer(chemin, parent, &nom);
     if (longueur < 0) return longueur;
     struct fichier_info p, f;
-    if (fs_chercher(parent, &p) < 0 || fs_chercher(chemin, &f) < 0) return -E_NOENT;
+    if (fs_chercher(parent, &p) < 0 || fs_chercher_lien(chemin, &f) < 0) return -E_NOENT;
     if (f.inode == INODE_RACINE) return -E_BUSY;
     if (dossier && !f.dossier) return -E_NOTDIR;
     if (!dossier && f.dossier) return -E_ISDIR;
@@ -736,11 +899,11 @@ int fs_supprimer(const char *chemin, int dossier) {
         ino.liens--;
     }
     if (ino.liens == 0) {
-        partage_oublier(f.inode);              /* sa memoire partagee ne retourne plus au disque */
-        liberer_depuis(&ino, 0);
-        ino.taille = 0;
-        ino.suppression = temps_unix();
-        liberer_inode(f.inode, dossier);
+        uint32_t fl = irq_couper();
+        int i = ouvert_trouver(f.inode);
+        if (i >= 0) { ouverts[i].orphelin = 1; ouverts[i].dossier = (uint8_t)dossier; }
+        irq_restaurer(fl);
+        if (i < 0) liberer_fichier(f.inode, &ino, f.lien, dossier);   /* encore ouvert : a la derniere fermeture */
     }
     ecrire_inode(f.inode, &ino);
     ecrire_meta();
@@ -755,17 +918,17 @@ int fs_renommer(const char *ancien, const char *nouveau) {
     if (la < 0) return la;
     if (ln < 0) return ln;
     struct fichier_info f, dpa, dpn, cible;
-    if (fs_chercher(ancien, &f) < 0 || fs_chercher(pa, &dpa) < 0) return -E_NOENT;
+    if (fs_chercher_lien(ancien, &f) < 0 || fs_chercher(pa, &dpa) < 0) return -E_NOENT;
     if (fs_chercher(pn, &dpn) < 0) return -E_NOENT;
     if (!dpn.dossier) return -E_NOTDIR;
     if (f.inode == INODE_RACINE) return -E_BUSY;
-    if (fs_chercher(nouveau, &cible) == 0) {
+    if (fs_chercher_lien(nouveau, &cible) == 0) {
         if (cible.inode == f.inode) return 0;
         if (cible.dossier != f.dossier) return cible.dossier ? -E_ISDIR : -E_NOTDIR;
         int r = fs_supprimer(nouveau, cible.dossier);
         if (r < 0) return r;
     }
-    int r = ajouter_entree(dpn.inode, nn, ln, f.inode, f.dossier ? TYPE_DOSSIER : TYPE_FICHIER);
+    int r = ajouter_entree(dpn.inode, nn, ln, f.inode, f.dossier ? TYPE_DOSSIER : f.lien ? TYPE_LIEN : f.prise ? TYPE_PRISE : TYPE_FICHIER);
     if (r < 0) return r;
     retirer_entree(dpa.inode, na, la);
     if (f.dossier && dpa.inode != dpn.inode) {             /* deplacer un dossier : ".." et liens */

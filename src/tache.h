@@ -19,6 +19,8 @@ void     tache_fpu_init(void);                    /* active FPU/SSE pour les pro
 struct registres;
 struct chargement;
 int      tache_fork(struct registres *r);
+int      tache_fork_pile(struct registres *r, uint32_t pile, int vfork);   /* clone sans CLONE_THREAD */
+void     tache_attendre_vfork(uint32_t id);
 void     tache_remplacer(const char *nom, struct chargement *c, struct registres *r);
 int      tache_attendre_enfant(int pid, int *code, int sans_attente);
 uint32_t tache_parent(void);
@@ -44,17 +46,24 @@ void tache_nommer(const char *nom);              /* prctl PR_SET_NAME, 15 caract
 void     tache_terminer_thread(int code);        /* exit : ce thread seulement */
 int      tache_doit_mourir(void);                /* un autre thread a fait exit_group */
 void     tache_effacer_tid(uint32_t adresse);    /* set_tid_address */
-void     tache_tls_definir(uint32_t base, uint32_t limite);
+void     tache_tls_definir(int i, uint32_t base, uint32_t limite, int utilise);
+int      tache_tls_libre(void);           /* premiere entree TLS libre, -1 sinon */
 uint32_t tache_dernier_appel(void);
 void     tache_noter_appel(uint32_t numero);
 void     tache_reveiller_processus(struct processus_info *p);
-int      tache_creer_thread(struct registres *r, uint32_t pile, int avec_tls, uint32_t tls_base,
+int      tache_creer_thread(struct registres *r, uint32_t pile, int tls_index, uint32_t tls_base,
                             uint32_t tls_limite, uint32_t parent_tid, uint32_t enfant_tid, uint32_t effacer);
 #define FUTEX_TOUJOURS 0xFFFFFFFFu
 int      tache_futex_attendre(uint32_t adresse, uint32_t attendu, uint32_t ms, uint32_t bitset);
 int      tache_futex_reveiller(uint32_t adresse, int combien, uint32_t bitset);
 int      tache_futex_deplacer(uint32_t adresse, int combien, uint32_t adresse2, int deplacer);
 uint32_t tache_nombre(void);
+void     tache_temps_processeur(uint32_t *utilisateur, uint32_t *noyau, uint32_t *inactif);   /* en tics */
 void     tache_tic(struct registres *r);       /* a chaque tic : minuteries des processus */
 uint32_t *tache_repertoire(void);
 void     tache_lister(void);
+/* Attendre une entree/sortie : prendre la generation AVANT de verifier, puis attendre
+ * avec elle ; tache_es_signaler (ecriture, lecture, fermeture...) reveille tout de suite. */
+uint32_t tache_es_generation(void);
+void     tache_attendre_es(uint32_t generation, const void *cle, uint32_t ms);
+void     tache_es_signaler(const void *cle);   /* 0 = reveiller tout le monde */

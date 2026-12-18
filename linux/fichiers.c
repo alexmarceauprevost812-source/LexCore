@@ -9,6 +9,7 @@
 #include <dirent.h>
 #include <time.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
 
 static int echecs;
 
@@ -69,6 +70,23 @@ int main(void) {
     verifier(rmdir("/essais/linux") == -1 && errno == ENOTEMPTY, "rmdir d'un dossier non vide : ENOTEMPTY");
     verifier(unlink("/essais/linux/nouveau.txt") == 0 && rmdir("/essais/linux") == 0, "unlink + rmdir");
     verifier(open("/essais/linux/nouveau.txt", O_RDONLY) == -1 && errno == ENOENT, "le fichier supprime est introuvable");
+
+    /* Efface mais encore ouvert : le nom disparait, les donnees restent jusqu'a la fermeture
+     * (wineserver le fait pour ses fichiers temporaires) */
+    struct statfs avant, apres;
+    statfs("/essais", &avant);
+    int ft = open("/essais/temporaire", O_CREAT | O_RDWR | O_TRUNC, 0600);
+    verifier(ft >= 0 && unlink("/essais/temporaire") == 0, "unlink d'un fichier ouvert");
+    verifier(access("/essais/temporaire", F_OK) == -1, "  son nom a disparu");
+    char bloc[3000], relu[3000];
+    for (int i = 0; i < 3000; i++) bloc[i] = (char)('a' + i % 26);
+    verifier(write(ft, bloc, 3000) == 3000 && pwrite(ft, "LexCore", 7, 1000) == 7, "  on ecrit encore dedans");
+    verifier(pread(ft, relu, 3000, 0) == 3000 && memcmp(relu + 1000, "LexCore", 7) == 0
+             && memcmp(relu, bloc, 1000) == 0, "  on relit ce qu'on a ecrit");
+    verifier(fstat(ft, &st) == 0 && st.st_nlink == 0 && st.st_size == 3000, "  fstat : 0 lien, 3000 octets");
+    close(ft);
+    statfs("/essais", &apres);
+    verifier(apres.f_bfree == avant.f_bfree && apres.f_ffree == avant.f_ffree, "  fermeture : sa place est rendue");
 
     /* un fichier qui reste sur le disque, pour le voir avec ls et cat */
     f = fopen("/essais/souvenir.txt", "w");

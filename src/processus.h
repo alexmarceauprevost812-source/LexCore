@@ -23,6 +23,8 @@ struct processus_info {
     struct minuterie { uint32_t valeur, intervalle; } minuteries[3];
     uint16_t masque_creation;           /* umask (022 au depart) */
     char exe[256];                      /* chemin du programme : /proc/self/exe */
+    struct carte { uint32_t debut, fin, inode, decalage; } cartes[48];   /* fichiers mappes (mmap) */
+    uint32_t nb_cartes;                 /* total ecrit ; les 48 dernieres sont gardees */
 };
 
 /* Resultat du chargement d'un ELF dans un espace memoire neuf */
@@ -45,3 +47,4 @@ void processus_reinitialiser_memoire(struct processus_info *proc, const struct c
 int processus_lancer(const char *chemin, char *const argv[]);
 int processus_preparer_pages(uint32_t *rep, uint32_t debut, uint32_t fin);
 const char *processus_erreur(int code);
+const struct carte *processus_carte(const struct processus_info *p, uint32_t adresse);

@@ -10,3 +10,4 @@ uint32_t disque_secteurs(void);                           /* taille en secteurs 
 const char *disque_modele(void);
 int      disque_lire(uint32_t lba, uint32_t nombre, void *tampon);
 int      disque_ecrire(uint32_t lba, uint32_t nombre, const void *tampon);
+int      disque_vider(void);                              /* sync : vider le cache du disque */

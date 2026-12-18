@@ -9,12 +9,21 @@ struct fichier_info {
     int dossier;
     uint32_t modification;      /* date (secondes depuis 1970) */
     uint16_t permissions;       /* rwxrwxrwx + setuid/setgid/sticky (07777) */
+    int lien;                   /* lien symbolique (seulement vu par fs_chercher_lien) */
+    int prise;                  /* socket Unix (bind sur un chemin) */
+    uint32_t liens;             /* noms qui menent a lui (0 : efface, encore ouvert) */
 };
 
 typedef void (*rappel_lister)(const char *nom, const struct fichier_info *info, void *contexte);
 
 int  fs_monter(void);                                    /* 0 si ext2 reconnu */
-int  fs_chercher(const char *chemin, struct fichier_info *info);
+int  fs_chercher(const char *chemin, struct fichier_info *info);        /* suit les liens */
+int  fs_chercher_lien(const char *chemin, struct fichier_info *info);   /* sans suivre le dernier (lstat) */
+int  fs_lien_lire(const struct fichier_info *f, char *cible, uint32_t taille);   /* readlink */
+void fs_ouvert_prendre(uint32_t inode);   /* un objet ouvert de plus sur ce fichier */
+void fs_ouvert_lacher(uint32_t inode);    /* derniere fermeture d'un fichier efface : liberer */
+int  fs_lien_creer(const char *cible, const char *chemin);              /* symlink */
+int  fs_prise_creer(const char *chemin, uint16_t permissions);          /* bind d'une socket Unix */
 int  fs_permissions(struct fichier_info *f, uint16_t permissions);   /* chmod */
 int  fs_lire(const struct fichier_info *f, uint32_t decalage, void *tampon, uint32_t taille);
 int  fs_lister(const char *chemin, rappel_lister rappel, void *contexte);

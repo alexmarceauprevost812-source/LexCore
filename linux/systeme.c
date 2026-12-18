@@ -1,0 +1,129 @@
+/* systeme : ce que wineboot a demande au noyau (v0.20).
+ * Liens symboliques, socket sur le disque, posix_spawn (clone facon vfork),
+ * segments TLS, /proc/meminfo, /proc/stat, /sys, sysinfo, sync.
+ * Code de sortie 0 si tout se passe comme sous Linux. */
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <spawn.h>
+#include <unistd.h>
+#include <asm/ldt.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/sysinfo.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+
+extern char **environ;
+static int echecs;
+
+static void verifier(int ok, const char *quoi) {
+    printf("  %s %s\n", ok ? "[ok]   " : "[ECHEC]", quoi);
+    if (!ok) echecs++;
+}
+
+/* le texte d'un fichier de /proc ou /sys (taille 0 dans stat : on lit jusqu'a la fin) */
+static int lire_tout(const char *chemin, char *t, int max) {
+    int fd = open(chemin, O_RDONLY), n = 0, r;
+    if (fd < 0) return -1;
+    while (n < max - 1 && (r = read(fd, t + n, max - 1 - n)) > 0) n += r;
+    close(fd);
+    t[n] = 0;
+    return n;
+}
+
+static int tls_prendre(void) {
+    struct user_desc d;
+    memset(&d, 0, sizeof d);
+    d.entry_number = (unsigned)-1;             /* le premier libre */
+    d.limit = 0xFFFFF;
+    d.seg_32bit = 1;
+    d.limit_in_pages = 1;
+    d.useable = 1;
+    if (syscall(SYS_set_thread_area, &d) < 0) return -1;
+    return (int)d.entry_number;
+}
+
+static void tls_rendre(int entree) {
+    struct user_desc d;
+    memset(&d, 0, sizeof d);                   /* base 0, limite 0, absent : l'entree est vide */
+    d.entry_number = (unsigned)entree;
+    d.read_exec_only = 1;
+    d.seg_not_present = 1;
+    syscall(SYS_set_thread_area, &d);
+}
+
+int main(void) {
+    printf("systeme : liens, socket, posix_spawn, TLS, /proc, /sys\n");
+    char t[1024];
+
+    /* liens symboliques (dosdevices/c: en est un pour Wine) */
+    unlink("/tmp/lien"); unlink("/tmp/cible.txt");
+    int fd = open("/tmp/cible.txt", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    if (fd >= 0) { write(fd, "par le lien\n", 12); close(fd); }
+    verifier(symlink("cible.txt", "/tmp/lien") == 0, "symlink (cible relative)");
+    ssize_t n = readlink("/tmp/lien", t, sizeof t);
+    verifier(n == 9 && memcmp(t, "cible.txt", 9) == 0, "readlink rend la cible");
+    struct stat st;
+    verifier(lstat("/tmp/lien", &st) == 0 && S_ISLNK(st.st_mode), "lstat : un lien");
+    verifier(stat("/tmp/lien", &st) == 0 && S_ISREG(st.st_mode) && st.st_size == 12, "stat suit le lien");
+    verifier(lire_tout("/tmp/lien", t, sizeof t) == 12 && strcmp(t, "par le lien\n") == 0, "open suit le lien");
+    verifier(unlink("/tmp/lien") == 0 && access("/tmp/cible.txt", F_OK) == 0, "unlink du lien garde la cible");
+    unlink("/tmp/cible.txt");
+
+    /* une socket nommee est une vraie socket sur le disque */
+    unlink("/tmp/prise");
+    int s = socket(AF_UNIX, SOCK_STREAM, 0);
+    struct sockaddr_un a = { .sun_family = AF_UNIX };
+    strcpy(a.sun_path, "/tmp/prise");
+    verifier(s >= 0 && bind(s, (struct sockaddr *)&a, sizeof a) == 0, "bind sur /tmp/prise");
+    verifier(stat("/tmp/prise", &st) == 0 && S_ISSOCK(st.st_mode), "stat : S_ISSOCK");
+    close(s);
+    unlink("/tmp/prise");
+
+    /* posix_spawn : glibc passe par clone(CLONE_VM | CLONE_VFORK) */
+    pid_t pid;
+    char *args[] = { "true", NULL };
+    int etat = -1;
+    verifier(posix_spawn(&pid, "/bin/true", NULL, NULL, args, environ) == 0
+             && waitpid(pid, &etat, 0) == pid && WIFEXITED(etat) && WEXITSTATUS(etat) == 0,
+             "posix_spawn de /bin/true, code 0");
+
+    /* segments TLS : glibc en a deja un, Wine en demande d'autres */
+    int e1 = tls_prendre(), e2 = tls_prendre();
+    verifier(e1 >= 6 && e2 >= 6 && e1 != e2, "set_thread_area(-1) : deux entrees de plus, differentes");
+    tls_rendre(e2);
+    verifier(tls_prendre() == e2, "une entree rendue peut resservir");
+    tls_rendre(e1); tls_rendre(e2);
+
+    /* ce que Wine lit pour decrire la machine */
+    unsigned long total = 0, libre = 0;
+    verifier(lire_tout("/proc/meminfo", t, sizeof t) > 0
+             && sscanf(strstr(t, "MemTotal:") ? strstr(t, "MemTotal:") : "", "MemTotal: %lu kB", &total) == 1
+             && sscanf(strstr(t, "MemFree:") ? strstr(t, "MemFree:") : "", "MemFree: %lu kB", &libre) == 1
+             && total > 100000 && libre > 0 && libre <= total, "/proc/meminfo : MemTotal et MemFree");
+    verifier(lire_tout("/proc/stat", t, sizeof t) > 0 && strncmp(t, "cpu  ", 5) == 0 && strstr(t, "\ncpu0 "),
+             "/proc/stat : lignes cpu et cpu0");
+    verifier(open("/proc/meminfo", O_WRONLY) == -1 && errno == EACCES, "/proc/meminfo : lecture seule");
+    verifier(lire_tout("/sys/devices/system/cpu/online", t, sizeof t) > 0 && strcmp(t, "0\n") == 0,
+             "/sys/devices/system/cpu/online : un processeur");
+    verifier(sysconf(_SC_NPROCESSORS_ONLN) == 1, "sysconf : 1 processeur en ligne");
+    struct sysinfo si;
+    verifier(sysinfo(&si) == 0 && si.totalram > 0 && si.freeram <= si.totalram && si.mem_unit > 0,
+             "sysinfo : memoire totale et libre");
+
+    /* sync et fsync vident vraiment le cache du disque */
+    fd = open("/tmp/sync.txt", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    verifier(fd >= 0 && write(fd, "x", 1) == 1 && fsync(fd) == 0 && fdatasync(fd) == 0, "fsync et fdatasync");
+    if (fd >= 0) close(fd);
+    sync();
+    verifier(fsync(9999) == -1 && errno == EBADF, "fsync d'un mauvais descripteur : EBADF");
+    unlink("/tmp/sync.txt");
+
+    printf("systeme : %s\n", echecs ? "des essais ont echoue" : "tout est juste");
+    return echecs;
+}

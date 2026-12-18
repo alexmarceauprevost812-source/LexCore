@@ -18,6 +18,7 @@
 #include "signaux.h"
 #include "terminal.h"
 #include "interruptions.h"
+#include "disque.h"
 
 /* Numeros Linux i386 (arch/x86/entry/syscalls/syscall_32.tbl) */
 enum {
@@ -35,7 +36,7 @@ enum {
     SYS_WAIT4 = 114, SYS_CLONE = 120, SYS_VFORK = 190, SYS_READ = 3, SYS_WRITE = 4, SYS_OPEN = 5, SYS_CLOSE = 6,
     SYS_LSEEK = 19, SYS_GETPID = 20, SYS_GETUID = 24, SYS_ACCESS = 33, SYS_BRK = 45,
     SYS_GETGID = 47, SYS_GETEUID = 49, SYS_GETEGID = 50, SYS_IOCTL = 54,
-    SYS_READLINK = 85, SYS_STATFS = 99, SYS_FSTATFS = 100, SYS_STATFS64 = 268, SYS_FSTATFS64 = 269, SYS_CHMOD = 15, SYS_FCHMOD = 94, SYS_FCHMODAT = 306, SYS_MUNMAP = 91, SYS_UNAME = 122, SYS_MPROTECT = 125,
+    SYS_READLINK = 85, SYS_SYSINFO = 116, SYS_GETRUSAGE = 77, SYS_SETXATTR = 226, SYS_LSETXATTR = 227, SYS_FSETXATTR = 228, SYS_GETXATTR = 229, SYS_LGETXATTR = 230, SYS_FGETXATTR = 231, SYS_LISTXATTR = 232, SYS_LLISTXATTR = 233, SYS_FLISTXATTR = 234, SYS_SYMLINK = 83, SYS_SYMLINKAT = 304, SYS_STATFS = 99, SYS_FSTATFS = 100, SYS_STATFS64 = 268, SYS_FSTATFS64 = 269, SYS_CHMOD = 15, SYS_FCHMOD = 94, SYS_FCHMODAT = 306, SYS_MUNMAP = 91, SYS_UNAME = 122, SYS_MPROTECT = 125,
     SYS_LLSEEK = 140, SYS_PSELECT6 = 308, SYS_PSELECT6_TIME64 = 413, SYS_EPOLL_CREATE = 254, SYS_EPOLL_CTL = 255, SYS_EPOLL_WAIT = 256, SYS_EPOLL_PWAIT = 319, SYS_EPOLL_CREATE1 = 329, SYS_EPOLL_PWAIT2 = 441, SYS_EVENTFD = 323, SYS_EVENTFD2 = 328, SYS_SOCKETCALL = 102, SYS_SOCKET = 359, SYS_SOCKETPAIR = 360, SYS_BIND = 361, SYS_CONNECT = 362, SYS_LISTEN = 363, SYS_ACCEPT4 = 364, SYS_GETSOCKOPT = 365, SYS_SETSOCKOPT = 366, SYS_GETSOCKNAME = 367, SYS_GETPEERNAME = 368, SYS_SENDTO = 369, SYS_SENDMSG = 370, SYS_RECVFROM = 371, SYS_RECVMSG = 372, SYS_SHUTDOWN = 373, SYS_UTIMENSAT = 320, SYS_UTIMENSAT_TIME64 = 412, SYS_PREAD64 = 180, SYS_PWRITE64 = 181, SYS_WRITEV = 146, SYS_SCHED_YIELD = 158, SYS_NANOSLEEP = 162, SYS_ALARM = 27, SYS_SETITIMER = 104, SYS_GETITIMER = 105, SYS_CLOCK_GETRES = 266, SYS_CLOCK_GETRES64 = 406,
     SYS_RT_SIGACTION = 174, SYS_RT_SIGPROCMASK = 175, SYS_GETCWD = 183,
     SYS_UGETRLIMIT = 191, SYS_MMAP2 = 192, SYS_STAT64 = 195, SYS_FSTAT64 = 197,
@@ -44,7 +45,7 @@ enum {
     SYS_SET_TID_ADDRESS = 258, SYS_CLOCK_GETTIME = 265, SYS_CLOCK_NANOSLEEP = 267, SYS_OPENAT = 295,
     SYS_FSTATAT64 = 300, SYS_READLINKAT = 305, SYS_SET_ROBUST_LIST = 311,
     SYS_PRLIMIT64 = 340, SYS_GETRANDOM = 355, SYS_STATX = 383, SYS_ARCH_PRCTL = 384,
-    SYS_RSEQ = 386, SYS_MADVISE = 219, SYS_CLONE3 = 435, SYS_FUTEX = 240, SYS_FUTEX_TIME64 = 422, SYS_SCHED_GETAFFINITY = 242, SYS_CLOCK_GETTIME64 = 403, SYS_CLOCK_NANOSLEEP64 = 407,
+    SYS_RSEQ = 386, SYS_MADVISE = 219, SYS_CLONE3 = 435, SYS_FUTEX = 240, SYS_FUTEX_TIME64 = 422, SYS_SCHED_GETAFFINITY = 242, SYS_SCHED_SETAFFINITY = 241, SYS_CLOCK_GETTIME64 = 403, SYS_CLOCK_NANOSLEEP64 = 407,
 };
 
 /* Codes d'erreur Linux */
@@ -53,6 +54,7 @@ enum { EINTR = 4, EIO = 5, EPIPE = 32, ERANGE = 34, ENAMETOOLONG = 36, ESRCH = 3
 
 #define AT_FDCWD        -100
 #define AT_EMPTY_PATH   0x1000
+#define AT_SYMLINK_NOFOLLOW 0x100
 #define O_ACCMODE       3
 #define O_WRONLY        1
 #define O_RDWR          2
@@ -82,6 +84,7 @@ enum { EINTR = 4, EIO = 5, EPIPE = 32, ERANGE = 34, ENAMETOOLONG = 36, ESRCH = 3
 #define CLONE_VM        0x00000100
 #define CLONE_FILES     0x00000400
 #define CLONE_SIGHAND   0x00000800
+#define CLONE_VFORK     0x00004000
 #define CLONE_THREAD    0x00010000
 #define CLONE_SETTLS    0x00080000
 #define CLONE_CHILD_CLEARTID 0x00200000
@@ -212,7 +215,9 @@ static int32_t sys_read(int fd, uint32_t tampon, uint32_t taille) {
 static int32_t sys_pread_pwrite(int ecrire, int fd, uint32_t tampon, uint32_t taille, uint32_t bas, uint32_t haut) {
     struct objet *o = descripteur(fd);
     if (!o) return -EBADF;
-    if (o->type != OBJ_FICHIER) return -ESPIPE;
+    int proc = o->type == OBJ_PERIPH && PERIPH_EST_PROC(o->peripherique);
+    if (o->type != OBJ_FICHIER && !proc) return -ESPIPE;
+    if (proc && ecrire) return -EBADF;
     if (haut || (int32_t)bas < 0) return -EINVAL;   /* fichiers de moins de 2 Go */
     uint32_t garde = o->position;
     int drapeaux = o->drapeaux;
@@ -264,6 +269,8 @@ static const struct { const char *chemin; int genre; uint32_t numero; } peripher
     { "/dev/zero",    PERIPH_ZERO,   0x0105 },
     { "/dev/random",  PERIPH_HASARD, 0x0108 },
     { "/dev/urandom", PERIPH_HASARD, 0x0109 },
+    { "/proc/meminfo", PERIPH_MEMINFO, 0 },     /* fichiers ordinaires de taille 0, comme sous Linux */
+    { "/proc/stat",    PERIPH_STAT,    0 },
 };
 
 static int peripherique_de(const char *chemin, uint32_t *numero) {
@@ -286,7 +293,57 @@ static uint32_t numero_de_genre(int genre) {
 
 static int32_t sys_getrandom(uint32_t tampon, uint32_t taille);
 
+/* ---------- /proc : le texte est fabrique a chaque lecture ---------- */
+
+static void texte_ajouter(char *t, uint32_t *n, const char *s) {
+    while (*s && *n < 511) t[(*n)++] = *s++;
+    t[*n] = 0;
+}
+
+static void texte_nombre(char *t, uint32_t *n, uint32_t v) {
+    char c[11];
+    int i = 10;
+    c[i] = 0;
+    do { c[--i] = (char)('0' + v % 10); v /= 10; } while (v);
+    texte_ajouter(t, n, c + i);
+}
+
+static uint32_t proc_texte(int genre, char *t) {
+    uint32_t n = 0;
+    t[0] = 0;
+    if (genre == PERIPH_MEMINFO) {             /* ce que Wine lit pour GlobalMemoryStatusEx */
+        uint32_t total = pmm_pages_totales() * (TAILLE_PAGE / 1024), libre = pmm_pages_libres() * (TAILLE_PAGE / 1024);
+        texte_ajouter(t, &n, "MemTotal:       "); texte_nombre(t, &n, total); texte_ajouter(t, &n, " kB\n");
+        texte_ajouter(t, &n, "MemFree:        "); texte_nombre(t, &n, libre); texte_ajouter(t, &n, " kB\n");
+        texte_ajouter(t, &n, "MemAvailable:   "); texte_nombre(t, &n, libre); texte_ajouter(t, &n, " kB\n");
+        texte_ajouter(t, &n, "Buffers:        0 kB\nCached:         0 kB\n");
+        texte_ajouter(t, &n, "SwapTotal:      0 kB\nSwapFree:       0 kB\n");   /* pas de memoire d'echange */
+    } else if (genre == PERIPH_STAT) {         /* temps processeur en centiemes : user nice system idle ... */
+        uint32_t u, s, i;
+        tache_temps_processeur(&u, &s, &i);
+        for (int ligne = 0; ligne < 2; ligne++) {
+            texte_ajouter(t, &n, ligne ? "cpu0 " : "cpu  ");
+            texte_nombre(t, &n, u); texte_ajouter(t, &n, " 0 ");
+            texte_nombre(t, &n, s); texte_ajouter(t, &n, " ");
+            texte_nombre(t, &n, i); texte_ajouter(t, &n, " 0 0 0 0 0 0\n");
+        }
+        texte_ajouter(t, &n, "btime "); texte_nombre(t, &n, temps_unix() - horloge_ticks() / 100);
+        texte_ajouter(t, &n, "\nprocesses "); texte_nombre(t, &n, tache_nombre());
+        texte_ajouter(t, &n, "\n");
+    }
+    return n;
+}
+
 static int32_t peripherique_lire(struct objet *o, uint32_t tampon, uint32_t taille) {
+    if (PERIPH_EST_PROC(o->peripherique)) {
+        char t[512];
+        uint32_t n = proc_texte(o->peripherique, t);
+        if (o->position >= n) return 0;
+        if (taille > n - o->position) taille = n - o->position;
+        for (uint32_t k = 0; k < taille; k++) ((char *)tampon)[k] = t[o->position + k];
+        o->position += taille;
+        return (int32_t)taille;
+    }
     if (o->peripherique == PERIPH_NUL) return 0;            /* fin de fichier tout de suite */
     if (o->peripherique == PERIPH_HASARD) return sys_getrandom(tampon, taille);
     mettre_zero((void *)tampon, taille);
@@ -299,6 +356,7 @@ static int32_t ouvrir(int dossier_fd, uint32_t chemin_u, int drapeaux, uint32_t 
     if (e < 0) return e;
 
     int genre = peripherique_de(chemin, 0);
+    if (genre && PERIPH_EST_PROC(genre) && (drapeaux & 3)) return -EACCES;   /* /proc : lecture seule */
     if (genre) {
         struct objet *o = objet_nouveau(OBJ_PERIPH, drapeaux & ~(O_CREAT | O_EXCL | O_TRUNC | O_CLOEXEC));
         if (!o) return -ENOMEM;
@@ -327,6 +385,7 @@ static int32_t ouvrir(int dossier_fd, uint32_t chemin_u, int drapeaux, uint32_t 
     struct objet *o = objet_nouveau(OBJ_FICHIER, drapeaux & ~(O_CREAT | O_EXCL | O_TRUNC | O_CLOEXEC));
     if (!o) return -ENOMEM;
     o->fichier = f;
+    fs_ouvert_prendre(f.inode);                /* objet_lacher fera fs_ouvert_lacher */
     copier_chaine(o->chemin, chemin);
     int fd = installer(o, 0, drapeaux & O_CLOEXEC);
     if (fd < 0) objet_lacher(o);
@@ -410,10 +469,11 @@ static int32_t verrou_fcntl(struct objet *o, int commande, uint32_t arg) {
         return 0;
     }
     for (;;) {
+        uint32_t gen_es = tache_es_generation();
         int e = verrou_poser(inode, proprio, type, d, fin);
         if (e != -EAGAIN || quoi == 1) return e;
         if (signal_interrompt()) return -EINTR;    /* SETLKW : attendre que l'autre lache */
-        tache_dormir(10);
+        tache_attendre_es(gen_es, 0, 10);
     }
 }
 
@@ -552,7 +612,10 @@ static int32_t sys_readlink(int dossier_fd, uint32_t chemin_u, uint32_t tampon, 
         }
     } else {
         struct fichier_info f;
-        return fs_chercher(chemin, &f) < 0 ? -ENOENT : -EINVAL;
+        if (fs_chercher_lien(chemin, &f) < 0) return -ENOENT;
+        if (!f.lien) return -EINVAL;
+        int n = fs_lien_lire(&f, cible, sizeof cible);
+        if (n < 0) return n;
     }
     uint32_t n = 0;
     while (cible[n] && n < taille) { ((char *)tampon)[n] = cible[n]; n++; }
@@ -610,7 +673,7 @@ static int32_t sys_getdents64(int fd, uint32_t tampon, uint32_t taille) {
         *(uint64_t *)e = inode;
         *(int64_t *)(e + 8) = pos;
         *(uint16_t *)(e + 16) = (uint16_t)taille_entree;
-        e[18] = type == 2 ? 4 : type == 1 ? 8 : 0;      /* DT_DIR = 4, DT_REG = 8 */
+        e[18] = type == 2 ? 4 : type == 1 ? 8 : type == 7 ? 10 : type == 6 ? 12 : 0;   /* DT_DIR, DT_REG, DT_LNK, DT_SOCK */
         for (uint32_t k = 0; k <= lg; k++) e[19 + k] = (uint8_t)nom[k];
         for (uint32_t k = 19 + lg + 1; k < taille_entree; k++) e[k] = 0;
         rempli += taille_entree;
@@ -622,6 +685,13 @@ static int32_t sys_getdents64(int fd, uint32_t tampon, uint32_t taille) {
 static int64_t deplacer(int fd, int64_t decalage, int depart) {
     struct objet *o = descripteur(fd);
     if (!o) return -EBADF;
+    if (o->type == OBJ_PERIPH && PERIPH_EST_PROC(o->peripherique)) {   /* /proc : on peut relire du debut */
+        if (depart != 0 && depart != 1) return -EINVAL;
+        int64_t p = (depart == 1 ? (int64_t)o->position : 0) + decalage;
+        if (p < 0) return -EINVAL;
+        o->position = (uint32_t)p;
+        return p;
+    }
     if (o->type == OBJ_PERIPH) return 0;       /* comme Linux : toujours a 0 */
     if (o->type != OBJ_FICHIER) return -ESPIPE;
     if (depart == 2) fs_actualiser(&o->fichier);
@@ -637,12 +707,14 @@ static void remplir_stat(uint32_t tampon, int type, const struct fichier_info *f
     uint8_t *s = (uint8_t *)tampon;
     mettre_zero(s, 96);
     int fichier = type == OBJ_FICHIER;
-    uint32_t mode = type == OBJ_CONSOLE ? 0020620 : type == OBJ_TUBE ? 0010600 : type == OBJ_PERIPH ? 0020666 : type == OBJ_PRISE ? 0140777
-                  : (f->dossier ? 0040000 : 0100000) | f->permissions;
+    uint32_t mode = type == OBJ_CONSOLE ? 0020620 : type == OBJ_TUBE ? 0010600
+                  : type == OBJ_PERIPH ? (numero_periph ? 0020666 : 0100444)   /* /proc : fichier ordinaire en lecture */
+                  : type == OBJ_PRISE ? 0140777
+                  : (f->dossier ? 0040000 : f->lien ? 0120000 : f->prise ? 0140000 : 0100000) | f->permissions;
     uint32_t ino = fichier ? f->inode : 1;
     *(uint32_t *)(s + 12) = ino;                             /* __st_ino */
     *(uint32_t *)(s + 16) = mode;                            /* st_mode */
-    *(uint32_t *)(s + 20) = 1;                               /* st_nlink */
+    *(uint32_t *)(s + 20) = fichier ? f->liens : 1;          /* st_nlink */
     *(uint64_t *)(s + 32) = type == OBJ_CONSOLE ? 0x8801 : numero_periph;   /* st_rdev */
     *(int64_t  *)(s + 44) = fichier ? f->taille : 0;         /* st_size */
     *(uint32_t *)(s + 52) = 1024;                            /* st_blksize */
@@ -663,6 +735,15 @@ static int32_t sys_fstat64(int fd, uint32_t tampon) {
     return 0;
 }
 
+static int32_t sys_symlink(uint32_t cible_u, int dossier_fd, uint32_t chemin_u) {
+    char chemin[256], cible[256];
+    int e = chemin_utilisateur(dossier_fd, chemin_u, chemin);
+    if (e < 0) return e;
+    e = chaine_utilisateur(cible_u, cible, sizeof cible);
+    if (e < 0) return e == -EINVAL ? -ENAMETOOLONG : e;
+    return fs_lien_creer(cible, chemin);
+}
+
 static int32_t sys_stat64(int dossier_fd, uint32_t chemin_u, uint32_t tampon, int drapeaux) {
     char chemin[256];
     if ((drapeaux & AT_EMPTY_PATH) && memoire_ok(chemin_u, 1) && !*(const char *)chemin_u)
@@ -673,7 +754,7 @@ static int32_t sys_stat64(int dossier_fd, uint32_t chemin_u, uint32_t tampon, in
     struct fichier_info f;
     uint32_t numero;
     if (peripherique_de(chemin, &numero)) { remplir_stat(tampon, OBJ_PERIPH, &f, numero); return 0; }
-    if (fs_chercher(chemin, &f) < 0) return -ENOENT;
+    if ((drapeaux & AT_SYMLINK_NOFOLLOW) ? fs_chercher_lien(chemin, &f) < 0 : fs_chercher(chemin, &f) < 0) return -ENOENT;
     remplir_stat(tampon, OBJ_FICHIER, &f, 0);
     return 0;
 }
@@ -739,7 +820,9 @@ static int32_t sys_ioctl(int fd, uint32_t commande, uint32_t arg) {
         *(uint32_t *)arg = o->tube->taille;
         return 0;
     }
-    if (commande != 0x5401 && commande != 0x5413)      /* TCGETS, TIOCGWINSZ hors terminal : isatty, normal */
+    /* ENOTTY est la bonne reponse, sans rien noter : TCGETS et TIOCGWINSZ hors terminal (isatty),
+     * VFAT_IOCTL_READDIR_BOTH et FS_IOC_GETFLAGS (Wine essaie, et se debrouille sans) */
+    if (commande != 0x5401 && commande != 0x5413 && commande != 0x82187201u && commande != 0x80046601u)
         journal_manque_nombre("ioctl", commande);
     return -ENOTTY;
 }
@@ -780,11 +863,12 @@ static int32_t masque_rendre(int applique, int32_t res) {
 }
 
 /* Attendre encore ? 1 = continuer, 0 = delai fini, -EINTR = signal */
-static int32_t attendre_encore(int delai_ms, uint32_t fin) {
+static int32_t attendre_encore(int delai_ms, uint32_t fin, uint32_t gen_es) {
     if (delai_ms == 0) return 0;
     if (delai_ms > 0 && (int32_t)(horloge_ticks() - fin) >= 0) return 0;
     if (signal_interrompt()) return -EINTR;
-    tache_dormir(10);
+    uint32_t reste = delai_ms > 0 ? (fin - horloge_ticks()) * 10 : 10;
+    tache_attendre_es(gen_es, 0, reste < 10 ? reste : 10);
     return 1;
 }
 
@@ -797,6 +881,7 @@ static int32_t sys_poll(uint32_t fds, uint32_t nombre, int delai) {
     if (nombre > FD_MAX * 4 || !memoire_ok(fds, nombre * 8)) return -EFAULT;
     uint32_t fin = fin_delai(delai);
     for (;;) {
+        uint32_t gen_es = tache_es_generation();
         int prets = 0;
         for (uint32_t i = 0; i < nombre; i++) {
             int32_t *e = (int32_t *)(fds + i * 8);
@@ -805,7 +890,7 @@ static int32_t sys_poll(uint32_t fds, uint32_t nombre, int delai) {
             if (ev[1]) prets++;
         }
         if (prets) return prets;
-        int32_t encore = attendre_encore(delai, fin);
+        int32_t encore = attendre_encore(delai, fin, gen_es);
         if (encore <= 0) return encore;
     }
 }
@@ -826,6 +911,7 @@ static int32_t sys_select(int n, uint32_t lire, uint32_t ecrire, uint32_t excep,
         if (((voulu_l[fd / 32] | voulu_e[fd / 32]) >> (fd % 32) & 1) && !descripteur(fd)) return -EBADF;
     uint32_t fin = fin_delai(delai);
     for (;;) {
+        uint32_t gen_es = tache_es_generation();
         uint32_t pret_l[FD_MAX / 32] = { 0 }, pret_e[FD_MAX / 32] = { 0 };
         int total = 0;
         for (int fd = 0; fd < n; fd++) {
@@ -835,7 +921,7 @@ static int32_t sys_select(int n, uint32_t lire, uint32_t ecrire, uint32_t excep,
             if ((voulu_l[fd / 32] & bit) && (etat & (POLLIN | POLLHUP | POLLERR))) { pret_l[fd / 32] |= bit; total++; }
             if ((voulu_e[fd / 32] & bit) && (etat & (POLLOUT | POLLERR))) { pret_e[fd / 32] |= bit; total++; }
         }
-        int32_t encore = total ? 0 : attendre_encore(delai, fin);
+        int32_t encore = total ? 0 : attendre_encore(delai, fin, gen_es);
         if (encore < 0) return encore;
         if (total || encore == 0) {
             for (uint32_t i = 0; i < octets / 4; i++) {
@@ -896,6 +982,7 @@ static int32_t sys_epoll_wait(int epfd, uint32_t evenements, int max, int delai)
     if (max > 64) max = 64;
     uint32_t fin = fin_delai(delai);
     for (;;) {
+        uint32_t gen_es = tache_es_generation();
         int n = veille_recolter(e->veille, prets, max);
         if (n) {
             for (int i = 0; i < n; i++) {
@@ -904,7 +991,7 @@ static int32_t sys_epoll_wait(int epfd, uint32_t evenements, int max, int delai)
             }
             return n;
         }
-        int32_t encore = attendre_encore(delai, fin);
+        int32_t encore = attendre_encore(delai, fin, gen_es);
         if (encore <= 0) return encore;
     }
 }
@@ -1019,6 +1106,10 @@ static int32_t sys_mmap2(uint32_t adresse, uint32_t taille, int protection, int 
     } else {
         debut = trouver_trou(p, taille);
         if (!debut) return -ENOMEM;
+    }
+    if (o) {                                   /* se souvenir du fichier (plantages, /proc/self/maps) */
+        struct carte *c = &p->cartes[p->nb_cartes++ % 48];
+        c->debut = debut; c->fin = debut + taille; c->inode = o->fichier.inode; c->decalage = page_fichier * TAILLE_PAGE;
     }
     if (drapeaux & MAP_SHARED) {
         int e = o ? partage_fichier(tache_repertoire(), debut, taille, &o->fichier, page_fichier, protection & PROT_WRITE)
@@ -1218,8 +1309,7 @@ static int32_t sys_bind(int fd, uint32_t adresse, uint32_t longueur) {
         struct fichier_info f;
         if (fs_chercher(nom, &f) == 0) return -EADDRINUSE;
         if ((e = prise_lier(p, nom, n)) < 0) return e;
-        if ((e = fs_creer(nom, 0, &f)) < 0) return e;
-        return 0;
+        return fs_prise_creer(nom, (uint16_t)(0777 & ~tache_processus()->masque_creation));
     }
     return prise_lier(p, nom, n);
 }
@@ -1477,12 +1567,25 @@ static int32_t sys_socketcall(int appel, uint32_t args) {
 
 /* ---------- Divers ---------- */
 
+/* struct user_desc : entry_number, base_addr, limit, drapeaux. Entree -1 : la premiere
+ * libre des 3 (6, 7, 8), comme Linux ; la glibc prend %gs, Wine un autre pour son %fs. */
+static int tls_choisir(uint32_t *d) {
+    if (d[0] == 0xFFFFFFFFu) {
+        int i = tache_tls_libre();
+        if (i < 0) return -ESRCH;
+        d[0] = (uint32_t)(GDT_ENTREE_TLS + i);
+    }
+    if (d[0] < GDT_ENTREE_TLS || d[0] >= GDT_ENTREE_TLS + TLS_ENTREES) return -EINVAL;
+    return (int)(d[0] - GDT_ENTREE_TLS);
+}
+
 static int32_t sys_set_thread_area(uint32_t u_info) {
     if (!memoire_ok(u_info, 16)) return -EFAULT;
-    uint32_t *d = (uint32_t *)u_info;          /* entry_number, base_addr, limit, flags */
-    if (d[0] == 0xFFFFFFFFu) d[0] = GDT_ENTREE_TLS;
-    if (d[0] != GDT_ENTREE_TLS) return -EINVAL;
-    tache_tls_definir(d[1], d[2]);             /* chaque thread a le sien */
+    uint32_t *d = (uint32_t *)u_info;
+    int i = tls_choisir(d);
+    if (i < 0) return i;
+    int vide = !d[1] && !d[2] && (d[3] & 0x28) == 0x28;   /* read_exec_only + seg_not_present : liberer */
+    tache_tls_definir(i, d[1], d[2], !vide);   /* chaque thread a les siens */
     return 0;
 }
 
@@ -1693,22 +1796,34 @@ static int32_t sys_alarm(uint32_t secondes) {
 static int32_t sys_clone_thread(struct registres *r, uint32_t drapeaux, uint32_t pile, uint32_t parent_tid,
                                 uint32_t tls, uint32_t enfant_tid) {
     uint32_t partage = CLONE_VM | CLONE_THREAD | CLONE_SIGHAND | CLONE_FILES;
-    if ((drapeaux & partage) != partage) {     /* CLONE_VM sans thread (vfork partage) */
-        journal_manque_nombre("clone CLONE_VM sans thread, drapeaux", drapeaux);
+    if (!(drapeaux & CLONE_THREAD)) {
+        /* CLONE_VM sans thread : posix_spawn de la glibc (CLONE_VM | CLONE_VFORK).
+         * LexCore copie la memoire au lieu de la partager : l'enfant part sur la pile
+         * donnee et le parent attend son execve. Seule difference : si execve echoue,
+         * le parent ne voit pas l'erreur ecrite par l'enfant, mais un code de sortie 127. */
+        int pid = tache_fork_pile(r, pile, (drapeaux & CLONE_VFORK) != 0);
+        if (pid < 0) return -EAGAIN;
+        if ((drapeaux & CLONE_PARENT_SETTID) && memoire_ok(parent_tid, 4)) *(uint32_t *)parent_tid = (uint32_t)pid;
+        if (drapeaux & CLONE_VFORK) tache_attendre_vfork((uint32_t)pid);
+        return pid;
+    }
+    if ((drapeaux & partage) != partage) {
+        journal_manque_nombre("clone CLONE_VM, partage incomplet, drapeaux", drapeaux);
         return -ENOSYS;
     }
     if ((drapeaux & CLONE_PARENT_SETTID) && !memoire_ok(parent_tid, 4)) return -EFAULT;
     if ((drapeaux & (CLONE_CHILD_SETTID | CLONE_CHILD_CLEARTID)) && !memoire_ok(enfant_tid, 4)) return -EFAULT;
     uint32_t base = 0, limite = 0;
+    int index = -1;
     if (drapeaux & CLONE_SETTLS) {             /* une struct user_desc, comme set_thread_area */
         if (!memoire_ok(tls, 16)) return -EFAULT;
         uint32_t *d = (uint32_t *)tls;
-        if (d[0] == 0xFFFFFFFFu) d[0] = GDT_ENTREE_TLS;
-        if (d[0] != GDT_ENTREE_TLS) return -EINVAL;
+        index = tls_choisir(d);
+        if (index < 0) return index;
         base = d[1];
         limite = d[2];
     }
-    int tid = tache_creer_thread(r, pile, (drapeaux & CLONE_SETTLS) != 0, base, limite,
+    int tid = tache_creer_thread(r, pile, index, base, limite,
                                  (drapeaux & CLONE_PARENT_SETTID) ? parent_tid : 0,
                                  (drapeaux & CLONE_CHILD_SETTID) ? enfant_tid : 0,
                                  (drapeaux & CLONE_CHILD_CLEARTID) ? enfant_tid : 0);
@@ -1842,6 +1957,9 @@ uint32_t appel_systeme(struct registres *r) {
         break;   /* la glibc revient alors a clone */
     case SYS_FUTEX:         res = sys_futex(b, (int)c, d, s, di, r->ebp, 0); break;
     case SYS_FUTEX_TIME64:  res = sys_futex(b, (int)c, d, s, di, r->ebp, 1); break;
+    case SYS_SCHED_SETAFFINITY:                /* un seul processeur : le masque doit le contenir */
+        res = (c < 4 || !memoire_ok(d, 4)) ? -EINVAL : (*(uint8_t *)d & 1) ? 0 : -EINVAL;
+        break;
     case SYS_SCHED_GETAFFINITY:                /* un seul processeur */
         if (c < 4 || !memoire_ok(d, 4)) res = -EINVAL;
         else { *(uint32_t *)d = 1; res = 4; }
@@ -1966,7 +2084,9 @@ uint32_t appel_systeme(struct registres *r) {
         else res = signal_envoyer((int)c, (int)d);
         break;
     case SYS_FSYNC:
-    case SYS_FDATASYNC:     res = descripteur((int)b) ? 0 : -EBADF; break;   /* deja ecrit sur le disque */
+    case SYS_FDATASYNC:     res = !descripteur((int)b) ? -EBADF : disque_vider() < 0 ? -EIO : 0; break;
+    case 36:                disque_vider(); res = 0; break;            /* sync */
+    case 344:               res = !descripteur((int)b) ? -EBADF : disque_vider() < 0 ? -EIO : 0; break;   /* syncfs */
     case SYS_TIME:
         res = (int32_t)temps_unix();
         if (b && memoire_ok(b, 4)) *(uint32_t *)b = (uint32_t)res;
@@ -1981,8 +2101,10 @@ uint32_t appel_systeme(struct registres *r) {
         }
         res = 0;
         break;
-    case SYS_STAT64:
-    case SYS_LSTAT64:       res = sys_stat64(AT_FDCWD, b, c, 0); break;
+    case SYS_STAT64:        res = sys_stat64(AT_FDCWD, b, c, 0); break;
+    case SYS_LSTAT64:       res = sys_stat64(AT_FDCWD, b, c, AT_SYMLINK_NOFOLLOW); break;
+    case SYS_SYMLINK:       res = sys_symlink(b, AT_FDCWD, c); break;
+    case SYS_SYMLINKAT:     res = sys_symlink(b, (int)c, d); break;
     case SYS_FSTATAT64:     res = sys_stat64((int)b, c, d, (int)s); break;
     case SYS_ACCESS:        res = sys_access(AT_FDCWD, b); break;
     case SYS_FACCESSAT:
@@ -2006,9 +2128,9 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_CLOCK_GETTIME64: res = sys_clock_gettime((int)b, c, 1); break;
     case SYS_GETRANDOM:     res = sys_getrandom(b, c); break;
     case SYS_GETCWD:        res = sys_getcwd(b, c); break;
-    case SYS_UGETRLIMIT:                       /* limites : pile 256 Ko, le reste illimite */
+    case SYS_UGETRLIMIT:                       /* limites : pile 256 Ko, FD_MAX fichiers, le reste illimite */
         if (!memoire_ok(c, 8)) { res = -EFAULT; break; }
-        ((uint32_t *)c)[0] = ((uint32_t *)c)[1] = b == 3 ? 256 * 1024 : 0xFFFFFFFFu;
+        ((uint32_t *)c)[0] = ((uint32_t *)c)[1] = b == 3 ? 256 * 1024 : b == 7 ? FD_MAX : 0xFFFFFFFFu;
         res = 0;
         break;
     case SYS_NANOSLEEP:     res = sys_nanosleep(b, c); break;
@@ -2071,6 +2193,29 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_READLINKAT:    res = sys_readlink((int)b, c, d, s); break;
     case SYS_PRCTL:         res = sys_prctl((int)b, c); break;
     case SYS_MSYNC:         res = sys_msync(b, c); break;
+    case SYS_GETRUSAGE:                        /* struct rusage (72 octets) : LexCore ne compte pas encore le temps processeur */
+        if (b != 0 && b != (uint32_t)-1 && b != (uint32_t)-2 && b != 1) { res = -EINVAL; break; }
+        if (!memoire_ok(c, 72)) { res = -EFAULT; break; }
+        mettre_zero((void *)c, 72);
+        res = 0;
+        break;
+    case SYS_SYSINFO: {                        /* struct sysinfo (64 octets) */
+        if (!memoire_ok(b, 64)) { res = -EFAULT; break; }
+        uint32_t *v = (uint32_t *)b;
+        mettre_zero(v, 64);
+        v[0] = horloge_ticks() / 100;          /* uptime en secondes */
+        v[4] = pmm_pages_totales();            /* totalram, en pages (mem_unit = 4096) */
+        v[5] = pmm_pages_libres();             /* freeram */
+        *(uint16_t *)(v + 10) = (uint16_t)tache_nombre();   /* procs */
+        v[13] = TAILLE_PAGE;                   /* mem_unit */
+        res = 0;
+        break;
+    }
+    case SYS_SETXATTR: case SYS_LSETXATTR: case SYS_FSETXATTR:
+    case SYS_GETXATTR: case SYS_LGETXATTR: case SYS_FGETXATTR:
+    case SYS_LISTXATTR: case SYS_LLISTXATTR: case SYS_FLISTXATTR:
+        res = -95;                             /* EOPNOTSUPP : ext2 de LexCore n'a pas d'attributs etendus */
+        break;
     case SYS_SENDFILE:
     case SYS_SENDFILE64:                       /* BusyBox se rabat sur read + write */
     case SYS_STATX:                            /* glibc se rabat sur fstatat64 */
@@ -2083,6 +2228,13 @@ uint32_t appel_systeme(struct registres *r) {
         break;
     }
     r->eax = (uint32_t)res;
+    /* Un verrou lache ou un signal envoye : reveiller tout de suite ceux qui attendent */
+    switch (numero) {                          /* tubes et sockets reveillent eux-memes leurs lecteurs */
+    case 37: case 238: case 270:               /* kill, tkill, tgkill */
+    case 55: case 221:                         /* fcntl, fcntl64 (verrous lâchés) */
+        tache_es_signaler(0);
+        break;
+    }
     journal_appel(numero, b, c, d, res);
     return (uint32_t)r;
 }

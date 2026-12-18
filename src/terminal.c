@@ -80,6 +80,11 @@ void terminal_recevoir(char c) {
         int sig = 0;
         if ((uint8_t)c == reglages.c_cc[VINTR]) sig = SIGINT;
         else if ((uint8_t)c == reglages.c_cc[VQUIT]) sig = SIGQUIT;
+        if ((uint8_t)c == 0x14) {              /* Ctrl+T : etat des taches (comme VSTATUS de BSD) */
+            kputc('\n');
+            tache_lister();
+            return;
+        }
         if (sig) {
             entree_vider();
             edition_lg = 0;
@@ -95,10 +100,11 @@ void terminal_recevoir(char c) {
 static int attendre_touche(char *c, int delai_ms) {
     uint32_t fin = horloge_ticks() + (uint32_t)(delai_ms / 10);
     for (;;) {
+        uint32_t gen_es = tache_es_generation();
         if (entree_essayer(c)) return 1;
         if (signal_interrompt()) return -EINTR;
         if (delai_ms >= 0 && (int32_t)(horloge_ticks() - fin) >= 0) return 0;
-        tache_dormir(10);
+        tache_attendre_es(gen_es, 0, 10);
     }
 }
 

@@ -198,35 +198,39 @@ struct compteur_ev *compteur_creer(uint32_t depart, int semaphore) {
 
 int compteur_lire(struct compteur_ev *c, uint64_t *valeur, int sans_attente) {
     for (;;) {
+        uint32_t gen_es = tache_es_generation();
         uint32_t f = irq_couper();
         if (c->valeur) {
             if (c->semaphore) { *valeur = 1; c->valeur--; }
             else { *valeur = c->valeur; c->valeur = 0; }
             c->departs++;
+            tache_es_signaler(c);
             irq_restaurer(f);
             return 8;
         }
         irq_restaurer(f);
         if (sans_attente) return -EAGAIN;
         if (signal_interrompt()) return -EINTR;
-        tache_dormir(10);
+        tache_attendre_es(gen_es, c, 10);
     }
 }
 
 int compteur_ecrire(struct compteur_ev *c, uint64_t valeur, int sans_attente) {
     if (valeur == 0xFFFFFFFFFFFFFFFFull) return -EINVAL;
     for (;;) {
+        uint32_t gen_es = tache_es_generation();
         uint32_t f = irq_couper();
         if (COMPTEUR_MAX - c->valeur >= valeur) {
             c->valeur += valeur;
             c->arrivees++;
+            tache_es_signaler(c);
             irq_restaurer(f);
             return 8;
         }
         irq_restaurer(f);
         if (sans_attente) return -EAGAIN;
         if (signal_interrompt()) return -EINTR;
-        tache_dormir(10);
+        tache_attendre_es(gen_es, c, 10);
     }
 }
 

@@ -229,18 +229,25 @@ int processus_charger(const char *chemin, char *const argv[], char *const envp[]
         while (argv && argv[nb_arg] && nb_arg < ARGS_MAX) nb_arg++;
         while (envp && envp[nb_env] && nb_env < ARGS_MAX) nb_env++;
 
+        /* Comme Linux, les chaines montent : argv[0] < argv[1] < ... < envp < chemin.
+         * wine-preloader calcule argv[1] - argv[0] pour decaler les arguments. */
         uint32_t ptr_arg[ARGS_MAX], ptr_env[ARGS_MAX];
+        uint32_t lg_chemin = 0; while (chemin[lg_chemin]) lg_chemin++;
+        uint32_t total = lg_chemin + 1;
+        for (uint32_t i = 0; i < nb_arg; i++) { uint32_t n = 0; while (argv[i][n]) n++; total += n + 1; }
+        for (uint32_t i = 0; i < nb_env; i++) { uint32_t n = 0; while (envp[i][n]) n++; total += n + 1; }
+        haut -= total;
+        uint32_t ici = haut;
         for (uint32_t i = 0; i < nb_arg; i++) {
             uint32_t n = 0; while (argv[i][n]) n++;
-            haut -= n + 1; ecrire_dans(rep, haut, argv[i], n + 1); ptr_arg[i] = haut;
+            ecrire_dans(rep, ici, argv[i], n + 1); ptr_arg[i] = ici; ici += n + 1;
         }
         for (uint32_t i = 0; i < nb_env; i++) {
             uint32_t n = 0; while (envp[i][n]) n++;
-            haut -= n + 1; ecrire_dans(rep, haut, envp[i], n + 1); ptr_env[i] = haut;
+            ecrire_dans(rep, ici, envp[i], n + 1); ptr_env[i] = ici; ici += n + 1;
         }
-        uint32_t n = 0; while (chemin[n]) n++;
-        haut -= n + 1; ecrire_dans(rep, haut, chemin, n + 1);
-        uint32_t adr_chemin = haut;
+        ecrire_dans(rep, ici, chemin, lg_chemin + 1);
+        uint32_t adr_chemin = ici;
 
         uint32_t auxv[] = {
             AT_PHDR,   adresse_phdr,
@@ -286,6 +293,17 @@ int processus_charger(const char *chemin, char *const argv[], char *const envp[]
 void processus_reinitialiser_memoire(struct processus_info *proc, const struct chargement *c) {
     proc->brk_debut = proc->brk_actuel = c->brk;
     proc->mmap_bas = c->mmap_bas ? c->mmap_bas : MMAP_HAUT;
+    proc->nb_cartes = 0;
+}
+
+/* Quel fichier est mappe a cette adresse ? (la carte la plus recente gagne) */
+const struct carte *processus_carte(const struct processus_info *p, uint32_t adresse) {
+    uint32_t n = p->nb_cartes < 48 ? p->nb_cartes : 48;
+    for (uint32_t i = 0; i < n; i++) {
+        const struct carte *c = &p->cartes[(p->nb_cartes - 1 - i) % 48];
+        if (adresse >= c->debut && adresse < c->fin) return c;
+    }
+    return 0;
 }
 
 int processus_lancer(const char *chemin, char *const argv[]) {

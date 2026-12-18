@@ -17,7 +17,7 @@
 #include "clavier.h"
 #include "entree.h"
 
-#define LEXCORE_VERSION "0.19"
+#define LEXCORE_VERSION "0.20"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -360,6 +360,7 @@ static void essais_linux(void) {
     verifier(lancer_et_attendre("/bin/peripheriques") == 0, "Linux : /dev/null, /dev/zero, /dev/urandom, /tmp");
     verifier(lancer_et_attendre("/bin/verrous") == 0, "Linux : verrous de fichiers, permissions, /proc/self/exe, statfs");
     verifier(lancer_et_attendre("/bin/minuteries") == 0, "Linux : horloge fine, alarm, setitimer, MAP_FIXED bas");
+    verifier(lancer_et_attendre("/bin/systeme") == 0, "Linux : liens symboliques, socket, posix_spawn, TLS, /proc, /sys");
     verifier(lancer_et_attendre("/bin/attente") == 0, "Linux : poll, select, epoll (EPOLLET), eventfd");
     verifier(lancer_et_attendre("/bin/prises") == 0, "Linux : sockets Unix (connect/accept, SCM_RIGHTS)");
     verifier(lancer_et_attendre("/bin/partage") == 0, "Linux : memoire partagee (MAP_SHARED, fork, fichier, msync)");
@@ -390,6 +391,7 @@ static void tache_horloge(void *arg) {
         txt[4] = (char)('0' + (s / 600) % 6);    txt[5] = (char)('0' + (s / 60) % 10);
         txt[7] = (char)('0' + (s / 10) % 6);     txt[8] = (char)('0' + s % 10);
         console_ecrire_a(70, 0, txt, NOIR, JAUNE);
+        disque_vider();                        /* comme Linux : les ecritures atteignent le disque en quelques secondes */
         tache_dormir(200);
     }
 }

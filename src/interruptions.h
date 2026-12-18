@@ -21,8 +21,9 @@ extern uint32_t (*ordonnanceur)(uint32_t esp);
 
 void gdt_init(void);
 void tss_pile_noyau(uint32_t esp0);
-void gdt_tls(uint32_t base, uint32_t limite_pages);
-#define GDT_ENTREE_TLS 6
+void gdt_tls(int i, uint32_t base, uint32_t limite_pages);
+#define GDT_ENTREE_TLS 6          /* 3 entrees, 6 a 8, comme Linux */
+#define TLS_ENTREES    3
 void idt_init(void);
 void irq_installer(int irq, gestionnaire_irq g);
 

@@ -83,9 +83,11 @@ int disque_init(void) {
 uint32_t disque_secteurs(void) { return secteurs; }
 const char *disque_modele(void) { return modele; }
 
-static void preparer(uint32_t lba, uint8_t cmd) {
+static int sale;                               /* des ecritures pas encore videes du cache du disque */
+
+static void preparer(uint32_t lba, uint32_t nombre, uint8_t cmd) {   /* nombre : 1 a 256 (0 = 256) */
     outb(R_UNITE, (uint8_t)(0xE0 | ((lba >> 24) & 0x0F)));
-    outb(R_NOMBRE, 1);
+    outb(R_NOMBRE, (uint8_t)nombre);
     outb(R_LBA0, (uint8_t)lba);
     outb(R_LBA1, (uint8_t)(lba >> 8));
     outb(R_LBA2, (uint8_t)(lba >> 16));
@@ -97,12 +99,16 @@ int disque_lire(uint32_t lba, uint32_t nombre, void *tampon) {
     uint16_t *p = tampon;
     int res = 0;
     uint32_t f = irq_couper();                 /* un seul acces au disque a la fois */
-    for (uint32_t s = 0; s < nombre && res == 0; s++, p += 256) {
+    for (uint32_t fait = 0; fait < nombre && res == 0; ) {
+        uint32_t lot = nombre - fait > 256 ? 256 : nombre - fait;   /* une commande pour tout le lot */
         if (attendre_libre() < 0) { res = -1; break; }
-        preparer(lba + s, CMD_LIRE);
-        pause_400ns();
-        if (attendre_donnees() < 0) { res = -1; break; }
-        lire_mots(p, 256);
+        preparer(lba + fait, lot, CMD_LIRE);
+        for (uint32_t s = 0; s < lot; s++, p += 256) {
+            pause_400ns();
+            if (attendre_donnees() < 0) { res = -1; break; }
+            lire_mots(p, 256);
+        }
+        fait += lot;
     }
     irq_restaurer(f);
     return res;
@@ -113,16 +119,33 @@ int disque_ecrire(uint32_t lba, uint32_t nombre, const void *tampon) {
     const uint16_t *p = tampon;
     int res = 0;
     uint32_t f = irq_couper();
-    for (uint32_t s = 0; s < nombre && res == 0; s++, p += 256) {
+    for (uint32_t fait = 0; fait < nombre && res == 0; ) {
+        uint32_t lot = nombre - fait > 256 ? 256 : nombre - fait;
         if (attendre_libre() < 0) { res = -1; break; }
-        preparer(lba + s, CMD_ECRIRE);
-        pause_400ns();
-        if (attendre_donnees() < 0) { res = -1; break; }
-        ecrire_mots(p, 256);
+        preparer(lba + fait, lot, CMD_ECRIRE);
+        for (uint32_t s = 0; s < lot; s++, p += 256) {
+            pause_400ns();
+            if (attendre_donnees() < 0) { res = -1; break; }
+            ecrire_mots(p, 256);
+        }
+        fait += lot;
     }
-    if (res == 0) {
-        outb(R_COMMANDE, CMD_VIDER);           /* forcer l'ecriture du cache du disque */
-        res = attendre_libre();
+    if (res == 0) res = attendre_libre();
+    sale = 1;
+    irq_restaurer(f);
+    return res;
+}
+
+/* Vider le cache du disque (FLUSH CACHE) : comme Linux, seulement pour sync/fsync
+ * et toutes les quelques secondes, pas apres chaque secteur (tres lent). */
+int disque_vider(void) {
+    if (!present) return -1;
+    uint32_t f = irq_couper();
+    int res = 0;
+    if (sale) {
+        if (attendre_libre() < 0) res = -1;
+        else { outb(R_COMMANDE, CMD_VIDER); res = attendre_libre(); }
+        if (res == 0) sale = 0;
     }
     irq_restaurer(f);
     return res;

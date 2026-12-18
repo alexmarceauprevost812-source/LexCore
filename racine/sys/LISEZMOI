@@ -1,0 +1,3 @@
+Ces fichiers imitent /sys de Linux pour la partie que lisent glibc et Wine
+(nombre de processeurs, topologie). LexCore n'utilise qu'un processeur :
+ces valeurs sont constantes, donc de simples fichiers suffisent.

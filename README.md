@@ -1,6 +1,10 @@
 # LexCore
 
+<p align="center"><img src="docs/logo.webp" alt="Logo de LexCore : le manchot Tux et un document .exe" width="320"></p>
+
 > Projet signé **Alex Marceau Prevost**, construit avec **Claude**.
+>
+> Le logo reprend Tux, le manchot de Linux, dessiné par Larry Ewing (lewing@isc.tamu.edu) avec The GIMP. Il ne contient aucune marque de Microsoft.
 
 **Le cœur de LexOS** : un noyau écrit à partir de zéro, en C et en assembleur x86.
 
@@ -33,7 +37,31 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.19 (Wine démarre sur LexCore)
+## État actuel : v0.20 (wineboot : Wine prépare son « C: »)
+
+**`wine wineboot -i` tourne sur LexCore** : `wineserver`, `services.exe`, `explorer.exe`, `winedevice.exe` et `rundll32.exe` démarrent, et le dossier de Wine (`drive_c`, `dosdevices`, le registre) se remplit. Pour y arriver, LexCore a appris :
+- **les arguments et l'environnement rangés comme sous Linux** (en ordre croissant sur la pile) : `wine-preloader` calcule leur taille par différence d'adresses ;
+- **`clone` façon `vfork`** (`CLONE_VM | CLONE_VFORK`), utilisé par `posix_spawn` de glibc ;
+- **trois segments TLS** par thread (`set_thread_area(-1)`) : glibc et Wine en veulent chacun un ;
+- **les liens symboliques** sur ext2 (`symlink`, `readlink`, `lstat`, suivis dans les chemins, 40 sauts au plus) : `dosdevices/c:` en est un ;
+- **les sockets nommées** sont de vraies sockets sur le disque (`ls -l` montre `s`) ;
+- **1024 descripteurs** par processus, comme `ulimit -n` sous Linux ;
+- **un fichier effacé mais encore ouvert garde ses données** jusqu'à la dernière fermeture (`wineserver` le fait pour ses fichiers temporaires) ; `stat` rend le vrai nombre de liens ;
+- **`/proc/meminfo`, `/proc/stat`** (fabriqués par le noyau à la lecture) et **`/sys/devices/system/cpu`** (un processeur) : Wine y lit la mémoire et le processeur à annoncer aux programmes Windows. `free` et `nproc` marchent aussi ;
+- **`sysinfo`, `getrusage`, `sched_setaffinity`, `sync`, `syncfs`**, et `fsync` vide vraiment le cache du disque.
+
+**LexCore va plus vite** (mesuré avec `Ctrl+T`, qui montre maintenant le temps et les attentes de chaque programme) :
+- les attentes (tubes, sockets, `poll`, `epoll`, `waitpid`, clavier) sont **réveillées tout de suite** par celui qui écrit ou ferme, au lieu d'attendre le prochain tic de 10 ms ;
+- le **cache des blocs passe de 1 à 16 Mo**, le pilote lit et écrit **plusieurs secteurs par commande**, et il ne vide plus le cache du disque après chaque secteur (seulement pour `sync`/`fsync` et toutes les 2 secondes, comme Linux). Le temps passé dans le pilote de disque a chuté de 36,6 s à 10,8 s sur le même essai.
+
+Sans affichage, Wine utilise son **pilote d'affichage vide** : le registre de départ `/etc/wine/user.reg` (`"Graphics"="null"`) est à copier dans le dossier de Wine avant `wineboot`.
+
+Limites honnêtes :
+- sous QEMU, `wineboot -i` reste **très lent** (plusieurs minutes) : il écrit tout le registre de Windows à travers des milliers d'échanges avec `wineserver` ;
+- les sockets réseau (`AF_INET`) ne sont pas encore là ; Wine s'en passe pour l'instant ;
+- `Ctrl+T` compte le temps du noyau avec les programmes (les appels système tournent interruptions coupées).
+
+### v0.19 : Wine démarre sur LexCore
 
 **Les premiers programmes de Wine tournent sur LexCore.** Wine 10.0, compilé par nous en 32 bits sans X11 (voir [`wine/LISEZMOI.md`](wine/LISEZMOI.md)), est copié sur le disque dans `/opt/wine` :
 
@@ -238,7 +266,7 @@ code=130
 ## Construire et lancer
 
 Il faut Linux ou WSL (Debian) avec `gcc`, `gcc-multilib` (glibc 32 bits), `make`, `qemu-system-i386` et `mke2fs` (e2fsprogs), `curl` et `dpkg-deb` (pour récupérer BusyBox).
-Le contenu du dossier `racine/` est copié sur le disque virtuel `build/disque.img`.
+Le contenu du dossier `racine/` est copié sur le disque virtuel `build/disque.img`. Sous WSL, la copie de travail se fait dans `~/.cache/lexcore/racine` (système de fichiers Linux) : l'antivirus de Windows retirait parfois un `.exe` de Wine copié sur `C:`.
 
 ```sh
 make        # construit build/lexcore.bin
@@ -265,7 +293,9 @@ Depuis Windows (PowerShell) :
    - étape 0 ✅ vision au clair ;
    - étape 1 ✅ premier `.exe` natif (chargeur PE, kernel32 minimal : 4 fonctions) ;
    - étape 2 : un côté Linux assez fort pour Wine — a. bibliothèques dynamiques ✅ ; b. threads (`clone`, `futex`, TLS) ✅ ; c. mémoire partagée ✅, journal `trace` ✅, sockets Unix avec `SCM_RIGHTS` ✅, `poll`/`select`/`epoll`/`eventfd` ✅, minuteries et `MAP_FIXED` bas ✅ ; d. ce que Wine demande : verrous, permissions, `/proc/self/exe` ✅, `wine --version` et `wineserver` ✅ ;
-   - étape 3 : Wine en mode console, branché au Portail ;
+   - étape 3 : Wine en mode console, branché au Portail — `wineboot -i` tourne ✅ (lent) ; à venir : `bonjour.exe` et `cmd /c echo` par Wine, puis le Portail ;
+   - étape 3b, blindage : que les deux mondes ne puissent pas se nuire. Limites par processus (mémoire, processeur, fichiers ouverts) que LexCore fait respecter ; permissions de fichiers appliquées et un utilisateur à part pour Wine ; un Portail qui refuse proprement tout fichier douteux (ELF ou `.exe` tronqué, invalide, piégé), avec un essai pour chaque cas ;
    - étape 4 : graphisme (framebuffer, serveur d'affichage), le Bloc-notes de Wine ;
+   - étape 4b, vrai PC : démarrer LexCore depuis une **clé USB**, sans toucher au disque de l'ordinateur. Il faut le démarrage UEFI (GRUB), un pilote de disque moderne (AHCI, puis NVMe) et le clavier USB. Une partition sur le disque, seulement quand tout marche sur la clé ;
    - étape 5 : vers les jeux (64 bits, souris, son, réseau, Vulkan, DXVK), à discuter avant de commencer.
 8. ⬜ Habillage LexOS-pro

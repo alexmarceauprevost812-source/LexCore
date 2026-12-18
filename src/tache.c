@@ -28,13 +28,18 @@ struct tache {
     uint32_t reveil;           /* tic d'horloge ou se reveiller */
     uint32_t parent;           /* processus (tgid) qui l'a cree */
     uint32_t tgid;             /* processus auquel appartient ce thread (= id pour le premier) */
-    uint32_t tls_base, tls_limite;   /* segment %gs de CE thread (set_thread_area, CLONE_SETTLS) */
+    struct { uint32_t base, limite, utilise; } tls[TLS_ENTREES];   /* segments de CE thread (set_thread_area) */
     uint32_t effacer_tid;      /* CLONE_CHILD_CLEARTID / set_tid_address : 0 ici a la fin + futex */
     uint32_t dernier_appel;    /* numero de l'appel systeme en cours (SA_RESTART) */
     int doit_mourir;           /* exit_group d'un autre thread : partir au retour vers le programme */
     int futex_attente;         /* endormie dans futex(FUTEX_WAIT) */
+    int attend_es;             /* endormie en attendant une entree/sortie (tube, socket, poll...) */
+    const void *attend_cle;    /* l'objet attendu (tube, canal...) ; 0 = n'importe lequel (poll, epoll) */
+    uint32_t nb_appels;        /* appels systeme faits (Ctrl+T : qui travaille ?) */
+    uint32_t tics_prog, tics_noyau;   /* temps passe dans son code / dans le noyau, en tics de 10 ms */
     uint32_t futex_phys, futex_bitset;
     struct masque_thread masque;  /* signaux bloques par CE thread */
+    int vfork;                 /* enfant de vfork : le parent attend son execve ou sa fin */
     struct tache *suivante;    /* liste circulaire */
 };
 
@@ -98,7 +103,8 @@ static uint32_t ordonnancer(uint32_t esp) {
 
     pages_activer(courante->repertoire);       /* changer d'espace memoire si besoin */
     if (courante->pile) tss_pile_noyau((uint32_t)courante->pile + TAILLE_PILE);
-    if (courante->proc) gdt_tls(courante->tls_base, courante->tls_limite);
+    if (courante->proc)
+        for (int i = 0; i < TLS_ENTREES; i++) gdt_tls(i, courante->tls[i].base, courante->tls[i].limite);
     return courante->esp;
 }
 
@@ -141,7 +147,8 @@ static struct tache *nouvelle(const char *nom, uint32_t *rep, int utilisateur) {
     t->reveil = 0;
     t->parent = courante ? courante->tgid : 0;
     t->tgid = 0;
-    t->tls_base = t->tls_limite = t->effacer_tid = t->dernier_appel = 0;
+    t->effacer_tid = t->dernier_appel = t->nb_appels = t->tics_prog = t->tics_noyau = 0;
+    for (int i = 0; i < TLS_ENTREES; i++) t->tls[i].base = t->tls[i].limite = t->tls[i].utilise = 0;
     t->doit_mourir = t->futex_attente = 0;
     t->futex_phys = t->futex_bitset = 0;
     zero(&t->masque, sizeof t->masque);
@@ -223,7 +230,8 @@ void tache_init(void) {
     t->id = prochain_id++;
     t->tgid = t->id;
     zero(&t->masque, sizeof t->masque);
-    t->tls_base = t->tls_limite = t->effacer_tid = t->dernier_appel = 0;
+    t->effacer_tid = t->dernier_appel = t->nb_appels = t->tics_prog = t->tics_noyau = 0;
+    for (int i = 0; i < TLS_ENTREES; i++) t->tls[i].base = t->tls[i].limite = t->tls[i].utilise = 0;
     t->doit_mourir = t->futex_attente = 0;
     t->etat = PRETE;
     t->pile = 0;
@@ -248,10 +256,53 @@ void tache_init(void) {
 
 void tache_ceder(void) { __asm__ volatile ("int $0x30" : : : "memory"); }
 
+/* Attente d'entree/sortie : on dort au plus ms, mais tache_es_signaler nous reveille
+ * des qu'un tube, une socket ou un fichier change. Le programme revérifie alors. */
+static uint32_t es_generation;
+uint32_t tache_es_generation(void) { return es_generation; }
+
+/* Statistiques d'attente par appel systeme (Ctrl+T) : reveillee a temps, ou au bout du delai ? */
+#define STAT_APPELS 400
+static uint32_t stat_reveils[STAT_APPELS], stat_delais[STAT_APPELS], stat_dodos[STAT_APPELS];
+static void stat_noter(uint32_t *tableau) {
+    uint32_t a = courante->utilisateur ? courante->dernier_appel : 0;
+    if (a < STAT_APPELS) tableau[a]++;
+}
+
+void tache_attendre_es(uint32_t generation, const void *cle, uint32_t ms) {
+    uint32_t f = irq_couper();
+    if (generation != es_generation) { irq_restaurer(f); return; }   /* deja change : on revérifie */
+    courante->attend_es = 1;
+    courante->attend_cle = cle;
+    courante->reveil = horloge_ticks() + (ms + 9) / 10;
+    courante->etat = ENDORMIE;
+    tache_ceder();
+    stat_noter(courante->attend_es ? stat_delais : stat_reveils);
+    courante->attend_es = 0;
+    irq_restaurer(f);
+}
+
+/* Reveiller ceux qui attendent cet objet, et ceux qui attendent n'importe quoi (poll, epoll).
+ * cle = 0 : tout le monde (fin d'un processus, signal...). */
+void tache_es_signaler(const void *cle) {
+    uint32_t f = irq_couper();
+    es_generation++;
+    struct tache *t = courante;
+    do {
+        if (t->attend_es && t->etat == ENDORMIE && (!cle || !t->attend_cle || t->attend_cle == cle)) {
+            t->etat = PRETE;
+            t->attend_es = 0;
+        }
+        t = t->suivante;
+    } while (t != courante);
+    irq_restaurer(f);
+}
+
 void tache_dormir(uint32_t ms) {
     uint32_t f = irq_couper();
     courante->reveil = horloge_ticks() + (ms + 9) / 10;
     courante->etat = ENDORMIE;
+    stat_noter(stat_dodos);
     tache_ceder();
     irq_restaurer(f);
 }
@@ -268,6 +319,7 @@ static struct tache *trouver(uint32_t id) {
 /* Le thread en cours s'arrete. Le dernier thread d'un processus ferme ses
  * fichiers et laisse son code de sortie a son parent. (interruptions coupees) */
 static void finir_thread(int code) {
+    tache_es_signaler(0);                       /* waitpid, pthread_join, tubes fermes : reverifier */
     courante->etat = TERMINEE;
     struct processus_info *p = courante->proc;
     if (p) {
@@ -339,6 +391,7 @@ int tache_doit_mourir(void) { return courante->doit_mourir; }
  * termine, 0 si aucun n'est fini (sans_attente), ou -10 (ECHILD) sans enfant. */
 int tache_attendre_enfant(int pid, int *code, int sans_attente) {
     for (;;) {
+        uint32_t gen_es = tache_es_generation();
         uint32_t f = irq_couper();
         for (struct zombie **z = &zombies; *z; z = &(*z)->suivant) {
             struct zombie *x = *z;
@@ -362,7 +415,7 @@ int tache_attendre_enfant(int pid, int *code, int sans_attente) {
         if (!enfants) return -10;
         if (sans_attente) return 0;
         if (signal_interrompt()) return -4;      /* EINTR */
-        tache_dormir(10);
+        tache_attendre_es(gen_es, 0, 10);
     }
 }
 
@@ -383,13 +436,18 @@ void tache_nommer(const char *nom) {
 }
 struct masque_thread *tache_masque(void) { return &courante->masque; }
 void     tache_effacer_tid(uint32_t adresse) { courante->effacer_tid = adresse; }
-void     tache_tls_definir(uint32_t base, uint32_t limite) {
-    courante->tls_base = base;
-    courante->tls_limite = limite;
-    gdt_tls(base, limite);
+void     tache_tls_definir(int i, uint32_t base, uint32_t limite, int utilise) {
+    courante->tls[i].base = utilise ? base : 0;
+    courante->tls[i].limite = utilise ? limite : 0;
+    courante->tls[i].utilise = (uint32_t)utilise;
+    gdt_tls(i, courante->tls[i].base, courante->tls[i].limite);
+}
+int      tache_tls_libre(void) {
+    for (int i = 0; i < TLS_ENTREES; i++) if (!courante->tls[i].utilise) return i;
+    return -1;
 }
 uint32_t tache_dernier_appel(void) { return courante->dernier_appel; }
-void     tache_noter_appel(uint32_t numero) { courante->dernier_appel = numero; }
+void     tache_noter_appel(uint32_t numero) { courante->dernier_appel = numero; courante->nb_appels++; }
 uint32_t tache_nombre(void) { return nombre; }
 int      tache_dernier_code(void) { return dernier_code; }
 uint32_t *tache_repertoire(void) { return courante->repertoire; }
@@ -410,7 +468,11 @@ int tache_existe(uint32_t id) {
 void tache_attendre(uint32_t id) {
     int code = 0;
     if (tache_attendre_enfant((int)id, &code, 0) > 0) dernier_code = code;
-    else while (tache_existe(id)) tache_dormir(10);
+    else for (;;) {
+        uint32_t gen_es = tache_es_generation();
+        if (!tache_existe(id)) break;
+        tache_attendre_es(gen_es, 0, 10);
+    }
 }
 
 uint32_t tache_parent(void) { return courante->parent; }
@@ -467,8 +529,24 @@ uint32_t *tache_repertoire_de(uint32_t id) {
 /* Chaque tic d'horloge (interruption) : ITIMER_REAL de tous les processus,
  * ITIMER_VIRTUAL (temps passe dans le programme) et ITIMER_PROF (programme + noyau)
  * de celui qui tourne. */
+/* Temps processeur, en tics de 10 ms : pour /proc/stat */
+static uint32_t tics_utilisateur, tics_noyau, tics_inactifs;
+#define ECHANTILLONS 8192                      /* 512 Ko de code noyau */
+static uint16_t echantillons[ECHANTILLONS];
+void tache_temps_processeur(uint32_t *utilisateur, uint32_t *noyau, uint32_t *inactif) {
+    *utilisateur = tics_utilisateur; *noyau = tics_noyau; *inactif = tics_inactifs;
+}
+
 void tache_tic(struct registres *r) {
     if (!courante) return;
+    if (courante == inactive) tics_inactifs++;
+    else if ((r->cs & 3) == 3) { tics_utilisateur++; courante->tics_prog++; }
+    else {
+        tics_noyau++;
+        courante->tics_noyau++;
+        uint32_t case_ = (r->eip - 0xC0100000u) >> 6;   /* ou travaille le noyau, par tranches de 64 octets */
+        if (case_ < ECHANTILLONS) echantillons[case_]++;
+    }
     uint32_t maintenant = horloge_ticks();
     struct tache *t = courante;
     for (uint32_t i = 0; i < nombre; i++, t = t->suivante) {
@@ -493,6 +571,33 @@ void tache_tic(struct registres *r) {
 
 /* fork : copie complete du processus en cours (memoire, fichiers, FPU) ;
  * l'enfant reprend au meme endroit avec eax = 0. */
+/* vfork / posix_spawn : le parent dort tant que l'enfant n'a ni execve ni fini */
+void tache_attendre_vfork(uint32_t id) {
+    for (;;) {
+        uint32_t gen_es = tache_es_generation();
+        uint32_t f = irq_couper();
+        struct tache *t = trouver(id);
+        int encore = t && t->etat != TERMINEE && t->vfork;
+        irq_restaurer(f);
+        if (!encore) return;
+        tache_attendre_es(gen_es, 0, 10);
+    }
+}
+
+int tache_fork_pile(struct registres *r, uint32_t pile, int vfork) {
+    int id = tache_fork(r);
+    if (id < 0) return id;
+    uint32_t f = irq_couper();
+    struct tache *t = trouver((uint32_t)id);
+    if (t) {
+        struct registres *e = (struct registres *)t->esp;
+        if (pile) e->esp_utilisateur = pile;   /* clone : l'enfant part sur la pile donnee */
+        t->vfork = vfork;
+    }
+    irq_restaurer(f);
+    return id;
+}
+
 int tache_fork(struct registres *r) {
     if (!courante->proc) return -1;
     uint32_t *rep = pages_copier_espace(courante->repertoire);
@@ -512,8 +617,7 @@ int tache_fork(struct registres *r) {
     for (int i = 0; i < 3; i++) proc->minuteries[i].valeur = proc->minuteries[i].intervalle = 0;   /* pas heritees */
     descripteurs_dupliquer(proc);              /* l'enfant partage les fichiers et tubes ouverts */
     t->proc = proc;
-    t->tls_base = courante->tls_base;
-    t->tls_limite = courante->tls_limite;
+    for (int i = 0; i < TLS_ENTREES; i++) t->tls[i] = courante->tls[i];
     t->masque = courante->masque;              /* l'enfant herite du masque du thread qui fork */
     t->masque.suspendu = 0;
     t->fpu = fpu;
@@ -531,6 +635,8 @@ int tache_fork(struct registres *r) {
  * mais tout le reste est remplace par le nouveau programme. */
 void tache_remplacer(const char *nom, struct chargement *c, struct registres *r) {
     uint32_t *ancien = courante->repertoire;
+    courante->vfork = 0;                       /* le parent de vfork peut repartir */
+    tache_es_signaler(0);
     courante->repertoire = c->repertoire;
     pages_activer(c->repertoire);
     pages_detruire_espace(ancien);
@@ -538,8 +644,11 @@ void tache_remplacer(const char *nom, struct chargement *c, struct registres *r)
     descripteurs_fermer(courante->proc, 1);    /* ceux marques FD_CLOEXEC */
     signaux_execve(&courante->proc->signaux);
     processus_reinitialiser_memoire(courante->proc, c);
-    courante->tls_base = courante->tls_limite = courante->effacer_tid = 0;
-    gdt_tls(0, 0);
+    courante->effacer_tid = 0;
+    for (int i = 0; i < TLS_ENTREES; i++) {
+        courante->tls[i].base = courante->tls[i].limite = courante->tls[i].utilise = 0;
+        gdt_tls(i, 0, 0);
+    }
     if (courante->fpu) {
         for (int i = 0; i < 512; i++) courante->fpu[i] = fpu_propre[i];
         __asm__ volatile ("fxrstor (%0)" : : "r"(courante->fpu) : "memory");
@@ -557,18 +666,34 @@ void tache_lister(void) {
     uint32_t f = irq_couper();
     struct tache *t = courante;
     do {
-        kprintf("  #%u %s (%s%s)%s\n", t->id, t->nom, noms_etats[t->etat],
-                !t->utilisateur ? "" : t->proc && t->proc->monde ? ", programme Windows" : ", programme Linux",
-                t == courante ? " <- en cours" : "");
+        kprintf("  #%u %s (%s%s)", t->id, t->nom, noms_etats[t->etat],
+                !t->utilisateur ? "" : t->proc && t->proc->monde ? ", programme Windows" : ", programme Linux");
+        if (t->utilisateur && t->tgid != t->id) kprintf(" thread de %u", t->tgid);
+        if (t->utilisateur && t != courante) kprintf(" appel %u", t->dernier_appel);   /* ou il attend */
+        if (t->utilisateur) kprintf(", %u appels, %u0 ms prog, %u0 ms noyau", t->nb_appels, t->tics_prog, t->tics_noyau);
+        if (t->futex_attente) kprintf(" futex");
+        kprintf("%s\n", t == courante ? " <- en cours" : "");
         t = t->suivante;
     } while (t != courante);
+    kprintf("  temps : %u0 ms programmes, %u0 ms noyau, %u0 ms inactif\n", tics_utilisateur, tics_noyau, tics_inactifs);
+    for (int rang = 0; rang < 12; rang++) {    /* les endroits les plus chauds du noyau */
+        uint32_t meilleur = 0;
+        for (uint32_t i = 1; i < ECHANTILLONS; i++) if (echantillons[i] > echantillons[meilleur]) meilleur = i;
+        if (!echantillons[meilleur]) break;
+        kprintf("  chaud %x : %u tics\n", 0xC0100000u + (meilleur << 6), echantillons[meilleur]);
+        echantillons[meilleur] = 0;
+    }
+    for (uint32_t a = 0; a < STAT_APPELS; a++)
+        if (stat_reveils[a] || stat_delais[a] || stat_dodos[a])
+            kprintf("  attentes appel %u : %u reveils, %u fins de delai, %u sommeils\n",
+                    a, stat_reveils[a], stat_delais[a], stat_dodos[a]);
     irq_restaurer(f);
 }
 
 /* ---------- Threads (clone avec CLONE_VM | CLONE_THREAD) ----------
  * Le nouveau thread partage la memoire, les fichiers et les signaux du
  * processus ; il a sa propre pile, ses registres et son TLS (%gs). */
-int tache_creer_thread(struct registres *r, uint32_t pile, int avec_tls, uint32_t tls_base,
+int tache_creer_thread(struct registres *r, uint32_t pile, int tls_index, uint32_t tls_base,
                        uint32_t tls_limite, uint32_t parent_tid, uint32_t enfant_tid, uint32_t effacer) {
     struct processus_info *p = courante->proc;
     if (!p || p->en_sortie) return -1;
@@ -584,8 +709,12 @@ int tache_creer_thread(struct registres *r, uint32_t pile, int avec_tls, uint32_
     t->parent = courante->parent;
     t->fpu = fpu;
     if (fpu) __asm__ volatile ("fxsave (%0)" : : "r"(fpu) : "memory");
-    t->tls_base = avec_tls ? tls_base : courante->tls_base;
-    t->tls_limite = avec_tls ? tls_limite : courante->tls_limite;
+    for (int i = 0; i < TLS_ENTREES; i++) t->tls[i] = courante->tls[i];   /* herites, comme Linux */
+    if (tls_index >= 0) {                      /* CLONE_SETTLS : celui-la est neuf */
+        t->tls[tls_index].base = tls_base;
+        t->tls[tls_index].limite = tls_limite;
+        t->tls[tls_index].utilise = 1;
+    }
     t->effacer_tid = effacer;
     t->masque = courante->masque;              /* le nouveau thread herite du masque de son createur */
     t->masque.suspendu = 0;
@@ -624,6 +753,7 @@ int tache_futex_attendre(uint32_t adresse, uint32_t attendu, uint32_t ms, uint32
     courante->etat = ENDORMIE;
     tache_ceder();
     int reveillee = !courante->futex_attente;
+    stat_noter(reveillee ? stat_reveils : stat_delais);
     courante->futex_attente = 0;
     irq_restaurer(f);
     if (reveillee && !courante->doit_mourir) return 0;

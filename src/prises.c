@@ -120,6 +120,7 @@ static void fermer_bout(struct canal *c, int lecteur) {
     struct morceau *a_jeter = 0;
     uint32_t f = irq_couper();
     if (lecteur) c->departs++; else c->arrivees++;   /* l'autre bout le voit */
+    tache_es_signaler(c);
     if (lecteur) {
         c->lecteur = 0;
         a_jeter = c->tete;                 /* plus personne ne les lira */
@@ -221,6 +222,7 @@ int prise_connecter(struct prise *p, const char *nom, uint32_t longueur, int san
     struct prise *serveur = nouvelle_prise(p->type);
     if (!serveur || relier(p, serveur) < 0) { kfree(serveur); p->etat = NEUVE; return -ENOMEM; }
     for (;;) {
+        uint32_t gen_es = tache_es_generation();
         uint32_t f = irq_couper();
         struct prise *ecoute = 0;
         for (struct prise *x = nommees; x; x = x->suivante_nommee)
@@ -241,19 +243,21 @@ int prise_connecter(struct prise *p, const char *nom, uint32_t longueur, int san
             p->pid_pair = ecoute->pid;
             ecoute->file[ecoute->n_file++] = serveur;
             ecoute->evenements++;
+            tache_es_signaler(ecoute);
             irq_restaurer(f);
             return 0;
         }
         irq_restaurer(f);
         if (sans_attente) { abandonner(p, serveur); return -EAGAIN; }
         if (signal_interrompt()) { abandonner(p, serveur); return -EINTR; }
-        tache_dormir(10);
+        tache_attendre_es(gen_es, 0, 10);
     }
 }
 
 int prise_accepter(struct prise *p, int drapeaux, struct objet **nouvelle, int sans_attente) {
     if (p->etat != ECOUTE) return -EINVAL;
     for (;;) {
+        uint32_t gen_es = tache_es_generation();
         uint32_t f = irq_couper();
         if (p->n_file) {
             struct prise *s = p->file[0];
@@ -268,7 +272,7 @@ int prise_accepter(struct prise *p, int drapeaux, struct objet **nouvelle, int s
         irq_restaurer(f);
         if (sans_attente) return -EAGAIN;
         if (signal_interrompt()) return -EINTR;
-        tache_dormir(10);
+        tache_attendre_es(gen_es, p, 10);
     }
 }
 
@@ -283,6 +287,7 @@ int prise_envoyer(struct prise *p, const uint8_t *src, uint32_t taille,
     uint32_t envoye = 0;
     int fds_partis = 0;
     do {
+        uint32_t gen_es = tache_es_generation();
         uint32_t f = irq_couper();
         if (!c->lecteur || !c->ecrivain) { irq_restaurer(f); return envoye ? (int)envoye : -EPIPE; }
         uint32_t place = CANAL_MAX > c->octets ? CANAL_MAX - c->octets : 0;
@@ -293,7 +298,7 @@ int prise_envoyer(struct prise *p, const uint8_t *src, uint32_t taille,
         if (!possible) {
             if (sans_attente) return envoye ? (int)envoye : -EAGAIN;
             if (signal_interrompt()) return envoye ? (int)envoye : -EINTR;
-            tache_dormir(10);
+            tache_attendre_es(gen_es, c, 10);
             continue;
         }
         struct morceau *m = kmalloc(sizeof *m + n);
@@ -313,6 +318,7 @@ int prise_envoyer(struct prise *p, const uint8_t *src, uint32_t taille,
         c->queue = m;
         c->octets += n;
         c->arrivees++;
+        tache_es_signaler(c);
         irq_restaurer(f);
         envoye += n;
     } while (envoye < taille);
@@ -327,6 +333,7 @@ int prise_recevoir(struct prise *p, uint8_t *dest, uint32_t taille, struct objet
     struct canal *c = p->entree;
     uint32_t recu = 0;
     for (;;) {
+        uint32_t gen_es = tache_es_generation();
         uint32_t f = irq_couper();
         if (c->tete && (recu == 0 || c->tete->nfds == 0)) {
             if (garde_messages(p)) {           /* un message entier, le reste est perdu */
@@ -341,6 +348,7 @@ int prise_recevoir(struct prise *p, uint8_t *dest, uint32_t taille, struct objet
                     if (!c->tete) c->queue = 0;
                     c->octets -= m->taille;
                     c->departs++;
+                    tache_es_signaler(c);
                     kfree(m);
                 }
                 irq_restaurer(f);
@@ -365,6 +373,7 @@ int prise_recevoir(struct prise *p, uint8_t *dest, uint32_t taille, struct objet
                     m->lu = pos;
                     c->octets -= n;
                     c->departs++;
+                    tache_es_signaler(c);
                     if (m->lu == m->taille) {
                         c->tete = m->suivant;
                         if (!c->tete) c->queue = 0;
@@ -388,7 +397,7 @@ int prise_recevoir(struct prise *p, uint8_t *dest, uint32_t taille, struct objet
         if (recu && !tout_attendre) return (int)recu;
         if (sans_attente) return recu ? (int)recu : -EAGAIN;
         if (signal_interrompt()) return recu ? (int)recu : -EINTR;
-        tache_dormir(10);
+        tache_attendre_es(gen_es, c, 10);
     }
 }
 

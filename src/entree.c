@@ -16,6 +16,7 @@ void entree_ajouter(char c) {
     if (suivant == queue) return;              /* plein : on perd la touche */
     tampon[tete] = c;
     tete = suivant;
+    tache_es_signaler(0);                       /* une touche : reveiller qui lit le clavier */
 }
 
 int entree_essayer(char *c) {
@@ -36,7 +37,11 @@ void entree_vider(void) {
 }
 
 char entree_lire(void) {
-    while (tete == queue) tache_dormir(10);
+    for (;;) {
+        uint32_t gen_es = tache_es_generation();
+        if (tete != queue) break;
+        tache_attendre_es(gen_es, 0, 10);
+    }
     char c = tampon[queue];
     queue = (queue + 1) % TAILLE;
     return c;

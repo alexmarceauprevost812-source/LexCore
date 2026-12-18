@@ -11,6 +11,9 @@ OBJ   := $(patsubst src/%,build/%.o,$(SRC_C) $(SRC_S))
 
 NOYAU  := build/lexcore.bin
 DISQUE := build/disque.img
+# Copie de travail du contenu du disque. Sous WSL, on la met dans le systeme de fichiers
+# Linux : l'antivirus de Windows retire parfois des .exe de Wine (taskmgr.exe) copies sur C:.
+RACINE ?= $(if $(WSL_DISTRO_NAME),$(HOME)/.cache/lexcore/racine,build/racine)
 QEMU   := qemu-system-i386 -m 256 -kernel $(NOYAU) \
           -drive file=$(DISQUE),format=raw,if=ide,index=0
 
@@ -47,7 +50,7 @@ build/linux/dynamique: linux/dynamique.c
 	$(CC) -m32 -O2 $< -o $@ -lm
 	strip $@
 
-LIBS_I386 := ld-linux.so.2 libc.so.6 libm.so.6
+LIBS_I386 := ld-linux.so.2 libc.so.6 libm.so.6 libgcc_s.so.1
 
 # Wine minimal (32 bits, sans X11), compile a part depuis les sources officielles
 # signees de WineHQ (licence LGPL) : voir wine/LISEZMOI.md. S'il n'est pas la, le
@@ -96,23 +99,23 @@ build/windows/%.exe: windows/%.c $(if $(findstring externe/,$(MINGW_CC)),$(MINGW
 
 $(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
 	@mkdir -p build
-	rm -rf build/racine && cp -r racine build/racine
-	mkdir -p build/racine/bin && cp $(PROGS) $(LINUX) build/racine/bin/
-	cp $(BUSYBOX) build/racine/bin/busybox
-	cp $(WINDOWS) build/racine/bin/
-	mkdir -p build/racine/lib build/racine/lib32
-	for l in $(LIBS_I386); do cp -L $$($(CC) -m32 -print-file-name=$$l) build/racine/lib32/$$l; done
-	cp build/racine/lib32/ld-linux.so.2 build/racine/lib/ld-linux.so.2
+	rm -rf $(RACINE) && mkdir -p $(dir $(RACINE)) && cp -r racine $(RACINE)
+	mkdir -p $(RACINE)/bin && cp $(PROGS) $(LINUX) $(RACINE)/bin/
+	cp $(BUSYBOX) $(RACINE)/bin/busybox
+	cp $(WINDOWS) $(RACINE)/bin/
+	mkdir -p $(RACINE)/lib $(RACINE)/lib32
+	for l in $(LIBS_I386); do cp -L $$($(CC) -m32 -print-file-name=$$l) $(RACINE)/lib32/$$l; done
+	cp $(RACINE)/lib32/ld-linux.so.2 $(RACINE)/lib/ld-linux.so.2
 	for outil in $$($(BUSYBOX) --list); do \
-	  [ -e build/racine/bin/$$outil ] || ln build/racine/bin/busybox build/racine/bin/$$outil; done
-	mkdir -p build/racine/essais && seq 1 10000 > build/racine/essais/grand.txt
-	mkdir -p build/racine/tmp build/racine/dev/shm && chmod 1777 build/racine/tmp build/racine/dev/shm
-	touch build/racine/dev/null build/racine/dev/zero build/racine/dev/random build/racine/dev/urandom
-	if [ -d "$(WINE_INSTALLE)" ]; then mkdir -p build/racine/opt && cp -a "$(WINE_INSTALLE)" build/racine/opt/wine && \
-	  mkdir -p build/racine/opt/wine/share/doc/wine && \
-	  cp $(WINE_SOURCES)/LICENSE $(WINE_SOURCES)/COPYING.LIB $(WINE_SOURCES)/AUTHORS build/racine/opt/wine/share/doc/wine/; fi
+	  [ -e $(RACINE)/bin/$$outil ] || ln $(RACINE)/bin/busybox $(RACINE)/bin/$$outil; done
+	mkdir -p $(RACINE)/essais && seq 1 10000 > $(RACINE)/essais/grand.txt
+	mkdir -p $(RACINE)/tmp $(RACINE)/dev/shm && chmod 1777 $(RACINE)/tmp $(RACINE)/dev/shm
+	touch $(RACINE)/dev/null $(RACINE)/dev/zero $(RACINE)/dev/random $(RACINE)/dev/urandom
+	if [ -d "$(WINE_INSTALLE)" ]; then mkdir -p $(RACINE)/opt && cp -a "$(WINE_INSTALLE)" $(RACINE)/opt/wine && \
+	  mkdir -p $(RACINE)/opt/wine/share/doc/wine && \
+	  cp $(WINE_SOURCES)/LICENSE $(WINE_SOURCES)/COPYING.LIB $(WINE_SOURCES)/AUTHORS $(RACINE)/opt/wine/share/doc/wine/; fi
 	dd if=/dev/zero of=$@ bs=1M count=0 seek=2048 status=none
-	mke2fs -q -F -t ext2 -b 1024 -d build/racine $@ 2095104
+	mke2fs -q -F -t ext2 -b 1024 -d $(RACINE) $@ 2095104
 	@echo "==> $@ construit"
 
 build/%.c.o: src/%.c $(wildcard src/*.h)
