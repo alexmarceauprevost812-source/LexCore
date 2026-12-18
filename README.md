@@ -4,7 +4,7 @@
 
 LexCore doit à terme se placer au centre de LexOS, entre le côté libre (programmes Linux) et le côté Windows, accessible par le Portail LexOS.
 
-## État actuel : v0.1 (la base)
+## État actuel : v0.2 (la mémoire)
 
 | Pièce | Rôle | État |
 |---|---|---|
@@ -12,7 +12,10 @@ LexCore doit à terme se placer au centre de LexOS, entre le côté libre (progr
 | `src/console.c` | Écran texte VGA et port série COM1 | ✅ |
 | `src/interruptions.c` | GDT, IDT, PIC, horloge 100 Hz, clavier | ✅ |
 | `src/isr.S` | Entrées des 32 exceptions CPU et des 16 IRQ | ✅ |
-| `src/noyau.c` | `kmain` : démarre chaque pièce | ✅ |
+| `src/pmm.c` | Pages physiques de 4 Ko (bitmap, jusqu'à 4 Go) | ✅ |
+| `src/pages.c` | Pagination : mémoire virtuelle | ✅ |
+| `src/tas.c` | Tas du noyau : `kmalloc` / `kfree` | ✅ |
+| `src/noyau.c` | `kmain` : démarre chaque pièce et lance les essais | ✅ |
 
 ## Construire et lancer
 
@@ -34,7 +37,7 @@ Depuis Windows (PowerShell) :
 ## Feuille de route
 
 1. ✅ Démarrage, écran, interruptions, horloge, clavier
-2. ⬜ Gestion de la mémoire (pages, allocateur)
+2. ✅ Gestion de la mémoire (pages physiques, pagination, tas)
 3. ⬜ Multitâche
 4. ⬜ Disque et système de fichiers
 5. ⬜ Programmes en mode utilisateur, appels système

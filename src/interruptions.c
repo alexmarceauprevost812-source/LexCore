@@ -90,6 +90,13 @@ void isr_gestionnaire(struct registres *r) {
         console_couleur(BLANC, ROUGE);
         kprintf("\n*** LexCore : PANIQUE ***\nException %u : %s (code %x)\nEIP=%08x CS=%x EFLAGS=%08x\n",
                 r->numero, exceptions[r->numero], r->code_erreur, r->eip, r->cs, r->eflags);
+        if (r->numero == 14) {
+            uint32_t cr2;
+            __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
+            kprintf("Adresse fautive : %08x (%s, %s)\n", cr2,
+                    (r->code_erreur & 1) ? "protection" : "page absente",
+                    (r->code_erreur & 2) ? "ecriture" : "lecture");
+        }
         for (;;) __asm__ volatile ("cli; hlt");
     }
     int irq = (int)r->numero - 32;

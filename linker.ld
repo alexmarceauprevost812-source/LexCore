@@ -14,5 +14,7 @@ SECTIONS
     .data   BLOCK(4K) : ALIGN(4K) { *(.data*) }
     .bss    BLOCK(4K) : ALIGN(4K) { *(COMMON) *(.bss*) }
 
+    _fin_noyau = .;
+
     /DISCARD/ : { *(.comment) *(.eh_frame) *(.note*) }
 }

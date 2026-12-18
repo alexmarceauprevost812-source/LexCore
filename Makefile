@@ -27,11 +27,11 @@ $(NOYAU): $(OBJ) linker.ld
 
 # Lance LexCore dans une fenetre QEMU
 run: $(NOYAU)
-	qemu-system-i386 -kernel $(NOYAU) -serial stdio
+	qemu-system-i386 -m 256 -kernel $(NOYAU) -serial stdio
 
 # Test sans ecran : demarre 4 s et affiche la sortie du port serie
 test: $(NOYAU)
-	timeout 4 qemu-system-i386 -kernel $(NOYAU) -display none -serial stdio || true
+	timeout 4 qemu-system-i386 -m 256 -kernel $(NOYAU) -display none -serial stdio || true
 
 clean:
 	rm -rf build
