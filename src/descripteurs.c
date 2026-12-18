@@ -5,6 +5,7 @@
 #include "tache.h"
 #include "io.h"
 #include "signaux.h"
+#include "prises.h"
 
 #define EINTR  4
 #define EAGAIN 11
@@ -39,8 +40,9 @@ void objet_lacher(struct objet *o) {
         if ((o->drapeaux & 3) == 0) t->lecteurs--; else t->ecrivains--;
         if (t->lecteurs == 0 && t->ecrivains == 0) kfree(t);
     }
-    kfree(o);
     irq_restaurer(f);
+    if (o->type == OBJ_PRISE) prise_detruire(o->prise);   /* peut lacher des descripteurs en vol */
+    kfree(o);
 }
 
 int tube_creer(struct objet **lecture, struct objet **ecriture) {

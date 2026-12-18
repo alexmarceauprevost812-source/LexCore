@@ -4,6 +4,7 @@
 #include "appels.h"
 #include "journal.h"
 #include "partage.h"
+#include "prises.h"
 #include "console.h"
 #include "entree.h"
 #include "memoire.h"
@@ -32,7 +33,7 @@ enum {
     SYS_LSEEK = 19, SYS_GETPID = 20, SYS_GETUID = 24, SYS_ACCESS = 33, SYS_BRK = 45,
     SYS_GETGID = 47, SYS_GETEUID = 49, SYS_GETEGID = 50, SYS_IOCTL = 54,
     SYS_READLINK = 85, SYS_MUNMAP = 91, SYS_UNAME = 122, SYS_MPROTECT = 125,
-    SYS_LLSEEK = 140, SYS_UTIMENSAT = 320, SYS_UTIMENSAT_TIME64 = 412, SYS_PREAD64 = 180, SYS_PWRITE64 = 181, SYS_WRITEV = 146, SYS_SCHED_YIELD = 158, SYS_NANOSLEEP = 162,
+    SYS_LLSEEK = 140, SYS_SOCKETCALL = 102, SYS_SOCKET = 359, SYS_SOCKETPAIR = 360, SYS_BIND = 361, SYS_CONNECT = 362, SYS_LISTEN = 363, SYS_ACCEPT4 = 364, SYS_GETSOCKOPT = 365, SYS_SETSOCKOPT = 366, SYS_GETSOCKNAME = 367, SYS_GETPEERNAME = 368, SYS_SENDTO = 369, SYS_SENDMSG = 370, SYS_RECVFROM = 371, SYS_RECVMSG = 372, SYS_SHUTDOWN = 373, SYS_UTIMENSAT = 320, SYS_UTIMENSAT_TIME64 = 412, SYS_PREAD64 = 180, SYS_PWRITE64 = 181, SYS_WRITEV = 146, SYS_SCHED_YIELD = 158, SYS_NANOSLEEP = 162,
     SYS_RT_SIGACTION = 174, SYS_RT_SIGPROCMASK = 175, SYS_GETCWD = 183,
     SYS_UGETRLIMIT = 191, SYS_MMAP2 = 192, SYS_STAT64 = 195, SYS_FSTAT64 = 197,
     SYS_GETUID32 = 199, SYS_GETGID32 = 200, SYS_GETEUID32 = 201, SYS_GETEGID32 = 202,
@@ -119,6 +120,9 @@ static int installer(struct objet *o, int min, int fermer_exec) {
 }
 
 static int32_t peripherique_lire(struct objet *o, uint32_t tampon, uint32_t taille);
+static int32_t envoyer(int fd, uint32_t iov, uint32_t niov, uint32_t controle, uint32_t controle_taille, int drapeaux);
+static int32_t recevoir(int fd, uint32_t iov, uint32_t niov, uint32_t controle, uint32_t *controle_taille,
+                        int drapeaux, uint32_t *drapeaux_sortie);
 
 static int32_t sys_write(int fd, uint32_t tampon, uint32_t taille) {
     struct objet *o = descripteur(fd);
@@ -133,6 +137,10 @@ static int32_t sys_write(int fd, uint32_t tampon, uint32_t taille) {
         return (int32_t)taille;
     }
     if (o->type == OBJ_PERIPH) return (int32_t)taille;        /* tout est jete */
+    if (o->type == OBJ_PRISE) {
+        uint32_t iov[2] = { tampon, taille };
+        return envoyer(fd, (uint32_t)iov, 1, 0, 0, 0);
+    }
     if (o->type == OBJ_TUBE) {
         int n = tube_ecrire(o->tube, (const uint8_t *)tampon, taille, o->drapeaux & O_NONBLOCK);
         if (n == -EPIPE) signal_envoyer((int)tache_id(), SIGPIPE);   /* plus personne ne lit */
@@ -172,6 +180,10 @@ static int32_t sys_read(int fd, uint32_t tampon, uint32_t taille) {
     if (o->type == OBJ_CONSOLE) return terminal_lire((char *)tampon, taille, o->drapeaux & O_NONBLOCK);
     if (o->type == OBJ_TUBE) return tube_lire(o->tube, (uint8_t *)tampon, taille, o->drapeaux & O_NONBLOCK);
     if (o->type == OBJ_PERIPH) return peripherique_lire(o, tampon, taille);
+    if (o->type == OBJ_PRISE) {
+        uint32_t iov[2] = { tampon, taille };
+        return recevoir(fd, (uint32_t)iov, 1, 0, 0, 0, 0);
+    }
     if (o->fichier.dossier) return -EISDIR;
     int n = fs_lire(&o->fichier, o->position, (void *)tampon, taille);
     if (n < 0) return -EIO;
@@ -454,7 +466,7 @@ static void remplir_stat(uint32_t tampon, int type, const struct fichier_info *f
     uint8_t *s = (uint8_t *)tampon;
     mettre_zero(s, 96);
     int fichier = type == OBJ_FICHIER;
-    uint32_t mode = type == OBJ_CONSOLE ? 0020620 : type == OBJ_TUBE ? 0010600 : type == OBJ_PERIPH ? 0020666
+    uint32_t mode = type == OBJ_CONSOLE ? 0020620 : type == OBJ_TUBE ? 0010600 : type == OBJ_PERIPH ? 0020666 : type == OBJ_PRISE ? 0140777
                   : f->dossier ? 0040755 : 0100755;
     uint32_t ino = fichier ? f->inode : 1;
     *(uint32_t *)(s + 12) = ino;                             /* __st_ino */
@@ -546,6 +558,11 @@ static int32_t sys_ioctl(int fd, uint32_t commande, uint32_t arg) {
         return 0;
     }
     if (o->type == OBJ_CONSOLE) return terminal_ioctl(commande, arg);
+    if (commande == 0x541B && o->type == OBJ_PRISE) {  /* FIONREAD */
+        if (!memoire_ok(arg, 4)) return -EFAULT;
+        *(uint32_t *)arg = prise_octets_en_attente(o->prise);
+        return 0;
+    }
     if (commande == 0x541B && o->type == OBJ_TUBE) {   /* FIONREAD */
         if (!memoire_ok(arg, 4)) return -EFAULT;
         *(uint32_t *)arg = o->tube->taille;
@@ -569,6 +586,8 @@ static uint16_t etat_poll(int fd, uint16_t demande) {
     if (o->type == OBJ_CONSOLE) {
         if (terminal_lecture_prete()) pret |= POLLIN;
         pret |= POLLOUT;
+    } else if (o->type == OBJ_PRISE) {
+        pret = prise_etat_poll(o->prise);
     } else if (o->type == OBJ_TUBE) {
         struct tube *t = o->tube;
         if ((o->drapeaux & O_ACCMODE) == 0) {
@@ -732,6 +751,383 @@ static int32_t sys_prctl(int option, uint32_t arg) {
     journal_manque_nombre("prctl, option", (uint32_t)option);
     return -EINVAL;
 }
+
+/* ---------- Prises Unix (sockets AF_UNIX) ---------- */
+
+#define AF_UNIX         1
+#define SOCK_NONBLOCK   04000
+#define SOCK_CLOEXEC    02000000
+#define MSG_PEEK        0x2
+#define MSG_CTRUNC      0x8
+#define MSG_TRUNC       0x20
+#define MSG_DONTWAIT    0x40
+#define MSG_WAITALL     0x100
+#define MSG_NOSIGNAL    0x4000
+#define MSG_CMSG_CLOEXEC 0x40000000
+#define SOL_SOCKET      1
+#define SCM_RIGHTS      1
+#define SO_TYPE         3
+#define SO_ERROR        4
+#define SO_SNDBUF       7
+#define SO_RCVBUF       8
+#define SO_PASSCRED     16
+#define SO_PEERCRED     17
+#define SO_ACCEPTCONN   30
+#define SO_DOMAIN       39
+#define EAFNOSUPPORT    97
+#define ENOTSOCK        88
+#define EOPNOTSUPP      95
+#define ENOPROTOOPT     92
+#define EMSGSIZE        90
+#define EADDRINUSE      98
+#define ECONNREFUSED    111
+
+static struct prise *prise_de(int fd, int32_t *erreur) {
+    struct objet *o = descripteur(fd);
+    if (!o) { *erreur = -EBADF; return 0; }
+    if (o->type != OBJ_PRISE) { *erreur = -ENOTSOCK; return 0; }
+    return o->prise;
+}
+
+/* sockaddr_un du programme -> nom de la prise (chemin complet, ou nom abstrait) */
+static int32_t lire_adresse(uint32_t adresse, uint32_t longueur, char *nom, uint32_t *nom_longueur) {
+    if (longueur < 3 || longueur > 110 || !memoire_ok(adresse, longueur)) return -EINVAL;
+    if (*(uint16_t *)adresse != AF_UNIX) return -EAFNOSUPPORT;
+    const char *brut = (const char *)adresse + 2;
+    uint32_t n = longueur - 2;
+    if (brut[0] == 0) {                        /* nom abstrait : tous les octets comptent */
+        for (uint32_t i = 0; i < n; i++) nom[i] = brut[i];
+        *nom_longueur = n;
+        return 0;
+    }
+    char chemin[109];
+    uint32_t i = 0;
+    for (; i < n && brut[i]; i++) chemin[i] = brut[i];
+    chemin[i] = 0;
+    char complet[256];
+    int e = chemin_resoudre(brut[0] == '/' ? "/" : tache_processus()->cwd, chemin, complet);
+    if (e < 0) return e;
+    uint32_t k = 0;
+    while (complet[k]) k++;
+    if (k >= 108) return -ENAMETOOLONG;
+    for (uint32_t j = 0; j <= k; j++) nom[j] = complet[j];
+    *nom_longueur = k;
+    return 0;
+}
+
+static int32_t ecrire_adresse(uint32_t adresse, uint32_t longueur_u, const char *nom, uint32_t n) {
+    if (!adresse || !longueur_u) return 0;
+    if (!memoire_ok(longueur_u, 4)) return -EFAULT;
+    uint32_t place = *(uint32_t *)longueur_u, total = 2 + n + (n && nom[0] ? 1 : 0);
+    uint8_t tampon[112];
+    tampon[0] = AF_UNIX; tampon[1] = 0;
+    for (uint32_t i = 0; i < n; i++) tampon[2 + i] = (uint8_t)nom[i];
+    if (total > 2 + n) tampon[2 + n] = 0;
+    uint32_t copie = place < total ? place : total;
+    if (!memoire_ok(adresse, copie)) return -EFAULT;
+    for (uint32_t i = 0; i < copie; i++) ((uint8_t *)adresse)[i] = tampon[i];
+    *(uint32_t *)longueur_u = total;
+    return 0;
+}
+
+static int32_t sys_socket(int domaine, int type) {
+    if (domaine != AF_UNIX) {
+        journal_manque_nombre("socket, famille d'adresses", (uint32_t)domaine);
+        return -EAFNOSUPPORT;
+    }
+    struct objet *o;
+    int32_t e = prise_creer(type & 0xF, type & SOCK_NONBLOCK, &o);
+    if (e < 0) return e;
+    int fd = installer(o, 0, type & SOCK_CLOEXEC);
+    if (fd < 0) objet_lacher(o);
+    return fd;
+}
+
+static int32_t sys_socketpair(int domaine, int type, uint32_t tableau) {
+    if (domaine != AF_UNIX) return -EAFNOSUPPORT;
+    if (!memoire_ok(tableau, 8)) return -EFAULT;
+    struct objet *a, *b;
+    int32_t e = prise_paire(type & 0xF, type & SOCK_NONBLOCK, &a, &b);
+    if (e < 0) return e;
+    int fa = installer(a, 0, type & SOCK_CLOEXEC);
+    int fb = fa < 0 ? -EMFILE : installer(b, 0, type & SOCK_CLOEXEC);
+    if (fb < 0) {
+        if (fa >= 0) tache_processus()->fds[fa] = 0;
+        objet_lacher(a); objet_lacher(b);
+        return -EMFILE;
+    }
+    ((int32_t *)tableau)[0] = fa;
+    ((int32_t *)tableau)[1] = fb;
+    return 0;
+}
+
+static int32_t sys_bind(int fd, uint32_t adresse, uint32_t longueur) {
+    int32_t e = -EBADF;
+    struct prise *p = prise_de(fd, &e);
+    if (!p) return e;
+    char nom[110];
+    uint32_t n;
+    if ((e = lire_adresse(adresse, longueur, nom, &n)) < 0) return e;
+    if (nom[0]) {                              /* un chemin : la prise apparait dans le dossier */
+        struct fichier_info f;
+        if (fs_chercher(nom, &f) == 0) return -EADDRINUSE;
+        if ((e = prise_lier(p, nom, n)) < 0) return e;
+        if ((e = fs_creer(nom, 0, &f)) < 0) return e;
+        return 0;
+    }
+    return prise_lier(p, nom, n);
+}
+
+static int32_t sys_connect(int fd, uint32_t adresse, uint32_t longueur) {
+    int32_t e = -EBADF;
+    struct prise *p = prise_de(fd, &e);
+    if (!p) return e;
+    char nom[110];
+    uint32_t n;
+    if ((e = lire_adresse(adresse, longueur, nom, &n)) < 0) return e;
+    struct fichier_info f;
+    if (nom[0] && fs_chercher(nom, &f) < 0) return -ENOENT;
+    e = prise_connecter(p, nom, n, descripteur(fd)->drapeaux & O_NONBLOCK);
+    if (e == -EOPNOTSUPP) journal_manque("connect d'une prise datagramme");
+    return e;
+}
+
+static int32_t sys_accept(int fd, uint32_t adresse, uint32_t longueur_u, int drapeaux) {
+    int32_t e = -EBADF;
+    struct prise *p = prise_de(fd, &e);
+    if (!p) return e;
+    struct objet *o;
+    e = prise_accepter(p, drapeaux & SOCK_NONBLOCK, &o, descripteur(fd)->drapeaux & O_NONBLOCK);
+    if (e < 0) return e;
+    char nom[110];
+    uint32_t n = prise_nom_pair(o->prise, nom);
+    if ((e = ecrire_adresse(adresse, longueur_u, nom, n)) < 0) { objet_lacher(o); return e; }
+    int nouveau = installer(o, 0, drapeaux & SOCK_CLOEXEC);
+    if (nouveau < 0) objet_lacher(o);
+    return nouveau;
+}
+
+/* Le coeur de send/sendto/sendmsg : iov deja verifies, controle optionnel */
+static int32_t envoyer(int fd, uint32_t iov, uint32_t niov, uint32_t controle, uint32_t controle_taille, int drapeaux) {
+    int32_t e = -EBADF;
+    struct prise *p = prise_de(fd, &e);
+    if (!p) return e;
+    struct objet *fds[PRISE_FDS_MAX];
+    int nfds = 0;
+    /* SCM_RIGHTS : les descripteurs a envoyer */
+    for (uint32_t pos = 0; controle && pos + 12 <= controle_taille; ) {
+        uint32_t *c = (uint32_t *)(controle + pos);
+        uint32_t lg = c[0];
+        if (lg < 12 || pos + lg > controle_taille) return -EINVAL;
+        if (c[1] == SOL_SOCKET && c[2] == SCM_RIGHTS) {
+            for (uint32_t i = 0; i < (lg - 12) / 4; i++) {
+                if (nfds >= PRISE_FDS_MAX) return -EINVAL;
+                struct objet *o = descripteur((int)c[3 + i]);
+                if (!o) return -EBADF;
+                fds[nfds++] = o;
+            }
+        } else {
+            journal_manque_nombre("sendmsg, donnees de controle de type", c[2]);
+        }
+        pos += (lg + 3) & ~3u;
+    }
+    uint32_t total = 0;
+    for (uint32_t i = 0; i < niov; i++) total += ((uint32_t *)iov)[2 * i + 1];
+    if (total > 1024 * 1024) return -EMSGSIZE;
+    uint8_t *tampon = kmalloc(total ? total : 1);
+    if (!tampon) return -ENOMEM;
+    for (uint32_t i = 0, k = 0; i < niov; i++) {
+        uint8_t *src = (uint8_t *)((uint32_t *)iov)[2 * i];
+        uint32_t n = ((uint32_t *)iov)[2 * i + 1];
+        for (uint32_t j = 0; j < n; j++) tampon[k++] = src[j];
+    }
+    int sans_attente = (drapeaux & MSG_DONTWAIT) || (descripteur(fd)->drapeaux & O_NONBLOCK);
+    e = prise_envoyer(p, tampon, total, fds, nfds, sans_attente);
+    kfree(tampon);
+    if (e == -EPIPE && !(drapeaux & MSG_NOSIGNAL)) signal_envoyer((int)tache_id(), SIGPIPE);
+    return e;
+}
+
+static int32_t recevoir(int fd, uint32_t iov, uint32_t niov, uint32_t controle, uint32_t *controle_taille,
+                        int drapeaux, uint32_t *drapeaux_sortie) {
+    int32_t e = -EBADF;
+    struct prise *p = prise_de(fd, &e);
+    if (!p) return e;
+    uint32_t total = 0;
+    for (uint32_t i = 0; i < niov; i++) total += ((uint32_t *)iov)[2 * i + 1];
+    if (total > 1024 * 1024) total = 1024 * 1024;
+    uint8_t *tampon = kmalloc(total ? total : 1);
+    if (!tampon) return -ENOMEM;
+    struct objet *fds[PRISE_FDS_MAX];
+    int nfds, tronque;
+    int sans_attente = (drapeaux & MSG_DONTWAIT) || (descripteur(fd)->drapeaux & O_NONBLOCK);
+    int n = prise_recevoir(p, tampon, total, fds, &nfds, sans_attente, drapeaux & MSG_PEEK,
+                           drapeaux & MSG_WAITALL, &tronque);
+    if (n >= 0) {
+        for (uint32_t i = 0, k = 0; i < niov && k < (uint32_t)n; i++) {
+            uint8_t *dest = (uint8_t *)((uint32_t *)iov)[2 * i];
+            uint32_t m = ((uint32_t *)iov)[2 * i + 1];
+            for (uint32_t j = 0; j < m && k < (uint32_t)n; j++) dest[j] = tampon[k++];
+        }
+    }
+    kfree(tampon);
+    uint32_t sortie = tronque ? MSG_TRUNC : 0, ecrit = 0;
+    if (nfds) {                                /* installer les descripteurs recus */
+        uint32_t place = controle && controle_taille && *controle_taille >= 16 ? (*controle_taille - 12) / 4 : 0;
+        uint32_t *c = (uint32_t *)controle;
+        uint32_t k = 0;
+        for (int i = 0; i < nfds; i++) {
+            int nouveau = k < place ? installer(fds[i], 0, drapeaux & MSG_CMSG_CLOEXEC) : -EMFILE;
+            if (nouveau < 0) { objet_lacher(fds[i]); sortie |= MSG_CTRUNC; continue; }
+            c[3 + k++] = (uint32_t)nouveau;
+        }
+        if (k) {
+            c[0] = 12 + 4 * k; c[1] = SOL_SOCKET; c[2] = SCM_RIGHTS;
+            ecrit = 12 + 4 * k;
+        }
+    }
+    if (controle_taille) *controle_taille = ecrit;
+    if (drapeaux_sortie) *drapeaux_sortie = sortie;
+    return n;
+}
+
+static int iov_ok(uint32_t iov, uint32_t niov) {
+    if (niov > 1024 || !memoire_ok(iov, niov * 8)) return 0;
+    for (uint32_t i = 0; i < niov; i++) {
+        uint32_t *v = (uint32_t *)(iov + i * 8);
+        if (v[1] && !memoire_ok(v[0], v[1])) return 0;
+    }
+    return 1;
+}
+
+static int32_t sys_sendto(int fd, uint32_t tampon, uint32_t taille, int drapeaux, uint32_t adresse) {
+    if (adresse) journal_manque("sendto avec une adresse (datagrammes nommes)");
+    uint32_t iov[2] = { tampon, taille };
+    if (taille && !memoire_ok(tampon, taille)) return -EFAULT;
+    return envoyer(fd, (uint32_t)iov, 1, 0, 0, drapeaux);
+}
+
+static int32_t sys_recvfrom(int fd, uint32_t tampon, uint32_t taille, int drapeaux, uint32_t adresse, uint32_t longueur_u) {
+    if (taille && !memoire_ok(tampon, taille)) return -EFAULT;
+    uint32_t iov[2] = { tampon, taille };
+    int32_t n = recevoir(fd, (uint32_t)iov, 1, 0, 0, drapeaux, 0);
+    if (n >= 0 && adresse && longueur_u && memoire_ok(longueur_u, 4)) *(uint32_t *)longueur_u = 0;
+    return n;
+}
+
+/* struct msghdr i386 : nom, nom_lg, iov, niov, controle, controle_lg, drapeaux */
+static int32_t sys_sendmsg(int fd, uint32_t msg, int drapeaux) {
+    if (!memoire_ok(msg, 28)) return -EFAULT;
+    uint32_t *m = (uint32_t *)msg;
+    if (!iov_ok(m[2], m[3])) return -EFAULT;
+    if (m[4] && m[5] && !memoire_ok(m[4], m[5])) return -EFAULT;
+    return envoyer(fd, m[2], m[3], m[5] ? m[4] : 0, m[5], drapeaux);
+}
+
+static int32_t sys_recvmsg(int fd, uint32_t msg, int drapeaux) {
+    if (!memoire_ok(msg, 28)) return -EFAULT;
+    uint32_t *m = (uint32_t *)msg;
+    if (!iov_ok(m[2], m[3])) return -EFAULT;
+    if (m[4] && m[5] && !memoire_ok(m[4], m[5])) return -EFAULT;
+    uint32_t place = m[4] ? m[5] : 0, sortie = 0;
+    int32_t n = recevoir(fd, m[2], m[3], m[4], &place, drapeaux, &sortie);
+    if (n < 0) return n;
+    m[1] = 0;                                  /* prise connectee : pas d'adresse d'envoyeur */
+    m[5] = place;
+    m[6] = sortie;
+    return n;
+}
+
+static int32_t sys_shutdown(int fd, int comment) {
+    int32_t e = -EBADF;
+    struct prise *p = prise_de(fd, &e);
+    if (!p) return e;
+    if (comment < 0 || comment > 2) return -EINVAL;
+    return prise_fermer_sens(p, comment != 1, comment != 0);
+}
+
+static int32_t sys_getsockopt(int fd, int niveau, int option, uint32_t valeur, uint32_t longueur_u) {
+    int32_t e = -EBADF;
+    struct prise *p = prise_de(fd, &e);
+    if (!p) return e;
+    if (!memoire_ok(longueur_u, 4)) return -EFAULT;
+    uint32_t place = *(uint32_t *)longueur_u;
+    uint32_t v[3] = { 0, 0, 0 }, n = 4;
+    if (niveau != SOL_SOCKET) { journal_manque_nombre("getsockopt, niveau", (uint32_t)niveau); return -ENOPROTOOPT; }
+    switch (option) {
+    case SO_PEERCRED:   v[0] = prise_pid_pair(p); n = 12; break;   /* pid, uid 0, gid 0 */
+    case SO_TYPE:       v[0] = (uint32_t)prise_type(p); break;
+    case SO_ERROR:      v[0] = 0; break;
+    case SO_DOMAIN:     v[0] = AF_UNIX; break;
+    case SO_ACCEPTCONN: v[0] = (uint32_t)prise_ecoute(p); break;
+    case SO_SNDBUF: case SO_RCVBUF: v[0] = 65536; break;
+    case SO_PASSCRED:   v[0] = 0; break;
+    default:
+        journal_manque_nombre("getsockopt, option", (uint32_t)option);
+        return -ENOPROTOOPT;
+    }
+    if (place > n) place = n;
+    if (!memoire_ok(valeur, place)) return -EFAULT;
+    for (uint32_t i = 0; i < place; i++) ((uint8_t *)valeur)[i] = ((uint8_t *)v)[i];
+    *(uint32_t *)longueur_u = place;
+    return 0;
+}
+
+static int32_t sys_setsockopt(int fd, int niveau, int option) {
+    int32_t e = -EBADF;
+    if (!prise_de(fd, &e)) return e;
+    if (niveau == SOL_SOCKET && (option == SO_SNDBUF || option == SO_RCVBUF || option == SO_PASSCRED))
+        return 0;                              /* accepte : tampons fixes, pas de credentials */
+    journal_manque_nombre("setsockopt, option", (uint32_t)option);
+    return niveau == SOL_SOCKET ? 0 : -ENOPROTOOPT;
+}
+
+static int32_t sys_getsockname(int fd, uint32_t adresse, uint32_t longueur_u, int pair) {
+    int32_t e = -EBADF;
+    struct prise *p = prise_de(fd, &e);
+    if (!p) return e;
+    char nom[110];
+    uint32_t n = pair ? prise_nom_pair(p, nom) : prise_nom(p, nom);
+    return ecrire_adresse(adresse, longueur_u, nom, n);
+}
+
+static int32_t sys_listen(int fd, int file) {
+    int32_t e = -EBADF;
+    struct prise *p = prise_de(fd, &e);
+    return p ? prise_ecouter(p, file) : e;
+}
+
+/* socketcall : l'ancienne porte d'entree i386, tous les appels reseau en un */
+static int32_t sys_socketcall(int appel, uint32_t args) {
+    static const uint8_t nb_args[21] = { 0, 3, 3, 3, 2, 3, 3, 3, 4, 4, 4, 6, 6, 2, 5, 5, 3, 3, 4, 5, 4 };
+    if (appel < 1 || appel > 20) return -EINVAL;
+    if (!memoire_ok(args, nb_args[appel] * 4u)) return -EFAULT;
+    uint32_t *a = (uint32_t *)args;
+    switch (appel) {
+    case 1:  return sys_socket((int)a[0], (int)a[1]);
+    case 2:  return sys_bind((int)a[0], a[1], a[2]);
+    case 3:  return sys_connect((int)a[0], a[1], a[2]);
+    case 4:  return sys_listen((int)a[0], (int)a[1]);
+    case 5:  return sys_accept((int)a[0], a[1], a[2], 0);
+    case 6:  return sys_getsockname((int)a[0], a[1], a[2], 0);
+    case 7:  return sys_getsockname((int)a[0], a[1], a[2], 1);
+    case 8:  return sys_socketpair((int)a[0], (int)a[1], a[3]);
+    case 9:  return sys_sendto((int)a[0], a[1], a[2], (int)a[3], 0);
+    case 10: return sys_recvfrom((int)a[0], a[1], a[2], (int)a[3], 0, 0);
+    case 11: return sys_sendto((int)a[0], a[1], a[2], (int)a[3], a[4]);
+    case 12: return sys_recvfrom((int)a[0], a[1], a[2], (int)a[3], a[4], a[5]);
+    case 13: return sys_shutdown((int)a[0], (int)a[1]);
+    case 14: return sys_setsockopt((int)a[0], (int)a[1], (int)a[2]);
+    case 15: return sys_getsockopt((int)a[0], (int)a[1], (int)a[2], a[3], a[4]);
+    case 16: return sys_sendmsg((int)a[0], a[1], (int)a[2]);
+    case 17: return sys_recvmsg((int)a[0], a[1], (int)a[2]);
+    case 18: return sys_accept((int)a[0], a[1], a[2], (int)a[3]);
+    default:
+        journal_manque_nombre("socketcall, appel", (uint32_t)appel);
+        return -ENOSYS;
+    }
+}
+
 
 /* ---------- Divers ---------- */
 
@@ -1015,6 +1411,22 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_READ:          res = sys_read((int)b, c, d); break;
     case SYS_WRITE:         res = sys_write((int)b, c, d); break;
     case SYS_UTIMENSAT:     res = sys_utimensat((int)b, c, d, 0); break;
+    case SYS_SOCKETCALL:    res = sys_socketcall((int)b, c); break;
+    case SYS_SOCKET:        res = sys_socket((int)b, (int)c); break;
+    case SYS_SOCKETPAIR:    res = sys_socketpair((int)b, (int)c, s); break;
+    case SYS_BIND:          res = sys_bind((int)b, c, d); break;
+    case SYS_CONNECT:       res = sys_connect((int)b, c, d); break;
+    case SYS_LISTEN:        res = sys_listen((int)b, (int)c); break;
+    case SYS_ACCEPT4:       res = sys_accept((int)b, c, d, (int)s); break;
+    case SYS_GETSOCKOPT:    res = sys_getsockopt((int)b, (int)c, (int)d, s, di); break;
+    case SYS_SETSOCKOPT:    res = sys_setsockopt((int)b, (int)c, (int)d); break;
+    case SYS_GETSOCKNAME:   res = sys_getsockname((int)b, c, d, 0); break;
+    case SYS_GETPEERNAME:   res = sys_getsockname((int)b, c, d, 1); break;
+    case SYS_SENDTO:        res = sys_sendto((int)b, c, d, (int)s, di); break;
+    case SYS_RECVFROM:      res = sys_recvfrom((int)b, c, d, (int)s, di, r->ebp); break;
+    case SYS_SENDMSG:       res = sys_sendmsg((int)b, c, (int)d); break;
+    case SYS_RECVMSG:       res = sys_recvmsg((int)b, c, (int)d); break;
+    case SYS_SHUTDOWN:      res = sys_shutdown((int)b, (int)c); break;
     case SYS_UTIMENSAT_TIME64: res = sys_utimensat((int)b, c, d, 1); break;
     case SYS_PREAD64:       res = sys_pread_pwrite(0, (int)b, c, d, s, di); break;
     case SYS_PWRITE64:      res = sys_pread_pwrite(1, (int)b, c, d, s, di); break;
