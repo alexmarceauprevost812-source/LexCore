@@ -214,6 +214,7 @@ int processus_lancer(const char *chemin, char *const argv[]) {
     proc->cwd[0] = '/';
     processus_reinitialiser_memoire(proc, c.brk);
 
+    proc->pgid = proc->sid = tache_prochain_id();     /* chef de son groupe et de sa session */
     int id = tache_creer_utilisateur(chemin, c.repertoire, c.entree, c.pile, proc);
     if (id < 0) { pages_detruire_espace(c.repertoire); descripteurs_fermer(proc, 0); kfree(proc); return -4; }
     return id;

@@ -12,8 +12,9 @@
 #include "shell.h"
 #include "processus.h"
 #include "temps.h"
+#include "signaux.h"
 
-#define LEXCORE_VERSION "0.9"
+#define LEXCORE_VERSION "0.10"
 
 static int echecs;
 
@@ -226,7 +227,7 @@ static void essais_programmes(void) {
 
     id = processus_lancer("/bin/crash", 0);
     tache_attendre((uint32_t)id);
-    verifier(tache_dernier_code() == 139, "Protection : un programme fautif est arrete, le noyau survit");
+    verifier(tache_dernier_code() == TUE_PAR(SIGSEGV), "Protection : un programme fautif est arrete (SIGSEGV), le noyau survit");
 
     verifier(processus_lancer("/bienvenue.txt", 0) == -2, "Chargeur : refuse un fichier qui n'est pas un programme");
 }
@@ -273,6 +274,7 @@ static void essais_linux(void) {
     verifier(lancer_et_attendre("/bin/famille") == 0, "Linux : fork, execve, waitpid (programme glibc)");
     verifier(lancer_et_attendre("/bin/fichiers") == 0, "Linux : creer, ecrire, renommer, lister, supprimer (glibc)");
     verifier(lancer_et_attendre("/bin/tubes") == 0, "Linux : tubes, dup2, fcntl, dossier courant (glibc)");
+    verifier(lancer_et_attendre("/bin/signaux") == 0, "Linux : signaux (sigaction, kill, SIGPIPE, SIGSEGV, EINTR, SA_RESTART)");
     essais_busybox();
     tache_dormir(30);
     lancer_et_attendre("/bin/famille");          /* deuxieme passage : rien ne doit fuir */

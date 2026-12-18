@@ -9,6 +9,9 @@
 #include "processus.h"
 #include "fichiers.h"
 #include "temps.h"
+#include "signaux.h"
+#include "terminal.h"
+#include "interruptions.h"
 
 /* Numeros Linux i386 (arch/x86/entry/syscalls/syscall_32.tbl) */
 enum {
@@ -16,7 +19,9 @@ enum {
     SYS_FCNTL = 55, SYS_SETPGID = 57, SYS_UMASK = 60, SYS_DUP2 = 63, SYS_GETPGRP = 65, SYS_SETSID = 66,
     SYS_GETPGID = 132, SYS_FCHDIR = 133, SYS_READV = 145, SYS_GETSID = 147, SYS_LSTAT64 = 196,
     SYS_FCNTL64 = 221, SYS_TGKILL = 270, SYS_FACCESSAT = 307, SYS_DUP3 = 330, SYS_PIPE2 = 331,
-    SYS_FACCESSAT2 = 439, SYS_PRCTL = 172, SYS_SENDFILE = 187, SYS_SENDFILE64 = 239, SYS_UNLINK = 10, SYS_TIME = 13, SYS_RENAME = 38,
+    SYS_FACCESSAT2 = 439, SYS_PAUSE = 29, SYS_SIGRETURN = 119, SYS_RT_SIGRETURN = 173,
+    SYS_RT_SIGPENDING = 176, SYS_RT_SIGSUSPEND = 179, SYS_SIGALTSTACK = 186, SYS_TKILL = 238,
+    SYS_POLL = 168, SYS_PPOLL = 309, SYS_PPOLL64 = 414, SYS_NEWSELECT = 142, SYS_PRCTL = 172, SYS_SENDFILE = 187, SYS_SENDFILE64 = 239, SYS_UNLINK = 10, SYS_TIME = 13, SYS_RENAME = 38,
     SYS_MKDIR = 39, SYS_RMDIR = 40, SYS_GETTIMEOFDAY = 78, SYS_TRUNCATE = 92, SYS_FTRUNCATE = 93,
     SYS_FSYNC = 118, SYS_FDATASYNC = 148, SYS_TRUNCATE64 = 193, SYS_FTRUNCATE64 = 194,
     SYS_GETDENTS64 = 220, SYS_MKDIRAT = 296, SYS_UNLINKAT = 301, SYS_RENAMEAT = 302,
@@ -37,7 +42,7 @@ enum {
 };
 
 /* Codes d'erreur Linux */
-enum { EIO = 5, ERANGE = 34, ENAMETOOLONG = 36, ESRCH = 3, EPERM = 1, EEXIST = 17, EACCES = 13, ENOENT = 2, E2BIG = 7, ENOEXEC = 8, EBADF = 9, ECHILD = 10, EAGAIN = 11, ENOMEM = 12, EFAULT = 14, ENOTDIR = 20, EISDIR = 21,
+enum { EINTR = 4, EIO = 5, EPIPE = 32, ERANGE = 34, ENAMETOOLONG = 36, ESRCH = 3, EPERM = 1, EEXIST = 17, EACCES = 13, ENOENT = 2, E2BIG = 7, ENOEXEC = 8, EBADF = 9, ECHILD = 10, EAGAIN = 11, ENOMEM = 12, EFAULT = 14, ENOTDIR = 20, EISDIR = 21,
        EINVAL = 22, EMFILE = 24, ENOTTY = 25, EROFS = 30, ESPIPE = 29, ENOSYS = 38 };
 
 #define AT_FDCWD        -100
@@ -116,8 +121,11 @@ static int32_t sys_write(int fd, uint32_t tampon, uint32_t taille) {
         if (fd == 2) console_couleur(GRIS_CLAIR, NOIR);
         return (int32_t)taille;
     }
-    if (o->type == OBJ_TUBE)
-        return tube_ecrire(o->tube, (const uint8_t *)tampon, taille, o->drapeaux & O_NONBLOCK);
+    if (o->type == OBJ_TUBE) {
+        int n = tube_ecrire(o->tube, (const uint8_t *)tampon, taille, o->drapeaux & O_NONBLOCK);
+        if (n == -EPIPE) signal_envoyer((int)tache_id(), SIGPIPE);   /* plus personne ne lit */
+        return n;
+    }
     if (o->fichier.dossier) return -EISDIR;
     if (taille == 0) return 0;
     if (o->drapeaux & O_APPEND) { fs_actualiser(&o->fichier); o->position = o->fichier.taille; }
@@ -139,27 +147,13 @@ static int32_t sys_writev(int fd, uint32_t iov, int nombre) {
     return total;
 }
 
-/* Clavier en mode ligne avec echo ; Ctrl+D en debut de ligne = fin */
-static int32_t console_lire(char *p, uint32_t taille) {
-    uint32_t n = 0;
-    while (n < taille) {
-        char c = entree_lire();
-        if (c == 4) { if (n == 0) return 0; break; }
-        if (c == '\b' || c == 127) { if (n) { n--; kputc('\b'); } continue; }
-        kputc(c);
-        p[n++] = c;
-        if (c == '\n') break;
-    }
-    return (int32_t)n;
-}
-
 static int32_t sys_read(int fd, uint32_t tampon, uint32_t taille) {
     struct objet *o = descripteur(fd);
     if (!o) return -EBADF;
     if (!memoire_ok(tampon, taille)) return -EFAULT;
     if ((o->drapeaux & O_ACCMODE) == O_WRONLY) return -EBADF;
     if (taille == 0) return 0;
-    if (o->type == OBJ_CONSOLE) return console_lire((char *)tampon, taille);
+    if (o->type == OBJ_CONSOLE) return terminal_lire((char *)tampon, taille, o->drapeaux & O_NONBLOCK);
     if (o->type == OBJ_TUBE) return tube_lire(o->tube, (uint8_t *)tampon, taille, o->drapeaux & O_NONBLOCK);
     if (o->fichier.dossier) return -EISDIR;
     int n = fs_lire(&o->fichier, o->position, (void *)tampon, taille);
@@ -426,6 +420,89 @@ static int32_t sys_access(int dossier_fd, uint32_t chemin_u) {
     return fs_chercher(chemin, &f) < 0 ? -ENOENT : 0;
 }
 
+/* ---------- ioctl, poll, groupes de processus, kill ---------- */
+
+static int32_t sys_ioctl(int fd, uint32_t commande, uint32_t arg) {
+    struct objet *o = descripteur(fd);
+    if (!o) return -EBADF;
+    if (commande == 0x5421) {                  /* FIONBIO */
+        if (!memoire_ok(arg, 4)) return -EFAULT;
+        if (*(int32_t *)arg) o->drapeaux |= O_NONBLOCK; else o->drapeaux &= ~O_NONBLOCK;
+        return 0;
+    }
+    if (o->type == OBJ_CONSOLE) return terminal_ioctl(commande, arg);
+    if (commande == 0x541B && o->type == OBJ_TUBE) {   /* FIONREAD */
+        if (!memoire_ok(arg, 4)) return -EFAULT;
+        *(uint32_t *)arg = o->tube->taille;
+        return 0;
+    }
+    return -ENOTTY;
+}
+
+#define POLLIN   0x001
+#define POLLOUT  0x004
+#define POLLERR  0x008
+#define POLLHUP  0x010
+#define POLLNVAL 0x020
+
+static uint16_t etat_poll(int fd, uint16_t demande) {
+    struct objet *o = descripteur(fd);
+    if (!o) return POLLNVAL;
+    uint16_t pret = 0;
+    if (o->type == OBJ_CONSOLE) {
+        if (terminal_lecture_prete()) pret |= POLLIN;
+        pret |= POLLOUT;
+    } else if (o->type == OBJ_TUBE) {
+        struct tube *t = o->tube;
+        if ((o->drapeaux & O_ACCMODE) == 0) {
+            if (t->taille) pret |= POLLIN;
+            if (!t->ecrivains) pret |= POLLHUP;
+        } else {
+            if (t->taille < TUBE_TAILLE) pret |= POLLOUT;
+            if (!t->lecteurs) pret |= POLLERR;
+        }
+    } else {
+        pret |= POLLIN | POLLOUT;
+    }
+    return pret & (demande | POLLERR | POLLHUP | POLLNVAL);
+}
+
+/* poll : struct pollfd { int fd; short events; short revents; } ; delai en ms (-1 = infini) */
+static int32_t sys_poll(uint32_t fds, uint32_t nombre, int delai) {
+    if (nombre > FD_MAX * 4 || !memoire_ok(fds, nombre * 8)) return -EFAULT;
+    uint32_t fin = horloge_ticks() + (uint32_t)(delai > 0 ? (delai + 9) / 10 : 0);
+    for (;;) {
+        int prets = 0;
+        for (uint32_t i = 0; i < nombre; i++) {
+            int32_t *e = (int32_t *)(fds + i * 8);
+            uint16_t *ev = (uint16_t *)(e + 1);
+            ev[1] = e[0] < 0 ? 0 : etat_poll(e[0], ev[0]);
+            if (ev[1]) prets++;
+        }
+        if (prets || delai == 0) return prets;
+        if (delai > 0 && (int32_t)(horloge_ticks() - fin) >= 0) return 0;
+        if (signal_interrompt()) return -EINTR;
+        tache_dormir(10);
+    }
+}
+
+static int32_t sys_setpgid(int pid, int pgid) {
+    if (pgid < 0) return -EINVAL;
+    uint32_t cible = pid ? (uint32_t)pid : tache_id();
+    if (cible != tache_id() && !tache_est_enfant(cible)) return -ESRCH;
+    struct processus_info *p = tache_processus_de(cible);
+    if (!p) return -ESRCH;
+    p->pgid = pgid ? (uint32_t)pgid : cible;
+    return 0;
+}
+
+static int32_t sys_kill(int pid, int sig) {
+    if (pid > 0) return signal_envoyer(pid, sig);
+    if (pid == 0) return signal_envoyer_groupe(tache_processus()->pgid, sig);
+    if (pid == -1) return signal_envoyer_groupe(0, sig);
+    return signal_envoyer_groupe((uint32_t)-pid, sig);
+}
+
 /* ---------- Memoire du programme ---------- */
 
 static int32_t sys_brk(uint32_t demande) {
@@ -523,12 +600,21 @@ static int32_t sys_getrandom(uint32_t tampon, uint32_t taille) {
 }
 
 
+/* Dormir, sauf si un signal arrive (EINTR) */
+static int32_t dormir(uint32_t ms) {
+    uint32_t fin = horloge_ticks() + (ms + 9) / 10;
+    while ((int32_t)(horloge_ticks() - fin) < 0) {
+        if (signal_interrompt()) return -EINTR;
+        tache_dormir((fin - horloge_ticks()) * 10);
+    }
+    return 0;
+}
+
 static int32_t sys_nanosleep(uint32_t demande) {
     if (!memoire_ok(demande, 8)) return -EFAULT;
     int32_t *ts = (int32_t *)demande;
     if (ts[0] < 0 || ts[1] < 0 || ts[1] >= 1000000000) return -EINVAL;
-    tache_dormir((uint32_t)ts[0] * 1000 + (uint32_t)ts[1] / 1000000);
-    return 0;
+    return dormir((uint32_t)ts[0] * 1000 + (uint32_t)ts[1] / 1000000);
 }
 
 /* ---------- Processus : fork, execve, waitpid ---------- */
@@ -596,8 +682,9 @@ static int32_t sys_wait(int pid, uint32_t statut, int options) {
     int code = 0;
     int res = tache_attendre_enfant(pid > 0 ? pid : -1, &code, options & WNOHANG);
     if (res == -10) return -ECHILD;
-    if (res > 0 && statut)                     /* code 139 = arrete par une faute (SIGSEGV) */
-        *(uint32_t *)statut = code == 139 ? 11u : ((uint32_t)code & 0xFF) << 8;
+    if (res == -4) return -EINTR;
+    if (res > 0 && statut)                     /* tue par un signal : son numero ; sinon code << 8 */
+        *(uint32_t *)statut = (code & 0x100) ? ((uint32_t)code & 0x7F) : ((uint32_t)code & 0xFF) << 8;
     return res;
 }
 
@@ -612,14 +699,14 @@ static int32_t sys_clock_nanosleep(int drapeaux, uint32_t demande, int en_64bits
         uint32_t maintenant = horloge_ticks() * 10;
         ms = ms > maintenant ? ms - maintenant : 0;
     }
-    tache_dormir(ms);
-    return 0;
+    return dormir(ms);
 }
 
 uint32_t appel_systeme(struct registres *r) {
     if (!tache_processus()) { r->eax = (uint32_t)-ENOSYS; return (uint32_t)r; }
     int32_t res;
     uint32_t b = r->ebx, c = r->ecx, d = r->edx, s = r->esi, di = r->edi;
+    tache_processus()->dernier_appel = r->eax;
     switch (r->eax) {
     case SYS_EXIT:
     case SYS_EXIT_GROUP:
@@ -704,15 +791,23 @@ uint32_t appel_systeme(struct registres *r) {
         break;
     }
     case SYS_UMASK:         res = 022; break;
-    case SYS_SETPGID:
-    case SYS_SETSID:        res = r->eax == SYS_SETSID ? (int32_t)tache_id() : 0; break;
-    case SYS_GETPGRP:
-    case SYS_GETPGID:
-    case SYS_GETSID:        res = (int32_t)tache_id(); break;
-    case SYS_KILL:
-    case SYS_TGKILL:                           /* signaux : seul "existe-t-il ?" (signal 0) */
-        res = (r->eax == SYS_KILL ? c : d) == 0 ? 0 : -ENOSYS;
+    case SYS_SETPGID:       res = sys_setpgid((int)b, (int)c); break;
+    case SYS_SETSID: {
+        struct processus_info *p = tache_processus();
+        p->pgid = p->sid = tache_id();
+        res = (int32_t)p->sid;
         break;
+    }
+    case SYS_GETPGRP:       res = (int32_t)tache_processus()->pgid; break;
+    case SYS_GETPGID:
+    case SYS_GETSID: {
+        struct processus_info *p = b ? tache_processus_de(b) : tache_processus();
+        res = !p ? -ESRCH : (int32_t)(r->eax == SYS_GETSID ? p->sid : p->pgid);
+        break;
+    }
+    case SYS_KILL:          res = sys_kill((int)b, (int)c); break;
+    case SYS_TKILL:         res = signal_envoyer((int)b, (int)c); break;
+    case SYS_TGKILL:        res = signal_envoyer((int)c, (int)d); break;
     case SYS_FSYNC:
     case SYS_FDATASYNC:     res = descripteur((int)b) ? 0 : -EBADF; break;   /* deja ecrit sur le disque */
     case SYS_TIME:
@@ -730,7 +825,7 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_ACCESS:        res = sys_access(AT_FDCWD, b); break;
     case SYS_FACCESSAT:
     case SYS_FACCESSAT2:    res = sys_access((int)b, c); break;
-    case SYS_IOCTL:         res = descripteur((int)b) ? -ENOTTY : -EBADF; break;
+    case SYS_IOCTL:         res = sys_ioctl((int)b, c, d); break;
 
     case SYS_BRK:           res = sys_brk(b); break;
     case SYS_MMAP2:         res = sys_mmap2(b, c, (int)s, (int)di); break;
@@ -757,9 +852,29 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_NANOSLEEP:     res = sys_nanosleep(b); break;
     case SYS_CLOCK_NANOSLEEP:   res = sys_clock_nanosleep((int)c, d, 0); break;
     case SYS_CLOCK_NANOSLEEP64: res = sys_clock_nanosleep((int)c, d, 1); break;
-    case SYS_RT_SIGACTION:
-    case SYS_RT_SIGPROCMASK:
-    case SYS_SET_ROBUST_LIST: res = 0; break;  /* signaux : plus tard */
+    case SYS_RT_SIGACTION:  res = sys_rt_sigaction((int)b, c, d, s); break;
+    case SYS_RT_SIGPROCMASK: res = sys_rt_sigprocmask((int)b, c, d, s); break;
+    case SYS_RT_SIGPENDING: res = sys_rt_sigpending(b, c); break;
+    case SYS_RT_SIGSUSPEND: res = sys_rt_sigsuspend(b, c); break;
+    case SYS_PAUSE:         res = sys_pause(); break;
+    case SYS_SIGRETURN:     return sys_sigreturn(r, 0);
+    case SYS_RT_SIGRETURN:  return sys_sigreturn(r, 1);
+    case SYS_SIGALTSTACK:                      /* pas de pile de secours : toujours "desactivee" */
+        if (c && memoire_ok(c, 12)) { ((uint32_t *)c)[0] = 0; ((uint32_t *)c)[1] = 2; ((uint32_t *)c)[2] = 0; }
+        res = 0;
+        break;
+    case SYS_POLL:          res = sys_poll(b, c, (int)d); break;
+    case SYS_PPOLL:
+    case SYS_PPOLL64: {                        /* delai : struct timespec (32 ou 64 bits) */
+        int ms = -1;
+        if (d && memoire_ok(d, r->eax == SYS_PPOLL ? 8 : 16)) {
+            if (r->eax == SYS_PPOLL) ms = ((int32_t *)d)[0] * 1000 + ((int32_t *)d)[1] / 1000000;
+            else ms = (int32_t)((int64_t *)d)[0] * 1000 + (int32_t)((int64_t *)d)[1] / 1000000;
+        }
+        res = sys_poll(b, c, ms);
+        break;
+    }
+    case SYS_SET_ROBUST_LIST: res = 0; break;
     case SYS_READLINK:
     case SYS_READLINKAT:    res = -ENOENT; break;
     case SYS_PRCTL:         res = -EINVAL; break;      /* nom du processus, etc. : pas encore */

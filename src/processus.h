@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include "fichiers.h"
 #include "descripteurs.h"
+#include "signaux.h"
 
 /* Ce que le noyau retient pour chaque processus */
 struct processus_info {
@@ -12,6 +13,9 @@ struct processus_info {
     struct objet *fds[FD_MAX];          /* descripteurs ouverts (0 = libre) */
     uint8_t fermer_exec[FD_MAX];        /* FD_CLOEXEC : ferme par execve */
     char cwd[256];                      /* dossier courant (chemin complet) */
+    uint32_t pgid, sid;                 /* groupe de processus et session (Ctrl+C, shells) */
+    uint32_t dernier_appel;             /* numero de l'appel systeme en cours (SA_RESTART) */
+    struct signaux signaux;
 };
 
 /* Resultat du chargement d'un ELF dans un espace memoire neuf */

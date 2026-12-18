@@ -23,6 +23,12 @@ void     tache_remplacer(const char *nom, struct chargement *c, struct registres
 int      tache_attendre_enfant(int pid, int *code, int sans_attente);
 uint32_t tache_parent(void);
 uint32_t *tache_repertoire_de(uint32_t id);
+uint32_t tache_prochain_id(void);
+struct processus_info *tache_processus_de(uint32_t id);
+void     tache_reveiller(uint32_t id);
+int      tache_est_enfant(uint32_t id);
+typedef void (*visite_processus)(uint32_t id, struct processus_info *p, void *ctx);
+void     tache_pour_chaque_processus(visite_processus f, void *ctx);
 void     tache_ceder(void);                      /* laisser la main aux autres */
 void     tache_dormir(uint32_t millisecondes);
 void     tache_sortir(void);                     /* terminer la tache en cours */

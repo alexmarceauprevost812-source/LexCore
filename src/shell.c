@@ -10,6 +10,7 @@
 #include "interruptions.h"
 #include "io.h"
 #include "processus.h"
+#include "terminal.h"
 
 #define LIGNE_MAX 128
 
@@ -22,8 +23,8 @@ static void lire_ligne(char *ligne) {
     int n = 0;
     for (;;) {
         char c = entree_lire();
-        if (c == '\n') { kputc('\n'); break; }
-        if (c == '\b') { if (n > 0) { n--; kputs("\b"); } continue; }
+        if (c == '\n' || c == '\r') { kputc('\n'); break; }
+        if (c == '\b' || c == 127) { if (n > 0) { n--; kputs("\b \b"); } continue; }
         if (c < ' ' || n == LIGNE_MAX - 1) continue;
         ligne[n++] = c;
         kputc(c);
@@ -113,9 +114,16 @@ static void lancer(char *nom, char *arguments) {
     }
     int id = processus_lancer(chemin, argv);
     if (id < 0) { kprintf("%s : %s\n", nom, processus_erreur(id)); return; }
+    terminal_reinitialiser((uint32_t)id);      /* le programme est au premier plan : Ctrl+C le vise */
     tache_attendre((uint32_t)id);
+    terminal_reinitialiser(0);                 /* reglages par defaut, meme s'il les a changes */
     int code = tache_dernier_code();
-    if (code) {
+    if (code & 0x100) {
+        console_couleur(JAUNE, NOIR);
+        kprintf("\n(%s arrete par le signal %d%s)\n", nom, code & 0x7F,
+                (code & 0x7F) == 2 ? " : Ctrl+C" : (code & 0x7F) == 11 ? " : faute de memoire" : "");
+        console_couleur(GRIS_CLAIR, NOIR);
+    } else if (code) {
         console_couleur(JAUNE, NOIR);
         kprintf("(%s s'est termine avec le code %d)\n", nom, code);
         console_couleur(GRIS_CLAIR, NOIR);

@@ -82,13 +82,16 @@ run: all
 
 # Test sans ecran : demarre, tape quelques commandes par le port serie, affiche tout
 test: all
-	(sleep 14; for c in "sh -i" "echo Bonjour de BusyBox sur \$$(uname -s)" \
-	   "cat /lexos/portail.txt | grep -i windows | tr a-z A-Z" "seq 1 1000 | grep 7 | wc -l" \
-	   "cd /essais && pwd && ls -l && cat /etc/hostname" "for x in un deux trois; do echo \"-> \$$x\"; done" \
-	   "echo 'ecrit par BusyBox' > note.txt && cat note.txt && rm note.txt" \
-	   "ls /bin | wc -l" "awk 'BEGIN { print 6 * 7 }'" "busybox | head -1" exit taches mem; \
-	   do printf '%s\r' "$$c"; sleep 1.5; done; sleep 1) | \
-	   timeout 45 $(QEMU) -display none -serial stdio || true
+	sh outils/clavier-serie.sh 16 \
+	   "sleep 30" "^C" \
+	   "sh -i" "echo Bonjour de BusyBox sur \$$(uname -s)" \
+	   "cat /lexos/portail.txt | grep -i windows | tr a-z A-Z" "seq 1 1000 | grep 7 | wc -l" PAUSE=3 \
+	   "sleep 30" PAUSE=1 "^C" "echo code=\$$?" \
+	   "seq 1 99999999 | wc -l" PAUSE=1 "^C" "echo le shell est toujours la" \
+	   "cd /essais && ls -l && cat /etc/hostname" \
+	   "vi vi.txt" PAUSE=1 "iBonjour depuis vi sur LexCore" "\033" ":wq" PAUSE=1 "cat vi.txt && rm vi.txt" \
+	   "ls /bin | wc -l" "exit" "taches" "mem" | \
+	   timeout 90 $(QEMU) -display none -serial stdio || true
 	@echo "==> Verification du disque par e2fsck (l'outil officiel de Linux)"
 	e2fsck -fn $(DISQUE)
 

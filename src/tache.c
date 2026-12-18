@@ -7,6 +7,7 @@
 #include "console.h"
 #include "io.h"
 #include "processus.h"
+#include "signaux.h"
 
 #define TAILLE_PILE (16 * 1024)
 
@@ -253,6 +254,11 @@ void tache_terminer_courante(int code) {
             z->pid = courante->id; z->ppid = courante->parent; z->code = code;
             z->suivant = zombies; zombies = z;
         }
+        struct tache *parent = trouver(courante->parent);
+        if (parent) {
+            if (parent->proc) signal_envoyer_a(parent->proc, parent->id, SIGCHLD);
+            if (parent->etat == ENDORMIE) parent->etat = PRETE;   /* wait() le voit tout de suite */
+        }
     }
     irq_restaurer(f);
 }
@@ -283,6 +289,7 @@ int tache_attendre_enfant(int pid, int *code, int sans_attente) {
         irq_restaurer(f);
         if (!enfants) return -10;
         if (sans_attente) return 0;
+        if (signal_interrompt()) return -4;      /* EINTR */
         tache_dormir(10);
     }
 }
@@ -319,6 +326,33 @@ void tache_attendre(uint32_t id) {
 }
 
 uint32_t tache_parent(void) { return courante->parent; }
+
+uint32_t tache_prochain_id(void) { return prochain_id; }
+
+struct processus_info *tache_processus_de(uint32_t id) {
+    struct tache *t = trouver(id);
+    return t ? t->proc : 0;
+}
+
+void tache_reveiller(uint32_t id) {
+    struct tache *t = trouver(id);
+    if (t && t->etat == ENDORMIE) t->etat = PRETE;
+}
+
+int tache_est_enfant(uint32_t id) {
+    struct tache *t = trouver(id);
+    return t && t->parent == courante->id;
+}
+
+void tache_pour_chaque_processus(visite_processus f, void *ctx) {
+    uint32_t fl = irq_couper();
+    struct tache *t = courante;
+    do {
+        if (t->proc && t->etat != TERMINEE) f(t->id, t->proc, ctx);
+        t = t->suivante;
+    } while (t != courante);
+    irq_restaurer(fl);
+}
 
 uint32_t *tache_repertoire_de(uint32_t id) {
     struct tache *t = trouver(id);
@@ -363,6 +397,7 @@ void tache_remplacer(const char *nom, struct chargement *c, struct registres *r)
     pages_detruire_espace(ancien);
     copier_nom(courante->nom, nom);
     descripteurs_fermer(courante->proc, 1);    /* ceux marques FD_CLOEXEC */
+    signaux_execve(&courante->proc->signaux);
     processus_reinitialiser_memoire(courante->proc, c->brk);
     gdt_tls(0, 0);
     if (courante->fpu) {

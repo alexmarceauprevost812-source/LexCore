@@ -3,6 +3,7 @@
 #include "interruptions.h"
 #include "tache.h"
 #include "io.h"
+#include "terminal.h"
 
 #define TAILLE 256
 #define COM1   0x3F8
@@ -17,6 +18,23 @@ void entree_ajouter(char c) {
     tete = suivant;
 }
 
+int entree_essayer(char *c) {
+    uint32_t f = irq_couper();
+    if (tete == queue) { irq_restaurer(f); return 0; }
+    *c = tampon[queue];
+    queue = (queue + 1) % TAILLE;
+    irq_restaurer(f);
+    return 1;
+}
+
+int entree_disponible(void) { return (int)((tete + TAILLE - queue) % TAILLE); }
+
+void entree_vider(void) {
+    uint32_t f = irq_couper();
+    queue = tete;
+    irq_restaurer(f);
+}
+
 char entree_lire(void) {
     while (tete == queue) tache_dormir(10);
     char c = tampon[queue];
@@ -27,10 +45,7 @@ char entree_lire(void) {
 static void serie_recu(struct registres *r) {
     (void)r;
     while (inb(COM1 + 5) & 1) {
-        char c = (char)inb(COM1);
-        if (c == '\r') c = '\n';
-        if (c == 0x7F) c = '\b';
-        entree_ajouter(c);
+        terminal_recevoir((char)inb(COM1));   /* les touches brutes, comme un vrai terminal */
     }
 }
 

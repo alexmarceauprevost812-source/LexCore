@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <signal.h>
 
 static int echecs;
 
@@ -79,7 +80,8 @@ int main(void) {
     verifier(strstr(tampon, "argv[1] = \"capture\"") != NULL && WEXITSTATUS(statut) == 2,
              "dup2 + execve : la sortie de /bin/args passe dans le tube");
 
-    /* 4. plus de lecteur : write echoue avec EPIPE */
+    /* 4. plus de lecteur : write echoue avec EPIPE (SIGPIPE ignore, sinon il nous tuerait) */
+    signal(SIGPIPE, SIG_IGN);
     pipe(t);
     close(t[0]);
     verifier(write(t[1], "x", 1) == -1 && errno == EPIPE, "ecrire sans lecteur : EPIPE");

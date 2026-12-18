@@ -1,0 +1,13 @@
+/* LexCore - terminal (tty) : la "discipline de ligne" de Linux pour la console
+ * - mode ligne (ICANON) : edition avec Retour arriere, Ctrl+U, Ctrl+W, Ctrl+D
+ * - mode brut : les touches arrivent une a une (editeurs, shell avec historique)
+ * - Ctrl+C / Ctrl+\ envoient SIGINT / SIGQUIT au groupe de processus au premier plan
+ * Les reglages se lisent et s'ecrivent avec ioctl(TCGETS / TCSETS), comme sous Linux. */
+#pragma once
+#include <stdint.h>
+
+void terminal_recevoir(char c);                  /* une touche arrive (interruption) */
+int  terminal_lire(char *tampon, uint32_t taille, int sans_attente);
+int  terminal_ioctl(uint32_t commande, uint32_t arg);
+int  terminal_lecture_prete(void);               /* pour poll() */
+void terminal_reinitialiser(uint32_t premier_plan);   /* reglages par defaut, nouveau groupe */

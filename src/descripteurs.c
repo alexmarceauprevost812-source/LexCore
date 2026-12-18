@@ -4,7 +4,9 @@
 #include "memoire.h"
 #include "tache.h"
 #include "io.h"
+#include "signaux.h"
 
+#define EINTR  4
 #define EAGAIN 11
 #define ENOMEM 12
 #define EPIPE  32
@@ -69,6 +71,7 @@ int tube_lire(struct tube *t, uint8_t *dest, uint32_t taille, int sans_attente) 
         irq_restaurer(f);
         if (fini) return 0;
         if (sans_attente) return -EAGAIN;
+        if (signal_interrompt()) return -EINTR;
         tache_dormir(10);
     }
 }
@@ -91,6 +94,7 @@ int tube_ecrire(struct tube *t, const uint8_t *src, uint32_t taille, int sans_at
         }
         irq_restaurer(f);
         if (sans_attente) return ecrit ? (int)ecrit : -EAGAIN;
+        if (signal_interrompt()) return ecrit ? (int)ecrit : -EINTR;
         tache_dormir(10);
     }
     return (int)ecrit;
