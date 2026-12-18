@@ -14,6 +14,10 @@
 #include <pthread.h>
 #include <unistd.h>
 #include <asm/ldt.h>
+#include <sys/mman.h>
+#include <sys/uio.h>
+#include <stdint.h>
+#include <sched.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -195,6 +199,30 @@ int main(void) {
     verifier(sigaltstack(&non, 0) == 0 && sigaltstack(0, &vieux) == 0 && (vieux.ss_flags & SS_DISABLE),
              "sigaltstack : SS_DISABLE la retire");
     signal(SIGUSR1, SIG_DFL);
+
+    /* Blindage : des pointeurs et des tailles pieges, que le noyau doit refuser sans planter */
+    long enfant = syscall(SYS_clone, CLONE_CHILD_SETTID | SIGCHLD, 0, 0, 0, (void *)0xC0100000u);
+    if (enfant == 0) _exit(0);
+    int st_clone = -1;
+    verifier(enfant > 0 && waitpid((pid_t)enfant, &st_clone, 0) == enfant && WIFEXITED(st_clone),
+             "clone CHILD_SETTID vers le noyau (0xC0100000) : ignore, le noyau tient");
+    int paire[2];
+    if (socketpair(AF_UNIX, SOCK_DGRAM, 0, paire) == 0) {
+        uint32_t taille_gros = (4u << 20) + 4;        /* 1024 x (4 Mo + 4) = 4 Go + 4 Ko : la somme ferait le tour */
+        char *gros = mmap(0, taille_gros, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        static struct iovec v[1024];
+        for (int i = 0; i < 1024; i++) { v[i].iov_base = gros; v[i].iov_len = taille_gros; }
+        struct msghdr m = { .msg_iov = v, .msg_iovlen = 1024 };
+        verifier(gros != MAP_FAILED && sendmsg(paire[0], &m, 0) == -1 && errno == EMSGSIZE,
+                 "sendmsg : 1024 morceaux dont la somme fait le tour de 4 Go, EMSGSIZE");
+        munmap(gros, taille_gros);
+        uint32_t controle[8] = { 0xFFFFFFF0u, SOL_SOCKET, SCM_RIGHTS, 0 };
+        struct iovec un = { .iov_base = "x", .iov_len = 1 };
+        struct msghdr mc = { .msg_iov = &un, .msg_iovlen = 1, .msg_control = controle, .msg_controllen = sizeof controle };
+        verifier(sendmsg(paire[0], &mc, 0) == -1 && errno == EINVAL,
+                 "sendmsg : donnees de controle de 4 Go annoncees, EINVAL (et pas de boucle sans fin)");
+        close(paire[0]); close(paire[1]);
+    } else verifier(0, "socketpair pour le blindage");
 
     printf("systeme : %s\n", echecs ? "des essais ont echoue" : "tout est juste");
     return echecs;

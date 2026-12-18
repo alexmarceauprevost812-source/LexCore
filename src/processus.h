@@ -41,7 +41,8 @@ struct chargement {
 
 /* Codes d'erreur (negatifs) :
  *   -1 introuvable  -2 format inconnu  -3 adresses interdites  -4 memoire
- *   -5 fonction Windows pas encore recreee par LexCore  -6 interpreteur ELF introuvable */
+ *   -5 fonction Windows pas encore recreee par LexCore  -6 interpreteur ELF introuvable
+ *   -7 programme trop gros  -8 c'est un dossier */
 int  processus_charger(const char *chemin, char *const argv[], char *const envp[],
                        struct chargement *res);
 void processus_reinitialiser_memoire(struct processus_info *proc, const struct chargement *c);

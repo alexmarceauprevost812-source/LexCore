@@ -17,6 +17,8 @@ struct chargement;
 
 /* 1 si l'image commence comme un .exe Windows ("MZ") */
 int portail_est_windows(const uint8_t *image, uint32_t taille);
+/* 1 si ses en-tetes PE 32 bits x86 sont complets et coherents (avant de l'envoyer a Wine) */
+int portail_pe_valide(const uint8_t *image, uint32_t taille);
 
 /* Charge un .exe 32 bits dans un espace memoire neuf (memes codes d'erreur que
  * processus_charger, plus -5 : fonction Windows pas encore recreee par LexCore). */

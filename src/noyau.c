@@ -18,7 +18,7 @@
 #include "clavier.h"
 #include "entree.h"
 
-#define LEXCORE_VERSION "0.21"
+#define LEXCORE_VERSION "0.22"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -362,6 +362,7 @@ static void essais_linux(void) {
     verifier(lancer_et_attendre("/bin/verrous") == 0, "Linux : verrous de fichiers, permissions, /proc/self/exe, statfs");
     verifier(lancer_et_attendre("/bin/minuteries") == 0, "Linux : horloge fine, alarm, setitimer, MAP_FIXED bas");
     verifier(lancer_et_attendre("/bin/systeme") == 0, "Linux : liens symboliques, socket, posix_spawn, TLS, /proc, /sys");
+    verifier(lancer_et_attendre("/bin/portail") == 0, "Blindage : le Portail refuse proprement 16 fichiers douteux (ELF et .exe pieges)");
     verifier(lancer_et_attendre("/bin/attente") == 0, "Linux : poll, select, epoll (EPOLLET), eventfd");
     verifier(lancer_et_attendre("/bin/prises") == 0, "Linux : sockets Unix (connect/accept, SCM_RIGHTS)");
     verifier(lancer_et_attendre("/bin/partage") == 0, "Linux : memoire partagee (MAP_SHARED, fork, fichier, msync)");

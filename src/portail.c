@@ -110,6 +110,37 @@ int portail_est_windows(const uint8_t *image, uint32_t taille) {
     return taille >= 0x40 && image[0] == 'M' && image[1] == 'Z';
 }
 
+/* En-tetes d'un .exe 32 bits x86, tous dans le fichier. Chaque test est ecrit
+ * "a > taille - b" plutot que "a + b > taille" : une addition piegee ne peut pas
+ * faire le tour des 32 bits et passer le test. 0 si valide, -2 sinon. */
+#define TAILLE_OPT_FIXE 96                      /* en-tete optionnel PE32 sans ses repertoires */
+static int pe_entetes(const uint8_t *f, uint32_t taille, const struct pe_coff **coff,
+                      const struct pe_optionnel **opt, uint32_t *pos_sections, uint32_t *nb_rep) {
+    if (!portail_est_windows(f, taille)) return -2;
+    uint32_t pos_pe = *(const uint32_t *)(f + 0x3C);
+    if (taille < sizeof(struct pe_coff) + TAILLE_OPT_FIXE ||
+        pos_pe > taille - sizeof(struct pe_coff) - TAILLE_OPT_FIXE) return -2;
+    const struct pe_coff *c = (const struct pe_coff *)(f + pos_pe);
+    const struct pe_optionnel *o = (const struct pe_optionnel *)(c + 1);
+    if (c->signature != 0x00004550 || c->machine != MACHINE_I386 || o->magie != OPTIONNEL_PE32) return -2;
+    uint32_t reste = taille - pos_pe - sizeof *c;               /* octets apres l'en-tete COFF */
+    if (c->taille_optionnel < TAILLE_OPT_FIXE || c->taille_optionnel > reste) return -2;
+    uint32_t n = o->nb_repertoires < 16 ? o->nb_repertoires : 16;
+    uint32_t place = (c->taille_optionnel - TAILLE_OPT_FIXE) / sizeof(struct pe_repertoire);
+    if (n > place) n = place;                                   /* jamais lus hors de l'en-tete */
+    uint32_t pos = pos_pe + sizeof *c + c->taille_optionnel;
+    if (c->nb_sections > (taille - pos) / sizeof(struct pe_section)) return -2;
+    if (coff) *coff = c;
+    if (opt) *opt = o;
+    if (pos_sections) *pos_sections = pos;
+    if (nb_rep) *nb_rep = n;
+    return 0;
+}
+
+int portail_pe_valide(const uint8_t *image, uint32_t taille) {
+    return pe_entetes(image, taille, 0, 0, 0, 0) == 0;
+}
+
 /* Une chaine a l'adresse relative rva, entierement dans l'image */
 static const char *chaine_image(const uint8_t *img, uint32_t taille, uint32_t rva) {
     if (rva >= taille) return 0;
@@ -138,18 +169,14 @@ int portail_charger(const char *chemin, const uint8_t *fichier, uint32_t taille_
                     char *const argv[], struct chargement *res) {
     (void)chemin;
     /* 1. En-tetes : "MZ", puis "PE\0\0" a la position e_lfanew */
-    uint32_t pos_pe = *(const uint32_t *)(fichier + 0x3C);
-    if (pos_pe > taille_fichier || taille_fichier - pos_pe < sizeof(struct pe_coff) + 96) return -2;
-    const struct pe_coff *coff = (const struct pe_coff *)(fichier + pos_pe);
-    const struct pe_optionnel *opt = (const struct pe_optionnel *)(coff + 1);
-    if (coff->signature != 0x00004550 || coff->machine != MACHINE_I386 || opt->magie != OPTIONNEL_PE32)
-        return -2;                                  /* pas un .exe 32 bits x86 */
-    uint32_t pos_sections = pos_pe + sizeof *coff + coff->taille_optionnel;
-    if (pos_sections + coff->nb_sections * sizeof(struct pe_section) > taille_fichier) return -2;
+    const struct pe_coff *coff;
+    const struct pe_optionnel *opt;
+    uint32_t pos_sections, nb_rep;
+    if (pe_entetes(fichier, taille_fichier, &coff, &opt, &pos_sections, &nb_rep) < 0)
+        return -2;                                  /* pas un .exe 32 bits x86 bien forme */
     uint32_t taille = opt->taille_image;
-    if (taille == 0 || taille > IMAGE_MAX || opt->taille_entetes > taille ||
+    if (taille < 64 || taille > IMAGE_MAX || opt->taille_entetes > taille ||
         opt->taille_entetes > taille_fichier || opt->entree >= taille) return -3;
-    uint32_t nb_rep = opt->nb_repertoires < 16 ? opt->nb_repertoires : 16;
     struct pe_repertoire imports = nb_rep > REPERTOIRE_IMPORTS ? opt->repertoires[REPERTOIRE_IMPORTS] : (struct pe_repertoire){0, 0};
     struct pe_repertoire relocs  = nb_rep > REPERTOIRE_RELOCS  ? opt->repertoires[REPERTOIRE_RELOCS]  : (struct pe_repertoire){0, 0};
 
@@ -180,16 +207,19 @@ int portail_charger(const char *chemin, const uint8_t *fichier, uint32_t taille_
     /* 4. Relocations : chaque adresse absolue du programme glisse de (base - ImageBase) */
     uint32_t ecart = base - opt->image_base;
     if (!erreur && ecart) {
-        uint32_t p = relocs.adresse, fin = relocs.adresse + relocs.taille;
-        if (fin > taille || fin < p) erreur = -3;
-        while (!erreur && p + 8 <= fin) {
+        uint32_t p = relocs.adresse, fin;
+        if (p > taille || relocs.taille > taille - p) erreur = -3;
+        fin = erreur ? 0 : p + relocs.taille;
+        while (!erreur && fin - p >= 8) {
             uint32_t page = *(uint32_t *)(img + p), octets = *(uint32_t *)(img + p + 4);
-            if (octets < 8 || p + octets > fin) { erreur = -3; break; }
+            if (octets < 8 || octets > fin - p) { erreur = -3; break; }
             for (uint32_t k = 8; k + 2 <= octets; k += 2) {
                 uint16_t e = *(uint16_t *)(img + p + k);
-                uint32_t type = e >> 12, cible = page + (e & 0xFFF);
+                uint32_t type = e >> 12;
                 if (type == RELOC_RIEN) continue;
-                if (type != RELOC_32BITS || cible + 4 > taille) { erreur = -3; break; }
+                if (type != RELOC_32BITS || page > taille || (e & 0xFFF) > taille - page ||
+                    page + (e & 0xFFF) > taille - 4) { erreur = -3; break; }
+                uint32_t cible = page + (e & 0xFFF);
                 *(uint32_t *)(img + cible) += ecart;
             }
             p += octets;
@@ -201,14 +231,15 @@ int portail_charger(const char *chemin, const uint8_t *fichier, uint32_t taille_
     uint32_t nb_ponts = 0;
     if (!erreur && imports.taille) {
         for (uint32_t d = imports.adresse; !erreur; d += sizeof(struct pe_import)) {
-            if (d + sizeof(struct pe_import) > taille) { erreur = -3; break; }
+            if (d > taille - sizeof(struct pe_import)) { erreur = -3; break; }
             const struct pe_import *imp = (const struct pe_import *)(img + d);
             if (!imp->nom_dll) break;
             const char *dll = chaine_image(img, taille, imp->nom_dll);
             uint32_t noms = imp->noms ? imp->noms : imp->adresses;
             if (!dll || !imp->adresses) { erreur = -3; break; }
             for (uint32_t k = 0; ; k += 4) {
-                if (noms + k + 4 > taille || imp->adresses + k + 4 > taille) { erreur = -3; break; }
+                if (noms > taille - 4 || k > taille - 4 - noms ||
+                    imp->adresses > taille - 4 || k > taille - 4 - imp->adresses) { erreur = -3; break; }
                 uint32_t entree = *(uint32_t *)(img + noms + k);
                 if (!entree) break;
                 const char *nom = (entree & 0x80000000u) ? 0 : chaine_image(img, taille, entree + 2);

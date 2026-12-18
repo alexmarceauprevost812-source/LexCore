@@ -161,7 +161,14 @@ test: all
 	@echo "==> Verification du disque par e2fsck (l'outil officiel de Linux)"
 	e2fsck -fn $(DISQUE)
 
+# Essai lent du chemin Wine, a rouler avant chaque version : bonjour.exe tape
+# directement (le Portail le confie a Wine) et "wine cmd /c echo". Le dossier de
+# Wine est prepare une fois (wineboot, 10 a 20 minutes) et garde a cote de la racine (prefixe-wine)
+# tant que Wine ne change pas ; chaque essai roule sur un disque neuf.
+test-wine: all
+	sh outils/test-wine.sh $(NOYAU) $(DISQUE) $(dir $(RACINE))prefixe-wine $(RACINE)
+
 clean:
 	rm -rf build
 
-.PHONY: all run test clean
+.PHONY: all run test test-wine clean

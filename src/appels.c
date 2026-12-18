@@ -1355,7 +1355,7 @@ static int32_t envoyer(int fd, uint32_t iov, uint32_t niov, uint32_t controle, u
     for (uint32_t pos = 0; controle && pos + 12 <= controle_taille; ) {
         uint32_t *c = (uint32_t *)(controle + pos);
         uint32_t lg = c[0];
-        if (lg < 12 || pos + lg > controle_taille) return -EINVAL;
+        if (lg < 12 || lg > controle_taille - pos) return -EINVAL;   /* sans addition qui deborde */
         if (c[1] == SOL_SOCKET && c[2] == SCM_RIGHTS) {
             for (uint32_t i = 0; i < (lg - 12) / 4; i++) {
                 if (nfds >= PRISE_FDS_MAX) return -EINVAL;
@@ -1369,8 +1369,11 @@ static int32_t envoyer(int fd, uint32_t iov, uint32_t niov, uint32_t controle, u
         pos += (lg + 3) & ~3u;
     }
     uint32_t total = 0;
-    for (uint32_t i = 0; i < niov; i++) total += ((uint32_t *)iov)[2 * i + 1];
-    if (total > 1024 * 1024) return -EMSGSIZE;
+    for (uint32_t i = 0; i < niov; i++) {        /* chaque ajout est borne : la somme ne fait pas le tour */
+        uint32_t lg = ((uint32_t *)iov)[2 * i + 1];
+        if (lg > 1024 * 1024 - total) return -EMSGSIZE;
+        total += lg;
+    }
     uint8_t *tampon = kmalloc(total ? total : 1);
     if (!tampon) return -ENOMEM;
     for (uint32_t i = 0, k = 0; i < niov; i++) {
@@ -1391,8 +1394,10 @@ static int32_t recevoir(int fd, uint32_t iov, uint32_t niov, uint32_t controle, 
     struct prise *p = prise_de(fd, &e);
     if (!p) return e;
     uint32_t total = 0;
-    for (uint32_t i = 0; i < niov; i++) total += ((uint32_t *)iov)[2 * i + 1];
-    if (total > 1024 * 1024) total = 1024 * 1024;
+    for (uint32_t i = 0; i < niov && total < 1024 * 1024; i++) {
+        uint32_t lg = ((uint32_t *)iov)[2 * i + 1];
+        total += lg < 1024 * 1024 - total ? lg : 1024 * 1024 - total;
+    }
     uint8_t *tampon = kmalloc(total ? total : 1);
     if (!tampon) return -ENOMEM;
     struct objet *fds[PRISE_FDS_MAX];
@@ -1837,7 +1842,9 @@ static int32_t sys_fork(struct registres *r, uint32_t drapeaux, uint32_t parent_
     if ((drapeaux & CLONE_PARENT_SETTID) && memoire_ok(parent_tid, 4)) *(uint32_t *)parent_tid = (uint32_t)pid;
     if (drapeaux & CLONE_CHILD_SETTID) {        /* ecrire le tid dans la memoire de l'enfant */
         uint32_t *rep = tache_repertoire_de((uint32_t)pid);
-        uint32_t phys = rep ? pages_traduire_dans(rep, enfant_tid) : 0;
+        /* seulement dans l'espace des programmes : jamais dans le noyau, present dans tous les repertoires */
+        uint32_t phys = rep && enfant_tid >= ESPACE_UTILISATEUR_DEBUT && enfant_tid <= ESPACE_UTILISATEUR_FIN - 4
+                        ? pages_traduire_dans(rep, enfant_tid) : 0;
         if (phys && (enfant_tid & 0xFFF) <= 0xFFC) *(uint32_t *)PHYS(phys) = (uint32_t)pid;
     }
     return pid;
@@ -1886,7 +1893,7 @@ static int32_t sys_execve(struct registres *r, uint32_t chemin_u, uint32_t argv_
     e = processus_charger(chemin, argv, envp, &c);
     if (e < 0) {
         kfree(zone);
-        return e == -1 || e == -6 ? -ENOENT : e == -4 ? -ENOMEM : -ENOEXEC;
+        return e == -1 || e == -6 ? -ENOENT : e == -4 ? -ENOMEM : e == -7 ? -ENOMEM : e == -8 ? -EACCES : -ENOEXEC;
     }
     struct processus_info *moi = tache_processus();
     int i = 0;

@@ -37,7 +37,24 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.21 (le Portail confie les `.exe` à Wine)
+## État actuel : v0.22 (blindage, 1re partie : le Portail strict)
+
+**Un fichier piégé ne peut plus faire lire ou écrire le noyau hors de ses tampons.** Les deux chargeurs (ELF et PE) ont été relus, et chaque vérification de bornes s'écrit maintenant `a > taille - b` plutôt que `a + b > taille` : une valeur piégée comme `0xFFFFFFF0` ne peut plus faire « le tour » des 32 bits et passer le test. C'était possible avant pour les relocations d'un `.exe` (une écriture hors de l'image), ses importations, la table des segments d'un ELF et son `PT_INTERP`.
+
+- **Le Portail vérifie l'en-tête PE avant d'envoyer un `.exe` à Wine** : un fichier qui commence par « MZ » sans en-tête PE 32 bits x86 complet est refusé (`ENOEXEC`) au lieu d'être confié à Wine.
+- Un programme de plus de 64 Mo est refusé (`ENOMEM`), un dossier aussi (`EACCES`).
+- **Nouvel essai `/bin/portail`** : 16 fichiers douteux (vide, tronqués, ELF 64 bits, `e_lfanew`, table des segments et `PT_INTERP` à `0xFFFFFFF0`, `.exe` 64 bits, en-tête optionnel trop court, 65 535 sections, importations, relocation vers `0xFFFFF000`, bloc de relocations de 4 Go…) sont tous refusés avec la bonne erreur, et le `.exe` intact roule toujours.
+
+**Audit des pointeurs** : chaque appel système a été relu pour voir si un pointeur venant d'un programme est vérifié avant que le noyau s'en serve. Trois vrais trous ont été trouvés et fermés, chacun avec son essai :
+- `clone` avec `CLONE_CHILD_SETTID` pouvait écrire 4 octets n'importe où dans le noyau ;
+- `sendmsg` additionnait les tailles de 1024 morceaux sans surveiller le débordement : la somme faisait le tour, et le noyau copiait plus de 4 Go dans un tampon de 4 Ko ;
+- une taille piégée dans les données de contrôle de `sendmsg` faisait tourner le noyau en rond, interruptions coupées (la machine gelait).
+
+**`make test-wine`**, un essai lent à rouler avant chaque version : `bonjour.exe` tapé directement (le Portail → Wine) et `wine cmd /c echo`, puis l'absence de plantage et `e2fsck`. Le dossier de Wine (`wineboot`, 10 à 20 minutes sous QEMU) est préparé une seule fois et gardé tant que Wine ne change pas ; chaque essai roule ensuite sur un disque neuf, en environ 1 minute.
+
+Reste connu, pour la suite du blindage : un appel qui **dort** (lecture d'un tube, `poll`, `wait`…) vérifie son tampon avant de dormir, puis écrit dedans au réveil. Si un autre thread a retiré cette mémoire entre-temps, le noyau plante. La vraie correction (une copie qui rend `EFAULT` au lieu de planter, comme `copy_to_user` de Linux) touche l'architecture : les options seront présentées avant de commencer.
+
+### v0.21 : le Portail confie les `.exe` à Wine
 
 **On tape `bonjour.exe` et c'est Wine qui le fait rouler.** Le Portail voit un `.exe` et lance à sa place `/opt/wine/bin/wine bonjour.exe ...`, comme `binfmt_misc` sous Linux. `cmd /c echo` marche aussi. Le chargeur PE de LexCore reste en secours : la commande `portail natif` du shell, ou `LEXCORE_PORTAIL=natif` dans l'environnement, lui renvoie les `.exe` (`portail wine` revient à Wine, le choix par défaut si Wine est installé). Le disque contient déjà `/root/.wine/user.reg` (pilote d'affichage vide), et les programmes reçoivent `HOME=/root`.
 
@@ -299,6 +316,7 @@ Le contenu du dossier `racine/` est copié sur le disque virtuel `build/disque.i
 make        # construit build/lexcore.bin
 make run    # ouvre LexCore dans QEMU
 make test   # démarre sans écran, tape des commandes, puis vérifie le disque avec e2fsck
+make test-wine  # plus lent : bonjour.exe et cmd.exe par Wine (à rouler avant chaque version)
 ```
 
 Depuis Windows (PowerShell) :
@@ -321,7 +339,7 @@ Depuis Windows (PowerShell) :
    - étape 1 ✅ premier `.exe` natif (chargeur PE, kernel32 minimal : 4 fonctions) ;
    - étape 2 : un côté Linux assez fort pour Wine — a. bibliothèques dynamiques ✅ ; b. threads (`clone`, `futex`, TLS) ✅ ; c. mémoire partagée ✅, journal `trace` ✅, sockets Unix avec `SCM_RIGHTS` ✅, `poll`/`select`/`epoll`/`eventfd` ✅, minuteries et `MAP_FIXED` bas ✅ ; d. ce que Wine demande : verrous, permissions, `/proc/self/exe` ✅, `wine --version` et `wineserver` ✅ ;
    - étape 3 ✅ Wine en mode console, branché au Portail : `wineboot -i` ✅, `bonjour.exe` et `cmd /c echo` par Wine ✅, le Portail confie les `.exe` à Wine ✅ (le chargeur maison reste en secours) ;
-   - étape 3b, blindage : que les deux mondes ne puissent pas se nuire. Limites par processus (mémoire, processeur, fichiers ouverts) que LexCore fait respecter ; permissions de fichiers appliquées et un utilisateur à part pour Wine ; un Portail qui refuse proprement tout fichier douteux (ELF ou `.exe` tronqué, invalide, piégé), avec un essai pour chaque cas; au démarrage, libérer les fichiers « orphelins » (effacés mais encore ouverts quand la machine a été coupée), comme Linux ;
+   - étape 3b, blindage (en cours : Portail strict ✅, audit des pointeurs ✅) : que les deux mondes ne puissent pas se nuire. Limites par processus (mémoire, processeur, fichiers ouverts) que LexCore fait respecter ; permissions de fichiers appliquées et un utilisateur à part pour Wine ; un Portail qui refuse proprement tout fichier douteux (ELF ou `.exe` tronqué, invalide, piégé), avec un essai pour chaque cas; au démarrage, libérer les fichiers « orphelins » (effacés mais encore ouverts quand la machine a été coupée), comme Linux ;
    - étape 4 : graphisme (framebuffer, serveur d'affichage), le Bloc-notes de Wine ;
    - étape 4b, vrai PC : démarrer LexCore depuis une **clé USB**, sans toucher au disque de l'ordinateur. Il faut le démarrage UEFI (GRUB), un pilote de disque moderne (AHCI, puis NVMe) et le clavier USB. Une partition sur le disque, seulement quand tout marche sur la clé ;
    - étape 5 : vers les jeux (64 bits, souris, son, réseau, Vulkan, DXVK), à discuter avant de commencer.

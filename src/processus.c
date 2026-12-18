@@ -97,8 +97,9 @@ static int elf_valide(const uint8_t *image, uint32_t taille, int dyn_seulement) 
     if (e->magie != ELF_MAGIE || e->classe != ELF_32BITS || e->ordre != ELF_PETIT || e->machine != ELF_I386)
         return 0;
     if (e->type != ELF_DYN && (dyn_seulement || e->type != ELF_EXEC)) return 0;
-    return e->ph_taille == sizeof(struct elf_segment) &&
-           e->ph_pos + (uint32_t)e->ph_nombre * sizeof(struct elf_segment) <= taille;
+    /* sans addition qui puisse deborder : ph_pos est lu tel quel dans le fichier */
+    return e->ph_taille == sizeof(struct elf_segment) && e->ph_nombre > 0 && e->ph_pos <= taille &&
+           e->ph_nombre <= (taille - e->ph_pos) / sizeof(struct elf_segment);
 }
 
 /* Etendue des segments PT_LOAD : [*bas, haut) en adresses du fichier ELF */
@@ -141,9 +142,11 @@ static int elf_placer(uint32_t *rep, const uint8_t *image, uint32_t taille, uint
     return 0;
 }
 
+#define PROGRAMME_MAX (64u << 20)   /* plus gros programme accepte (lu en entier dans le noyau) */
+
 static uint8_t *lire_fichier(const char *chemin, uint32_t *taille) {
     struct fichier_info f;
-    if (fs_chercher(chemin, &f) < 0 || f.dossier || !f.taille) return 0;
+    if (fs_chercher(chemin, &f) < 0 || f.dossier || !f.taille || f.taille > PROGRAMME_MAX) return 0;
     uint8_t *image = kmalloc(f.taille);
     if (!image) return 0;
     if (fs_lire(&f, 0, image, f.taille) != (int)f.taille) { kfree(image); return 0; }
@@ -186,13 +189,16 @@ int processus_charger(const char *chemin, char *const argv[], char *const envp[]
                       struct chargement *res) {
     struct fichier_info f;
     res->exe = chemin;
-    if (fs_chercher(chemin, &f) < 0 || f.dossier) return -1;
+    if (fs_chercher(chemin, &f) < 0) return -1;
+    if (f.dossier) return -8;                  /* un dossier ne se lance pas (EACCES) */
+    if (f.taille > PROGRAMME_MAX) return -7;
     uint32_t taille_image = 0;
     uint8_t *image = lire_fichier(chemin, &taille_image);
     if (!image) return f.taille ? -4 : -2;
 
     /* Le Portail : un .exe Windows part vers le monde Windows, par Wine s'il est la */
     if (portail_est_windows(image, taille_image)) {
+        if (!portail_pe_valide(image, taille_image)) { kfree(image); return -2; }   /* ni Wine ni nous */
         struct fichier_info w;
         if (!portail_natif_demande(envp) && fs_chercher(WINE_LANCEUR, &w) == 0 && !w.dossier) {
             kfree(image);
@@ -217,7 +223,7 @@ int processus_charger(const char *chemin, char *const argv[], char *const envp[]
     for (int i = 0; i < e->ph_nombre; i++, seg++) {
         if (seg->type != PT_INTERP) continue;
         if (seg->taille_fichier < 2 || seg->taille_fichier > sizeof interp ||
-            seg->decalage + seg->taille_fichier > taille_image) { kfree(image); return -2; }
+            seg->decalage > taille_image - seg->taille_fichier) { kfree(image); return -2; }
         for (uint32_t k = 0; k < seg->taille_fichier; k++) interp[k] = (char)image[seg->decalage + k];
         interp[seg->taille_fichier - 1] = 0;
     }
@@ -377,6 +383,8 @@ const char *processus_erreur(int code) {
     case -4: return "plus assez de memoire";
     case -5: return "fonction Windows pas encore recreee par LexCore";
     case -6: return "interpreteur (ld-linux.so.2) introuvable ou invalide";
+    case -7: return "programme trop gros (64 Mo au plus)";
+    case -8: return "c'est un dossier";
     default: return "erreur inconnue";
     }
 }
