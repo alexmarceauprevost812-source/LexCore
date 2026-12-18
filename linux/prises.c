@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* prises : essai des sockets Unix (AF_UNIX) et du passage de descripteurs.
  * C'est ainsi que wineserver et les programmes Wine se parlent.
  * Code de sortie 0 si tout se passe comme sous Linux. */

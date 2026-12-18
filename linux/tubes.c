@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* tubes : essai de pipe, dup2, fcntl et du dossier courant (programme Linux standard).
  * Code de sortie 0 si tout se passe comme sous Linux. */
 #define _GNU_SOURCE

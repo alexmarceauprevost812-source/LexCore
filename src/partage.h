@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - memoire partagee entre processus (mmap MAP_SHARED) */
 #pragma once
 #include <stdint.h>

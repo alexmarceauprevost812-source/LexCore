@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* salut : un programme Linux ordinaire (C standard + glibc), sans rien de LexCore.
  * Compile avec : gcc -m32 -static salut.c -o salut
  * Il tourne pareil sous Linux et sous LexCore. */

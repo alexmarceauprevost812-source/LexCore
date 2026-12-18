@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - console : tout ce qui est ecrit va a l'ecran VGA ET au port serie.
  * Le port serie permet de tester le noyau sans ecran (QEMU -serial stdio). */
 #include <stdarg.h>

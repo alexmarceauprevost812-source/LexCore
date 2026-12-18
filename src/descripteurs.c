@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - descripteurs de fichiers partages : console, fichiers, tubes */
 #include "descripteurs.h"
 #include "processus.h"

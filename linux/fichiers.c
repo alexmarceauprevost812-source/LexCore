@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* fichiers : creer, ecrire, relire, renommer, lister et supprimer des fichiers
  * (programme Linux standard, glibc). Code de sortie 0 si tout est juste. */
 #include <stdio.h>

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* partage : essai de la memoire partagee entre processus (mmap MAP_SHARED).
  * C'est ce dont wineserver et les programmes Wine se servent pour se parler.
  * Code de sortie 0 si tout se passe comme sous Linux. */

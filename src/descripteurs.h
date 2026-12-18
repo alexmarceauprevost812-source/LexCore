@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - descripteurs de fichiers partages : console, fichiers, tubes
  * Un "objet" ouvert peut etre partage par plusieurs descripteurs (dup)
  * et plusieurs processus (fork) : il compte ses references. */

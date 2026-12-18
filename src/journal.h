@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - journal des appels systeme (commande « trace » de lexsh) */
 #pragma once
 #include <stdint.h>

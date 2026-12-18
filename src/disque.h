@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - pilote de disque ATA (IDE), mode PIO, adressage LBA28
  * Disque maitre du canal primaire. Secteurs de 512 octets. */
 #pragma once

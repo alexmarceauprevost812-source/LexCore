@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* bonjour.exe : le premier programme Windows de LexCore.
  * Un vrai .exe Windows (format PE 32 bits), compile par mingw-w64.
  * Il roule tel quel sur Windows... et sur LexCore, grace au Portail.

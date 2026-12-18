@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - le Portail, monde Windows : chargeur PE 32 bits et kernel32 minimal
  *
  * Un .exe Windows (format PE/COFF, documente publiquement par Microsoft) contient :

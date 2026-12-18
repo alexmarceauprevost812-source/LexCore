@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - GDT, IDT, PIC, horloge et clavier */
 #pragma once
 #include <stdint.h>

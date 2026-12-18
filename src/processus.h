@@ -1,5 +1,7 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - processus : programmes ELF 32 bits lus sur le disque */
 #pragma once
+#define CARTES_MAX 256                  /* fichiers mappes notes par processus (Wine en charge beaucoup) */
 #include <stdint.h>
 #include "fichiers.h"
 #include "descripteurs.h"
@@ -23,8 +25,8 @@ struct processus_info {
     struct minuterie { uint32_t valeur, intervalle; } minuteries[3];
     uint16_t masque_creation;           /* umask (022 au depart) */
     char exe[256];                      /* chemin du programme : /proc/self/exe */
-    struct carte { uint32_t debut, fin, inode, decalage; } cartes[48];   /* fichiers mappes (mmap) */
-    uint32_t nb_cartes;                 /* total ecrit ; les 48 dernieres sont gardees */
+    struct carte { uint32_t debut, fin, inode, decalage; } cartes[CARTES_MAX];   /* fichiers mappes (mmap) */
+    uint32_t nb_cartes;                 /* total ecrit ; les CARTES_MAX dernieres sont gardees */
 };
 
 /* Resultat du chargement d'un ELF dans un espace memoire neuf */
@@ -34,6 +36,7 @@ struct chargement {
     uint32_t mmap_bas;                  /* sous l'interpreteur s'il y en a un (0 = tout en haut) */
     uint8_t  monde;                     /* le Portail a choisi : Linux ou Windows */
     uint32_t ligne_commande;
+    const char *exe;                    /* programme vraiment charge (/proc/self/exe) : wine pour un .exe */
 };
 
 /* Codes d'erreur (negatifs) :
@@ -45,6 +48,7 @@ void processus_reinitialiser_memoire(struct processus_info *proc, const struct c
 
 /* Lance un nouveau processus ; argv peut etre 0. Renvoie son identifiant. */
 int processus_lancer(const char *chemin, char *const argv[]);
+extern int portail_mode_natif;   /* 1 : les .exe vont au chargeur de LexCore plutot qu'a Wine */
 int processus_preparer_pages(uint32_t *rep, uint32_t debut, uint32_t fin);
 const char *processus_erreur(int code);
 const struct carte *processus_carte(const struct processus_info *p, uint32_t adresse);

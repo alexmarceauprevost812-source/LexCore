@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - memoire partagee (mmap MAP_SHARED)
  *
  * Anonyme : des pages marquees PAGE_PARTAGEE ; fork donne la MEME page a

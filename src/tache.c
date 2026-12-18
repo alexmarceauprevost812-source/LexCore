@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - taches et ordonnanceur (tourniquet preemptif)
  * Une tache noyau tourne dans l'anneau 0 avec l'espace memoire du noyau.
  * Un processus tourne dans l'anneau 3 avec son propre espace memoire. */
@@ -495,6 +496,18 @@ void tache_reveiller(uint32_t id) {
 }
 
 /* Un signal pour un processus : reveiller tous ses threads endormis */
+struct masque_thread *tache_masque_de(uint32_t id) {
+    struct tache *t = trouver(id);
+    return t && t->proc ? &t->masque : 0;
+}
+
+void tache_reveiller_thread(uint32_t id) {
+    uint32_t f = irq_couper();
+    struct tache *t = trouver(id);
+    if (t && t->etat == ENDORMIE) { t->etat = PRETE; t->futex_attente = 0; }
+    irq_restaurer(f);
+}
+
 void tache_reveiller_processus(struct processus_info *p) {
     uint32_t f = irq_couper();
     struct tache *t = courante;
@@ -620,6 +633,7 @@ int tache_fork(struct registres *r) {
     for (int i = 0; i < TLS_ENTREES; i++) t->tls[i] = courante->tls[i];
     t->masque = courante->masque;              /* l'enfant herite du masque du thread qui fork */
     t->masque.suspendu = 0;
+    t->masque.attente = 0;                     /* mais pas de ses signaux en attente */
     t->fpu = fpu;
     if (fpu) __asm__ volatile ("fxsave (%0)" : : "r"(fpu) : "memory");
 
@@ -645,6 +659,8 @@ void tache_remplacer(const char *nom, struct chargement *c, struct registres *r)
     signaux_execve(&courante->proc->signaux);
     processus_reinitialiser_memoire(courante->proc, c);
     courante->effacer_tid = 0;
+    courante->masque.alt_sp = courante->masque.alt_taille = 0;   /* execve : plus de pile de secours */
+    courante->masque.alt_drapeaux = 2;
     for (int i = 0; i < TLS_ENTREES; i++) {
         courante->tls[i].base = courante->tls[i].limite = courante->tls[i].utilise = 0;
         gdt_tls(i, 0, 0);
@@ -718,6 +734,9 @@ int tache_creer_thread(struct registres *r, uint32_t pile, int tls_index, uint32
     t->effacer_tid = effacer;
     t->masque = courante->masque;              /* le nouveau thread herite du masque de son createur */
     t->masque.suspendu = 0;
+    t->masque.attente = 0;
+    t->masque.alt_sp = t->masque.alt_taille = 0;   /* mais pas de la pile de secours (comme Linux) */
+    t->masque.alt_drapeaux = 2;
 
     struct registres *e = (struct registres *)((uint8_t *)t->pile + TAILLE_PILE) - 1;
     *e = *r;

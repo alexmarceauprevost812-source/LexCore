@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - allocateur de pages physiques
  * Un bit par page de 4 Ko : 1 = occupee, 0 = libre. Couvre jusqu'a 4 Go. */
 #include "memoire.h"

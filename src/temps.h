@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - heure reelle (horloge CMOS du PC) */
 #pragma once
 #include <stdint.h>

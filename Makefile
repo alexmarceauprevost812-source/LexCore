@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # LexCore - construction (a lancer dans Linux / WSL)
 CC      := gcc
 LD      := ld
@@ -113,7 +114,9 @@ $(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) 
 	touch $(RACINE)/dev/null $(RACINE)/dev/zero $(RACINE)/dev/random $(RACINE)/dev/urandom
 	if [ -d "$(WINE_INSTALLE)" ]; then mkdir -p $(RACINE)/opt && cp -a "$(WINE_INSTALLE)" $(RACINE)/opt/wine && \
 	  mkdir -p $(RACINE)/opt/wine/share/doc/wine && \
-	  cp $(WINE_SOURCES)/LICENSE $(WINE_SOURCES)/COPYING.LIB $(WINE_SOURCES)/AUTHORS $(RACINE)/opt/wine/share/doc/wine/; fi
+	  cp $(WINE_SOURCES)/LICENSE $(WINE_SOURCES)/COPYING.LIB $(WINE_SOURCES)/AUTHORS $(RACINE)/opt/wine/share/doc/wine/ && \
+	  mkdir -p $(RACINE)/root/.wine && cp racine/etc/wine/user.reg $(RACINE)/root/.wine/; fi
+	mkdir -p $(RACINE)/root
 	dd if=/dev/zero of=$@ bs=1M count=0 seek=2048 status=none
 	mke2fs -q -F -t ext2 -b 1024 -d $(RACINE) $@ 2095104
 	@echo "==> $@ construit"
@@ -138,7 +141,7 @@ run: all
 test: all
 	sh outils/clavier-serie.sh 24 \
 	   "sleep 30" "^C" \
-	   "bonjour.exe un \"deux trois\"" \
+	   "portail natif" "bonjour.exe un \"deux trois\"" \
 	   "clavier" "clavier fr" "clavier ca" \
 	   "trace tout" "args un deux" "trace manques" \
 	   "sh -i" "bonjour.exe lance par BusyBox && echo code=\$$?" "dynamique | tail -1" \

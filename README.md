@@ -33,11 +33,28 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 ```
 
 - **Monde Linux** : les programmes ELF 32 bits (glibc statique, BusyBox) parlent au noyau par `int 0x80`, avec les numéros d'appels de Linux.
-- **Monde Windows** : les `.exe` (format PE 32 bits) sont chargés par `src/portail.c`. Leurs appels à `kernel32.dll` arrivent sur des petits « ponts » qui entrent dans le noyau par `int 0x81`. Aujourd'hui, LexCore recrée lui-même quelques fonctions de kernel32, sans aucun code de Microsoft. Plus tard, Wine (un programme Linux) prendra le relais pour des milliers d'applications : le Portail lui enverra les `.exe` automatiquement.
+- **Monde Windows** : les `.exe` (format PE 32 bits) sont chargés par `src/portail.c`. Leurs appels à `kernel32.dll` arrivent sur des petits « ponts » qui entrent dans le noyau par `int 0x81`. LexCore recrée lui-même quelques fonctions de kernel32, sans aucun code de Microsoft : c'est le « portail natif », rapide mais limité. Quand Wine (un programme Linux) est installé, le Portail lui envoie les `.exe` automatiquement, pour des milliers d'applications.
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.20 (wineboot : Wine prépare son « C: »)
+## État actuel : v0.21 (le Portail confie les `.exe` à Wine)
+
+**On tape `bonjour.exe` et c'est Wine qui le fait rouler.** Le Portail voit un `.exe` et lance à sa place `/opt/wine/bin/wine bonjour.exe ...`, comme `binfmt_misc` sous Linux. `cmd /c echo` marche aussi. Le chargeur PE de LexCore reste en secours : la commande `portail natif` du shell, ou `LEXCORE_PORTAIL=natif` dans l'environnement, lui renvoie les `.exe` (`portail wine` revient à Wine, le choix par défaut si Wine est installé). Le disque contient déjà `/root/.wine/user.reg` (pilote d'affichage vide), et les programmes reçoivent `HOME=/root`.
+
+Pour que les programmes Windows se ferment proprement, LexCore a appris :
+- **la vraie pile de signal secondaire** (`sigaltstack` + `SA_ONSTACK`, `SS_AUTODISARM`) : Wine y fait tourner ses gestionnaires et retrouve son TEB par l'adresse de la pile. Sans elle, `services.exe` et `winedevice.exe` plantaient à la fermeture avec `%fs` et `%gs` à zéro ;
+- **des signaux par thread** : `tkill`/`tgkill` et les fautes (SIGSEGV, SIGPIPE) vont au thread visé, `kill` au processus entier, comme Linux. `wineserver` s'en sert pour suspendre ou arrêter un seul thread ;
+- **`sigreturn` remet `%fs` et `%gs`** tels qu'ils ont été sauvés (Wine garde son TEB dans `%fs`, glibc son TLS dans `%gs`) ;
+- **`/proc/self/exe`** montre le programme vraiment chargé (`wine` pour un `.exe`) : Wine y retrouve ses bibliothèques ;
+- `memcpy`, `memset`, `memmove`, `memcmp` pour le noyau lui-même, 256 fichiers mappés notés par processus, `removexattr` (pas d'attributs étendus).
+
+Le message d'un programme arrêté par une faute donne maintenant son nom, son numéro de thread, `%gs`, `%fs` et son dernier appel système.
+
+**Licence** : LexCore passe sous **GPL-3.0-or-later** (voir [Licence](#licence)).
+
+Limites honnêtes : sous QEMU, un `.exe` par Wine prend encore plusieurs minutes (démarrage de `wineserver`, `services.exe`, `winedevice.exe`) ; les essais rapides de `make test` utilisent donc `portail natif`.
+
+### v0.20 : wineboot, Wine prépare son « C: »
 
 **`wine wineboot -i` tourne sur LexCore** : `wineserver`, `services.exe`, `explorer.exe`, `winedevice.exe` et `rundll32.exe` démarrent, et le dossier de Wine (`drive_c`, `dosdevices`, le registre) se remplit. Pour y arriver, LexCore a appris :
 - **les arguments et l'environnement rangés comme sous Linux** (en ordre croissant sur la pile) : `wine-preloader` calcule leur taille par différence d'adresses ;
@@ -263,6 +280,16 @@ code=130
 | `linux/` | Programmes Linux ordinaires (gcc + glibc) : `salut`, `lire`, `args`, `famille`, `fichiers`, `tubes`, `signaux`, `threads` (pthread), `dynamique` (sans `-static`), `lsh` (mini-shell) | ✅ |
 | `src/noyau.c` | `kmain` : démarre chaque pièce et lance les essais | ✅ |
 
+## Licence
+
+Copyright © 2026 Alex Marceau Prevost.
+
+LexCore est un **logiciel libre** sous licence **GNU GPL version 3 ou ultérieure** (`GPL-3.0-or-later`) : tout le monde peut l'utiliser, l'étudier, le modifier et le partager, à condition que les versions partagées restent libres sous la même licence. Le texte complet est dans [`LICENSE`](LICENSE), et chaque fichier source commence par `SPDX-License-Identifier: GPL-3.0-or-later`.
+
+Les programmes tiers placés sur le disque de LexCore gardent leur propre licence :
+- **Wine** : GNU LGPL 2.1 ou ultérieure (avis et textes dans `/opt/wine/share/doc/wine/`, sources indiquées dans [`wine/LISEZMOI.md`](wine/LISEZMOI.md)) ;
+- **BusyBox** : GNU GPL version 2.
+
 ## Construire et lancer
 
 Il faut Linux ou WSL (Debian) avec `gcc`, `gcc-multilib` (glibc 32 bits), `make`, `qemu-system-i386` et `mke2fs` (e2fsprogs), `curl` et `dpkg-deb` (pour récupérer BusyBox).
@@ -293,8 +320,8 @@ Depuis Windows (PowerShell) :
    - étape 0 ✅ vision au clair ;
    - étape 1 ✅ premier `.exe` natif (chargeur PE, kernel32 minimal : 4 fonctions) ;
    - étape 2 : un côté Linux assez fort pour Wine — a. bibliothèques dynamiques ✅ ; b. threads (`clone`, `futex`, TLS) ✅ ; c. mémoire partagée ✅, journal `trace` ✅, sockets Unix avec `SCM_RIGHTS` ✅, `poll`/`select`/`epoll`/`eventfd` ✅, minuteries et `MAP_FIXED` bas ✅ ; d. ce que Wine demande : verrous, permissions, `/proc/self/exe` ✅, `wine --version` et `wineserver` ✅ ;
-   - étape 3 : Wine en mode console, branché au Portail — `wineboot -i` tourne ✅ (lent) ; à venir : `bonjour.exe` et `cmd /c echo` par Wine, puis le Portail ;
-   - étape 3b, blindage : que les deux mondes ne puissent pas se nuire. Limites par processus (mémoire, processeur, fichiers ouverts) que LexCore fait respecter ; permissions de fichiers appliquées et un utilisateur à part pour Wine ; un Portail qui refuse proprement tout fichier douteux (ELF ou `.exe` tronqué, invalide, piégé), avec un essai pour chaque cas ;
+   - étape 3 ✅ Wine en mode console, branché au Portail : `wineboot -i` ✅, `bonjour.exe` et `cmd /c echo` par Wine ✅, le Portail confie les `.exe` à Wine ✅ (le chargeur maison reste en secours) ;
+   - étape 3b, blindage : que les deux mondes ne puissent pas se nuire. Limites par processus (mémoire, processeur, fichiers ouverts) que LexCore fait respecter ; permissions de fichiers appliquées et un utilisateur à part pour Wine ; un Portail qui refuse proprement tout fichier douteux (ELF ou `.exe` tronqué, invalide, piégé), avec un essai pour chaque cas; au démarrage, libérer les fichiers « orphelins » (effacés mais encore ouverts quand la machine a été coupée), comme Linux ;
    - étape 4 : graphisme (framebuffer, serveur d'affichage), le Bloc-notes de Wine ;
    - étape 4b, vrai PC : démarrer LexCore depuis une **clé USB**, sans toucher au disque de l'ordinateur. Il faut le démarrage UEFI (GRUB), un pilote de disque moderne (AHCI, puis NVMe) et le clavier USB. Une partition sur le disque, seulement quand tout marche sur la clé ;
    - étape 5 : vers les jeux (64 bits, souris, son, réseau, Vulkan, DXVK), à discuter avant de commencer.

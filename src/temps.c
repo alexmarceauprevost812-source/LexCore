@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - heure reelle
  * L'horloge CMOS (RTC) est lue une fois au demarrage, puis on avance
  * avec l'horloge du noyau (100 tics par seconde). */

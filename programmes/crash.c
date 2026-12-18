@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* crash : essaie d'ecrire dans la memoire du noyau.
  * Le processeur doit l'en empecher, et LexCore doit arreter ce programme
  * sans tomber lui-meme. */

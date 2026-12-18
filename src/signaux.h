@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - signaux POSIX (SIGINT, SIGTERM, SIGCHLD, SIGPIPE...), comme Linux i386
  * Un signal est mis "en attente" dans le processus vise ; il est livre juste avant
  * le retour du processus dans l'anneau 3 : soit son gestionnaire est appele
@@ -36,6 +37,8 @@ struct masque_thread {
     uint64_t bloques;                   /* sigprocmask / pthread_sigmask */
     uint64_t masque_sauve;              /* sigsuspend : masque a remettre apres */
     int suspendu;
+    uint64_t attente;                   /* signaux pour CE thread (tkill, tgkill, fautes) */
+    uint32_t alt_sp, alt_taille, alt_drapeaux;   /* sigaltstack : pile de secours du thread */
 };
 struct masque_thread *tache_masque(void);    /* celui du thread en cours (tache.c) */
 
@@ -52,6 +55,9 @@ struct processus_info;
 int  signal_envoyer(int pid, int sig);
 int  signal_envoyer_groupe(uint32_t pgid, int sig);
 void signal_envoyer_a(struct processus_info *p, uint32_t id, int sig);
+/* tkill / tgkill : un signal pour un seul thread (0 ou -ESRCH) */
+int signal_envoyer_thread(uint32_t tid, int sig);
+int32_t sys_sigaltstack(uint32_t nouvelle, uint32_t ancienne, uint32_t esp_utilisateur);
 
 /* Un signal attend et doit interrompre un appel bloquant (read, wait, sleep...) */
 int  signal_interrompt(void);

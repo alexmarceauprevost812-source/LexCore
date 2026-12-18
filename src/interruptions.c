@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - GDT, IDT, PIC 8259, horloge PIT et clavier PS/2 */
 #include "interruptions.h"
 #include "console.h"
@@ -170,7 +171,7 @@ static uint32_t isr_traiter(struct registres *r) {
         if (signal_faute(sig)) return (uint32_t)r;     /* le programme a un gestionnaire */
         /* Un programme a fait une faute : on l'arrete, le noyau continue */
         console_couleur(ROUGE_CLAIR, NOIR);
-        kprintf("Programme arrete : %s a EIP=%08x", exceptions[r->numero], r->eip);
+        kprintf("Programme arrete : %s (#%u) : %s a EIP=%08x", tache_nom(), tache_id(), exceptions[r->numero], r->eip);
         if (r->numero == 14) {
             uint32_t cr2;
             __asm__ volatile ("mov %%cr2, %0" : "=r"(cr2));
@@ -178,7 +179,7 @@ static uint32_t isr_traiter(struct registres *r) {
         }
         const struct carte *c = tache_processus() ? processus_carte(tache_processus(), r->eip) : 0;
         if (c) kprintf(" dans le fichier d'inode %u, decalage %x", c->inode, r->eip - c->debut + c->decalage);
-        kputc('\n');
+        kprintf("\n  gs=%x fs=%x, dernier appel systeme %u\n", r->gs & 0xFFFF, r->fs & 0xFFFF, tache_dernier_appel());
         console_couleur(GRIS_CLAIR, NOIR);
         tache_terminer_courante(TUE_PAR(sig)); /* comme un "Segmentation fault" Linux */
         return ordonnanceur((uint32_t)r);

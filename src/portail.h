@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - le Portail : le monde Windows a la racine du noyau
  * Quand on lance un programme, le Portail regarde son format :
  *   ELF ("\x7FELF")      -> monde Linux   (processus.c, appels int 0x80)

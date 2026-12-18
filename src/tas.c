@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - tas du noyau (kmalloc / kfree)
  * Blocs contigus avec en-tete ; premier bloc qui convient ; fusion des voisins libres.
  * Le tas commence a 0xD0000000 et grandit page par page. */

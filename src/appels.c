@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - couche de compatibilite Linux : appels systeme i386
  * Les numeros, les structures et les codes d'erreur sont ceux de Linux,
  * pour qu'un programme compile pour Linux (gcc + glibc) tourne tel quel. */
@@ -155,7 +156,7 @@ static int32_t sys_write(int fd, uint32_t tampon, uint32_t taille) {
     }
     if (o->type == OBJ_TUBE) {
         int n = tube_ecrire(o->tube, (const uint8_t *)tampon, taille, o->drapeaux & O_NONBLOCK);
-        if (n == -EPIPE) signal_envoyer((int)tache_id(), SIGPIPE);   /* plus personne ne lit */
+        if (n == -EPIPE) signal_envoyer_thread(tache_id(), SIGPIPE);   /* plus personne ne lit */
         return n;
     }
     if (o->fichier.dossier) return -EISDIR;
@@ -1108,7 +1109,7 @@ static int32_t sys_mmap2(uint32_t adresse, uint32_t taille, int protection, int 
         if (!debut) return -ENOMEM;
     }
     if (o) {                                   /* se souvenir du fichier (plantages, /proc/self/maps) */
-        struct carte *c = &p->cartes[p->nb_cartes++ % 48];
+        struct carte *c = &p->cartes[p->nb_cartes++ % CARTES_MAX];
         c->debut = debut; c->fin = debut + taille; c->inode = o->fichier.inode; c->decalage = page_fichier * TAILLE_PAGE;
     }
     if (drapeaux & MAP_SHARED) {
@@ -1380,7 +1381,7 @@ static int32_t envoyer(int fd, uint32_t iov, uint32_t niov, uint32_t controle, u
     int sans_attente = (drapeaux & MSG_DONTWAIT) || (descripteur(fd)->drapeaux & O_NONBLOCK);
     e = prise_envoyer(p, tampon, total, fds, nfds, sans_attente);
     kfree(tampon);
-    if (e == -EPIPE && !(drapeaux & MSG_NOSIGNAL)) signal_envoyer((int)tache_id(), SIGPIPE);
+    if (e == -EPIPE && !(drapeaux & MSG_NOSIGNAL)) signal_envoyer_thread(tache_id(), SIGPIPE);
     return e;
 }
 
@@ -1889,7 +1890,7 @@ static int32_t sys_execve(struct registres *r, uint32_t chemin_u, uint32_t argv_
     }
     struct processus_info *moi = tache_processus();
     int i = 0;
-    for (; i < 255 && chemin[i]; i++) moi->exe[i] = chemin[i];
+    for (; i < 255 && c.exe[i]; i++) moi->exe[i] = c.exe[i];
     moi->exe[i] = 0;
     tache_remplacer(chemin, &c, r);            /* plus de retour vers l'ancien programme */
     partage_ramasser();                        /* l'ancienne memoire partagee n'est peut-etre plus a personne */
@@ -2077,11 +2078,11 @@ uint32_t appel_systeme(struct registres *r) {
         break;
     }
     case SYS_KILL:          res = sys_kill((int)b, (int)c); break;
-    case SYS_TKILL:         res = signal_envoyer((int)b, (int)c); break;
+    case SYS_TKILL:         res = (int)b <= 0 ? -EINVAL : signal_envoyer_thread(b, (int)c); break;
     case SYS_TGKILL:                           /* le thread c doit appartenir au processus b */
         if ((int)b <= 0 || (int)c <= 0) res = -EINVAL;
         else if (tache_tgid_de(c) != b) res = -ESRCH;
-        else res = signal_envoyer((int)c, (int)d);
+        else res = signal_envoyer_thread(c, (int)d);
         break;
     case SYS_FSYNC:
     case SYS_FDATASYNC:     res = !descripteur((int)b) ? -EBADF : disque_vider() < 0 ? -EIO : 0; break;
@@ -2148,10 +2149,7 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_PAUSE:         res = sys_pause(); break;
     case SYS_SIGRETURN:     return sys_sigreturn(r, 0);
     case SYS_RT_SIGRETURN:  return sys_sigreturn(r, 1);
-    case SYS_SIGALTSTACK:                      /* pas de pile de secours : toujours "desactivee" */
-        if (c && memoire_ok(c, 12)) { ((uint32_t *)c)[0] = 0; ((uint32_t *)c)[1] = 2; ((uint32_t *)c)[2] = 0; }
-        res = 0;
-        break;
+    case SYS_SIGALTSTACK:   res = sys_sigaltstack(b, c, r->esp_utilisateur); break;
     case SYS_POLL:          res = sys_poll(b, c, (int)d); break;
     case SYS_PPOLL:
     case SYS_PPOLL64: {                        /* delai : struct timespec (32 ou 64 bits), masque */
@@ -2214,6 +2212,7 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_SETXATTR: case SYS_LSETXATTR: case SYS_FSETXATTR:
     case SYS_GETXATTR: case SYS_LGETXATTR: case SYS_FGETXATTR:
     case SYS_LISTXATTR: case SYS_LLISTXATTR: case SYS_FLISTXATTR:
+    case 235: case 236: case 237:              /* removexattr, lremovexattr, fremovexattr */
         res = -95;                             /* EOPNOTSUPP : ext2 de LexCore n'a pas d'attributs etendus */
         break;
     case SYS_SENDFILE:

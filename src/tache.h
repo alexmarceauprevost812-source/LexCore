@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - multitache preemptif
  * Chaque tache a sa propre pile. L'horloge (100 Hz) interrompt la tache
  * en cours toutes les 10 ms et l'ordonnanceur passe a la suivante (tourniquet).
@@ -49,6 +50,8 @@ void     tache_effacer_tid(uint32_t adresse);    /* set_tid_address */
 void     tache_tls_definir(int i, uint32_t base, uint32_t limite, int utilise);
 int      tache_tls_libre(void);           /* premiere entree TLS libre, -1 sinon */
 uint32_t tache_dernier_appel(void);
+struct masque_thread *tache_masque_de(uint32_t id);   /* 0 si ce thread n'existe pas */
+void tache_reveiller_thread(uint32_t id);
 void     tache_noter_appel(uint32_t numero);
 void     tache_reveiller_processus(struct processus_info *p);
 int      tache_creer_thread(struct registres *r, uint32_t pile, int tls_index, uint32_t tls_base,

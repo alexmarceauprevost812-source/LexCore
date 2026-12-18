@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # LexCore - tape des commandes sur le port serie, comme un humain au clavier.
 # Usage : outils/clavier-serie.sh <attente au debut> <commande>... | qemu ... -serial stdio
 #   ^C        : Ctrl+C

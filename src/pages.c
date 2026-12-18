@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - pagination x86 (2 niveaux, pages de 4 Ko)
  * Voir le plan de l'espace virtuel dans memoire.h.
  * Les repertoires et tables sont designes par leur adresse PHYSIQUE ;

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - appels systeme (int $0x80)
  * Les numeros et la convention sont ceux de Linux i386 :
  *   eax = numero, ebx/ecx/edx/esi/edi = arguments, resultat dans eax,

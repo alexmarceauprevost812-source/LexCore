@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - file d'attente des touches (clavier PS/2 et port serie) */
 #pragma once
 

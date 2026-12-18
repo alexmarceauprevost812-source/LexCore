@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - prises Unix (sockets AF_UNIX) : socketpair, bind/listen/accept/connect,
  * et passage de descripteurs (SCM_RIGHTS). wineserver parle aux programmes Wine ainsi. */
 #pragma once

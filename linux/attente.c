@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* attente : essai de poll, select, pselect, epoll (EPOLLET, EPOLLONESHOT) et eventfd.
  * Les boucles d'evenements de Wine (et de bien d'autres) reposent sur ces appels.
  * Code de sortie 0 si tout se passe comme sous Linux. */

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* lsh : un mini-shell Linux ordinaire (fork + execvp + waitpid).
  * Il ne sait rien de LexCore : c'est le genre de programme qu'un vrai
  * shell Linux (bash, sh) fait, en tout petit. */

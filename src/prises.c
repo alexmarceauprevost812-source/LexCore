@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - prises Unix (sockets AF_UNIX)
  *
  * Une connexion = deux canaux, un par sens. Un canal est une file de morceaux ;

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - verrous de fichiers (fcntl F_SETLK / F_GETLK / F_SETLKW, et les verrous
  * « OFD » propres a un fichier ouvert). wineserver s'en sert pour etre seul. */
 #pragma once

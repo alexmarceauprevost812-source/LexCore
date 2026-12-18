@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* args : affiche ses arguments et une variable d'environnement (programme Linux standard) */
 #include <stdio.h>
 #include <stdlib.h>

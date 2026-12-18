@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - pilote ATA PIO (attente active, sans interruption disque) */
 #include "disque.h"
 #include "io.h"

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - clavier PS/2 et dispositions
  * Chaque disposition est decrite par rangees de touches, en texte UTF-8 :
  *   \x01 a \x06 = touches mortes (circonflexe, trema, grave, aigu, cedille, tilde)

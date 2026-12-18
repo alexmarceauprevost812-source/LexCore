@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - console : ecran texte VGA + port serie COM1 */
 #pragma once
 #include <stdint.h>

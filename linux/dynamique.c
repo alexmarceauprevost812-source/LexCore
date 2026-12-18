@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* dynamique : un programme Linux ordinaire, compile SANS -static.
  * Il ne contient pas la glibc : au demarrage, ld-linux.so.2 trouve libc.so.6
  * et libm.so.6 sur le disque, les place en memoire (open + mmap) et relie

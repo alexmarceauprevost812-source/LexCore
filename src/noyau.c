@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - le coeur de LexOS
  * kmain : premier code C execute apres boot.S */
 #include <stdint.h>
@@ -17,7 +18,7 @@
 #include "clavier.h"
 #include "entree.h"
 
-#define LEXCORE_VERSION "0.20"
+#define LEXCORE_VERSION "0.21"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -368,7 +369,9 @@ static void essais_linux(void) {
     verifier(lancer_et_attendre("/bin/threads") == 0, "Linux : threads (pthread, mutex, cond, TLS, futex)");
     verifier(lancer_et_attendre("/bin/signaux") == 0, "Linux : signaux (sigaction, kill, SIGPIPE, SIGSEGV, EINTR, SA_RESTART)");
     essais_clavier();
+    portail_mode_natif = 1;                    /* le chargeur de LexCore ; Wine prendrait des minutes ici */
     verifier(lancer_et_attendre("/bin/bonjour.exe") == 0, "Portail : un vrai .exe Windows roule sur LexCore (kernel32 recree)");
+    portail_mode_natif = 0;
     essais_busybox();
     tache_dormir(30);
     lancer_et_attendre("/bin/famille");          /* deuxieme passage : rien ne doit fuir */

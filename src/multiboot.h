@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - structures transmises par le chargeur Multiboot 1 */
 #pragma once
 #include <stdint.h>

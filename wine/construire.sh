@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Construit le Wine minimal de LexCore : Wine 10.0, 32 bits (i386), sans X11, son ni graphique.
 # Sources officielles de WineHQ, signature GPG et SHA-256 verifies avant usage.
 # Resultat : ~/wine-lexcore/installe/opt/wine (le Makefile de LexCore le copie sur le disque).

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - entree : tampon circulaire rempli par le clavier et le port serie */
 #include "entree.h"
 #include "interruptions.h"

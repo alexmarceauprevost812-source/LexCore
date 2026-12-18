@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* famille : essai de fork, execve et waitpid (programme Linux standard).
  * Code de sortie 0 seulement si tout se passe exactement comme sous Linux. */
 #include <stdio.h>

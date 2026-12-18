@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - chargeur ELF
  * Lit le fichier, cree un espace memoire neuf, y copie chaque segment PT_LOAD,
  * prepare la pile de demarrage exactement comme Linux (argc, argv, envp, auxv)
@@ -150,6 +151,32 @@ static uint8_t *lire_fichier(const char *chemin, uint32_t *taille) {
     return image;
 }
 
+/* Le Portail confie les .exe a Wine (comme binfmt_misc sous Linux) :
+ *   bonjour.exe un deux  ->  /opt/wine/bin/wine bonjour.exe un deux
+ * Le chargeur PE de LexCore reste en secours : si Wine n'est pas installe, ou si
+ * l'environnement contient LEXCORE_PORTAIL=natif. */
+#define WINE_LANCEUR "/opt/wine/bin/wine"
+
+static int portail_natif_demande(char *const envp[]) {
+    static const char cle[] = "LEXCORE_PORTAIL=natif";
+    for (int i = 0; envp && envp[i] && i < ARGS_MAX; i++) {
+        int k = 0;
+        while (cle[k] && envp[i][k] == cle[k]) k++;
+        if (!cle[k] && !envp[i][k]) return 1;
+    }
+    return 0;
+}
+
+static int par_wine(const char *chemin, char *const argv[], char *const envp[], struct chargement *res) {
+    char *nouveaux[ARGS_MAX];
+    int n = 0;
+    nouveaux[n++] = WINE_LANCEUR;
+    nouveaux[n++] = (char *)chemin;            /* Wine le voit comme Z:\chemin */
+    for (int i = 1; argv && argv[0] && argv[i] && n < ARGS_MAX - 1; i++) nouveaux[n++] = argv[i];
+    nouveaux[n] = 0;
+    return processus_charger(WINE_LANCEUR, nouveaux, envp, res);
+}
+
 /* Charge un ELF dans un espace memoire neuf et prepare la pile de demarrage.
  * argv/envp : tableaux de chaines du noyau termines par 0 (envp peut etre 0).
  * Programme "dynamique" (PT_INTERP) : on charge aussi son interpreteur
@@ -158,13 +185,19 @@ static uint8_t *lire_fichier(const char *chemin, uint32_t *taille) {
 int processus_charger(const char *chemin, char *const argv[], char *const envp[],
                       struct chargement *res) {
     struct fichier_info f;
+    res->exe = chemin;
     if (fs_chercher(chemin, &f) < 0 || f.dossier) return -1;
     uint32_t taille_image = 0;
     uint8_t *image = lire_fichier(chemin, &taille_image);
     if (!image) return f.taille ? -4 : -2;
 
-    /* Le Portail : un .exe Windows part vers le monde Windows */
+    /* Le Portail : un .exe Windows part vers le monde Windows, par Wine s'il est la */
     if (portail_est_windows(image, taille_image)) {
+        struct fichier_info w;
+        if (!portail_natif_demande(envp) && fs_chercher(WINE_LANCEUR, &w) == 0 && !w.dossier) {
+            kfree(image);
+            return par_wine(chemin, argv, envp, res);
+        }
         int r = portail_charger(chemin, image, taille_image, argv, res);
         kfree(image);
         return r;
@@ -298,17 +331,20 @@ void processus_reinitialiser_memoire(struct processus_info *proc, const struct c
 
 /* Quel fichier est mappe a cette adresse ? (la carte la plus recente gagne) */
 const struct carte *processus_carte(const struct processus_info *p, uint32_t adresse) {
-    uint32_t n = p->nb_cartes < 48 ? p->nb_cartes : 48;
+    uint32_t n = p->nb_cartes < CARTES_MAX ? p->nb_cartes : CARTES_MAX;
     for (uint32_t i = 0; i < n; i++) {
-        const struct carte *c = &p->cartes[(p->nb_cartes - 1 - i) % 48];
+        const struct carte *c = &p->cartes[(p->nb_cartes - 1 - i) % CARTES_MAX];
         if (adresse >= c->debut && adresse < c->fin) return c;
     }
     return 0;
 }
 
+int portail_mode_natif;                        /* commande "portail natif" du shell */
+
 int processus_lancer(const char *chemin, char *const argv[]) {
     char *argv_defaut[] = { (char *)chemin, 0 };
-    char *envp[] = { "PATH=/bin", "HOME=/", "TERM=linux", "LANG=fr_CA.UTF-8", 0 };
+    char *envp[] = { "PATH=/bin", "HOME=/root", "TERM=linux", "LANG=fr_CA.UTF-8",
+                     portail_mode_natif ? "LEXCORE_PORTAIL=natif" : 0, 0 };   /* herite par les enfants */
     struct chargement c;
     int e = processus_charger(chemin, argv && argv[0] ? argv : argv_defaut, envp, &c);
     if (e < 0) return e;
@@ -322,7 +358,7 @@ int processus_lancer(const char *chemin, char *const argv[]) {
     for (int i = 0; i < 3; i++) proc->fds[i] = i ? objet_prendre(console) : console;
     proc->cwd[0] = '/';
     proc->masque_creation = 022;
-    for (int i = 0; i < 255 && chemin[i]; i++) proc->exe[i] = chemin[i];
+    for (int i = 0; i < 255 && c.exe[i]; i++) proc->exe[i] = c.exe[i];
     processus_reinitialiser_memoire(proc, &c);
     proc->monde = c.monde;
     proc->ligne_commande = c.ligne_commande;

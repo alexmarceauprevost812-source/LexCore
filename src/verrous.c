@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - verrous de fichiers, comme Linux (fcntl). Une petite table globale :
  * chaque verrou couvre [debut, fin] d'un inode pour un proprietaire. Poser ou retirer
  * coupe d'abord les verrous du meme proprietaire qui chevauchent la zone. */

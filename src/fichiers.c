@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - systeme de fichiers ext2 (lecture et ecriture)
  * Superbloc -> descripteurs de groupes -> table des inodes -> blocs de donnees.
  * Gere les blocs directs, simple et double indirection (fichiers jusqu'a ~64 Mo en blocs de 1 Ko). */

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* minuteries : horloge precise, nanosleep, alarm, setitimer, et la memoire basse
  * (MAP_FIXED sous 8 Mo, grandes reservations comme le preloader de Wine).
  * Code de sortie 0 si tout se passe comme sous Linux. */

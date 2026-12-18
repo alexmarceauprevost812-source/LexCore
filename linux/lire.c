@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* lire : programme Linux standard qui lit des fichiers avec fopen/fgets.
  * Code de sortie 0 seulement si tout est exact. */
 #include <stdio.h>

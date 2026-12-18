@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - epoll et eventfd
  *
  * epoll (« veille ») : une liste d'interets {descripteur, objet, evenements voulus}.

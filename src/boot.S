@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 # LexCore - point d'entree du noyau (Multiboot 1, x86 32 bits)
 # Le chargeur (GRUB ou QEMU -kernel) saute ici avec :
 #   eax = 0x2BADB002 (magie Multiboot)   ebx = adresse des infos Multiboot

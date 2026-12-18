@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* compte : compte jusqu'a 5 en dormant entre chaque nombre */
 #include "lexlib.h"
 

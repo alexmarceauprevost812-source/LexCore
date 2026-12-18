@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* lexlib - mini bibliotheque des programmes LexCore
  * Parle au noyau avec int $0x80 et les numeros d'appels systeme de Linux i386 :
  * ces programmes sont donc aussi de vrais executables Linux 32 bits. */

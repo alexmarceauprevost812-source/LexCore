@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - terminal (tty) de la console : termios, mode ligne / brut, Ctrl+C */
 #include "terminal.h"
 #include "entree.h"

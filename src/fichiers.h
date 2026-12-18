@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - systeme de fichiers ext2 (lecture et ecriture)
  * Les chemins commencent par / ou sont relatifs a la racine : "lexos/portail.txt". */
 #pragma once

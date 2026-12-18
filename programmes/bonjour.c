@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* bonjour : le premier programme de LexOS */
 #include "lexlib.h"
 

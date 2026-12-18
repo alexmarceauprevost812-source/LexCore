@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - signaux POSIX
  * Le cadre de pile construit pour un gestionnaire est celui de Linux i386
  * (struct sigframe / struct rt_sigframe) : glibc le defait avec sigreturn. */
@@ -9,13 +10,20 @@
 #include "io.h"
 
 #define EINTR   4
+#define EPERM   1
 #define ESRCH   3
+#define ENOMEM  12
 #define EFAULT  14
 #define EINVAL  22
 
 #define SIG_DFL 0
 #define SIG_IGN 1
 #define SA_SIGINFO   0x00000004u
+#define SA_ONSTACK   0x08000000u
+#define SS_ONSTACK   1
+#define SS_DISABLE   2
+#define SS_AUTODISARM 0x80000000u
+#define MINSIGSTKSZ  2048
 #define SA_RESTORER  0x04000000u
 #define SA_RESTART   0x10000000u
 #define SA_NODEFER   0x40000000u
@@ -91,6 +99,21 @@ void signal_envoyer_a(struct processus_info *p, uint32_t id, int sig) {
     irq_restaurer(f);
 }
 
+int signal_envoyer_thread(uint32_t tid, int sig) {
+    if (sig < 0 || sig > NSIG) return -EINVAL;
+    struct processus_info *p = tache_processus_de(tid);
+    struct masque_thread *m = tache_masque_de(tid);
+    if (!p || !m) return -ESRCH;
+    if (!sig) return 0;
+    uint32_t f = irq_couper();
+    if (!ignore(&p->signaux, sig)) {
+        m->attente |= BIT(sig);
+        tache_reveiller_thread(tid);           /* lui seul : c'est son signal */
+    }
+    irq_restaurer(f);
+    return 0;
+}
+
 int signal_envoyer(int pid, int sig) {
     if (sig < 0 || sig > NSIG) return -EINVAL;
     struct processus_info *p = tache_processus_de((uint32_t)pid);
@@ -118,7 +141,8 @@ int signal_envoyer_groupe(uint32_t pgid, int sig) {
 }
 
 static uint64_t livrables(struct signaux *s) {
-    return s->attente & ~(tache_masque()->bloques & ~NON_BLOQUABLES);
+    struct masque_thread *m = tache_masque();
+    return (s->attente | m->attente) & ~(m->bloques & ~NON_BLOQUABLES);
 }
 
 int signal_interrompt(void) {
@@ -133,8 +157,36 @@ int signal_faute(int sig) {
     struct signaux *s = &p->signaux;
     uint32_t g = s->actions[sig].gestionnaire;
     if (g == SIG_DFL || g == SIG_IGN || (tache_masque()->bloques & BIT(sig))) return 0;
-    s->attente |= BIT(sig);
+    tache_masque()->attente |= BIT(sig);       /* une faute appartient au thread qui l'a faite */
     return 1;
+}
+
+static int sur_pile_alt(const struct masque_thread *m, uint32_t sp) {
+    return m->alt_taille && sp > m->alt_sp && sp - m->alt_sp <= m->alt_taille;
+}
+
+/* sigaltstack(ss, old_ss) : struct stack_t i386 = { ss_sp, ss_flags, ss_size } */
+int32_t sys_sigaltstack(uint32_t nouvelle, uint32_t ancienne, uint32_t esp_utilisateur) {
+    struct masque_thread *m = tache_masque();
+    int dessus = sur_pile_alt(m, esp_utilisateur);
+    if (nouvelle && !memoire_ok(nouvelle, 12)) return -EFAULT;
+    if (ancienne && !memoire_ok(ancienne, 12)) return -EFAULT;
+    uint32_t n[3] = { 0, 0, 0 };
+    if (nouvelle) for (int i = 0; i < 3; i++) n[i] = ((uint32_t *)nouvelle)[i];
+    if (ancienne) {
+        uint32_t *o = (uint32_t *)ancienne;
+        o[0] = m->alt_sp; o[2] = m->alt_taille;
+        o[1] = dessus ? SS_ONSTACK : (!m->alt_taille || (m->alt_drapeaux & SS_DISABLE)) ? SS_DISABLE
+                                                                                         : m->alt_drapeaux & SS_AUTODISARM;
+    }
+    if (!nouvelle) return 0;
+    if (dessus) return -EPERM;                 /* on ne change pas la pile sous ses pieds */
+    uint32_t mode = n[1] & ~SS_AUTODISARM;
+    if (mode != 0 && mode != SS_ONSTACK && mode != SS_DISABLE) return -EINVAL;
+    if (mode == SS_DISABLE) { m->alt_sp = m->alt_taille = 0; m->alt_drapeaux = SS_DISABLE; return 0; }
+    if (n[2] < MINSIGSTKSZ) return -ENOMEM;
+    m->alt_sp = n[0]; m->alt_taille = n[2]; m->alt_drapeaux = n[1] & SS_AUTODISARM;
+    return 0;
 }
 
 static void sauver_contexte(struct contexte *c, struct registres *r, uint32_t fpu, uint32_t masque) {
@@ -164,7 +216,8 @@ uint32_t signaux_livrer(uint32_t esp) {
         if (!prets) return esp;
         int sig = 1;
         while (!(prets & BIT(sig))) sig++;
-        s->attente &= ~BIT(sig);
+        if (tache_masque()->attente & BIT(sig)) tache_masque()->attente &= ~BIT(sig);   /* le sien d'abord */
+        else s->attente &= ~BIT(sig);
         struct action_signal *a = &s->actions[sig];
 
         if (sig == SIGKILL || a->gestionnaire == SIG_DFL) {
@@ -183,14 +236,25 @@ uint32_t signaux_livrer(uint32_t esp) {
         uint64_t ancien = tache_masque()->suspendu ? tache_masque()->masque_sauve : tache_masque()->bloques;
         tache_masque()->suspendu = 0;
 
+        /* SA_ONSTACK : le gestionnaire tourne sur la pile de secours du thread
+         * (Wine y place la sienne, a cote du TEB, et retrouve le TEB par %esp) */
+        struct masque_thread *m = tache_masque();
+        uint32_t alt_sp = m->alt_sp, alt_taille = m->alt_taille, alt_drapeaux = m->alt_drapeaux;
+        uint32_t depart = r->esp_utilisateur;
+        if ((a->drapeaux & SA_ONSTACK) && alt_taille && !(alt_drapeaux & SS_DISABLE) &&
+            !sur_pile_alt(m, r->esp_utilisateur)) {
+            depart = alt_sp + alt_taille;
+            if (alt_drapeaux & SS_AUTODISARM) { m->alt_sp = m->alt_taille = 0; m->alt_drapeaux = SS_DISABLE; }
+        }
+
         /* registres FPU/SSE sauves sur la pile, alignes sur 16 octets */
-        uint32_t sp = r->esp_utilisateur - 128;
+        uint32_t sp = depart - 128;
         sp = (sp - 512) & ~15u;
         uint32_t fpu = sp;
         int rt = (a->drapeaux & SA_SIGINFO) != 0;
         uint32_t taille = rt ? sizeof(struct cadre_rt) : sizeof(struct cadre);
         sp = ((sp - taille + 4) & ~15u) - 4;           /* comme Linux : (sp + 4) aligne */
-        if (!memoire_ok(sp, r->esp_utilisateur - sp)) return terminer(esp, TUE_PAR(SIGSEGV));
+        if (!memoire_ok(sp, depart - sp)) return terminer(esp, TUE_PAR(SIGSEGV));
         __asm__ volatile ("fxsave (%0)" : : "r"(fpu) : "memory");
 
         if (rt) {
@@ -201,7 +265,9 @@ uint32_t signaux_livrer(uint32_t esp) {
             c->pinfo = (uint32_t)&c->info;
             c->puc = (uint32_t)&c->uc_flags;
             c->info[0] = (uint32_t)sig;                /* si_signo ; si_code = SI_USER */
-            c->ss_flags = 2;                           /* SS_DISABLE */
+            c->ss_sp = alt_sp;                         /* uc_stack : la pile de secours d'avant */
+            c->ss_size = alt_taille;
+            c->ss_flags = !alt_taille || (alt_drapeaux & SS_DISABLE) ? SS_DISABLE : alt_drapeaux & SS_AUTODISARM;
             sauver_contexte(&c->mc, r, fpu, (uint32_t)ancien);
             c->uc_masque = ancien;
             static const uint8_t code_rt[8] = { 0xB8, 173, 0, 0, 0, 0xCD, 0x80, 0 };   /* mov $173,%eax ; int $0x80 */
@@ -236,6 +302,15 @@ uint32_t signaux_livrer(uint32_t esp) {
     }
 }
 
+/* Un segment que le programme peut garder dans %fs ou %gs : nul, donnees (0x23),
+ * ou l'une des entrees TLS (GDT 6 a 8 : 0x33, 0x3B, 0x43). Sinon, donnees. */
+static uint32_t segment_permis(uint32_t sel) {
+    sel &= 0xFFFF;
+    if (sel == 0 || sel == 0x23) return sel;
+    if ((sel & 3) == 3 && (sel >> 3) >= 6 && (sel >> 3) < 6 + TLS_ENTREES) return sel;
+    return 0x23;
+}
+
 /* sigreturn : remettre les registres et le masque sauves dans le cadre */
 uint32_t sys_sigreturn(struct registres *r, int rt) {
     struct contexte *c;
@@ -246,6 +321,10 @@ uint32_t sys_sigreturn(struct registres *r, int rt) {
         if (!memoire_ok((uint32_t)cadre, sizeof *cadre)) return terminer((uint32_t)r, TUE_PAR(SIGSEGV));
         c = &cadre->mc;
         masque = cadre->uc_masque;
+        if (cadre->ss_flags & SS_AUTODISARM) {   /* comme Linux : remettre la pile de secours */
+            struct masque_thread *m = tache_masque();
+            m->alt_sp = cadre->ss_sp; m->alt_taille = cadre->ss_size; m->alt_drapeaux = SS_AUTODISARM;
+        }
     } else {
         struct cadre *cadre = (struct cadre *)(sp - 8);
         if (!memoire_ok((uint32_t)cadre, sizeof *cadre)) return terminer((uint32_t)r, TUE_PAR(SIGSEGV));
@@ -260,8 +339,9 @@ uint32_t sys_sigreturn(struct registres *r, int rt) {
     r->esp_utilisateur = c->esp;
     r->eflags = (r->eflags & ~0x40DD5u) | (c->eflags & 0x40DD5u) | 0x200;   /* IF toujours actif */
     r->cs = 0x1B;
-    r->ss = r->ds = r->es = r->fs = 0x23;
-    r->gs = (c->gs & 0xFFFF) == 0x33 ? 0x33 : 0x23;    /* TLS du programme ou segment normal */
+    r->ss = r->ds = r->es = 0x23;
+    r->fs = segment_permis(c->fs);                     /* Wine met son TEB dans %fs, glibc son TLS dans %gs */
+    r->gs = segment_permis(c->gs);
 
     /* FPU/SSE : copie alignee, MXCSR nettoye (une valeur interdite ferait planter le noyau) */
     if (c->fpstate && memoire_ok(c->fpstate, 512)) {
@@ -287,7 +367,10 @@ int32_t sys_rt_sigaction(int sig, uint32_t action, uint32_t ancienne, uint32_t t
         a->drapeaux = u[1];
         a->restaurateur = u[2];
         a->masque = (u[3] | ((uint64_t)u[4] << 32)) & ~NON_BLOQUABLES;
-        if (ignore(s, sig)) s->attente &= ~BIT(sig);   /* POSIX : un signal ignore en attente disparait */
+        if (ignore(s, sig)) {                   /* POSIX : un signal ignore en attente disparait */
+            s->attente &= ~BIT(sig);
+            tache_masque()->attente &= ~BIT(sig);
+        }
     }
     if (ancienne) {
         uint32_t *u = (uint32_t *)ancienne;
@@ -317,7 +400,7 @@ int32_t sys_rt_sigpending(uint32_t masque, uint32_t taille) {
     if (taille != 8) return -EINVAL;
     if (!memoire_ok(masque, 8)) return -EFAULT;
     struct signaux *s = &tache_processus()->signaux;
-    *(uint64_t *)masque = s->attente & tache_masque()->bloques;
+    *(uint64_t *)masque = (s->attente | tache_masque()->attente) & tache_masque()->bloques;
     return 0;
 }
 

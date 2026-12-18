@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - lexsh : le premier shell de LexOS */
 #include <stdint.h>
 #include "shell.h"
@@ -135,6 +136,21 @@ static void cmd_clavier(const char *arg) {
     kprintf("  Clavier : %s (garde pour les prochains demarrages)\n", clavier_description(nom));
 }
 
+static void cmd_portail(const char *arg) {
+    if (egal(arg, "natif")) portail_mode_natif = 1;
+    else if (egal(arg, "wine")) portail_mode_natif = 0;
+    else if (*arg) { kprintf("portail : \"%s\" inconnu (wine ou natif)\n", arg); return; }
+    struct fichier_info w;
+    int wine = fs_chercher("/opt/wine/bin/wine", &w) == 0;
+    kprintf("  Portail : les .exe vont %s\n",
+            portail_mode_natif || !wine ? "au chargeur de LexCore (kernel32 recree, quelques fonctions)"
+                                        : "a Wine (/opt/wine/bin/wine)");
+    if (!wine) kputs("    (Wine n'est pas installe : voir wine/LISEZMOI.md)\n");
+    if (!*arg)
+        kputs("    portail wine    les .exe passent par Wine (defaut)\n"
+              "    portail natif   le chargeur PE de LexCore, rapide mais limite\n");
+}
+
 static void cmd_aide(void) {
     kputs("  aide            cette liste\n"
           "  ls [dossier]    lister un dossier\n"
@@ -145,6 +161,7 @@ static void cmd_aide(void) {
           "  effacer         effacer l'ecran\n"
           "  clavier [ca|fr|us]  voir ou changer la disposition du clavier\n"
           "  trace [non|manques|tout]  journal des appels systeme (strace maison)\n"
+          "  portail [wine|natif]  qui fait rouler les .exe : Wine ou le chargeur de LexCore\n"
           "  redemarrer      redemarrer la machine\n"
           "  <programme>     lancer un programme de /bin (ls /bin pour la liste)\n");
 }
@@ -207,6 +224,7 @@ static void executer(char *ligne) {
     else if (egal(ligne, "effacer"))    console_effacer();
     else if (egal(ligne, "clavier"))    cmd_clavier(arg);
     else if (egal(ligne, "trace"))      cmd_trace(arg);
+    else if (egal(ligne, "portail"))    cmd_portail(arg);
     else if (egal(ligne, "redemarrer")) outb(0x64, 0xFE);
     else lancer(ligne, arg);
 }

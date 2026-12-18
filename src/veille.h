@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - epoll (« veille ») et eventfd (« compteur d'evenements ») */
 #pragma once
 #include <stdint.h>

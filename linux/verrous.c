@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* verrous : ce que wineserver demande au noyau avant de demarrer.
  * Verrous de fichiers (fcntl), permissions gardees (chmod, umask, mkdir 0700),
  * /proc/self/exe, statfs. Code de sortie 0 si tout se passe comme sous Linux. */

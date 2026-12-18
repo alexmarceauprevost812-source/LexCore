@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* peripheriques : essai de /dev/null, /dev/zero et /dev/urandom.
  * Code de sortie 0 si tout se passe comme sous Linux. */
 #define _GNU_SOURCE

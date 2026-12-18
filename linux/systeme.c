@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* systeme : ce que wineboot a demande au noyau (v0.20).
  * Liens symboliques, socket sur le disque, posix_spawn (clone facon vfork),
  * segments TLS, /proc/meminfo, /proc/stat, /sys, sysinfo, sync.
@@ -9,6 +10,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <spawn.h>
+#include <signal.h>
+#include <pthread.h>
 #include <unistd.h>
 #include <asm/ldt.h>
 #include <sys/socket.h>
@@ -36,6 +39,12 @@ static int lire_tout(const char *chemin, char *t, int max) {
     return n;
 }
 
+static volatile int signal_recu;
+static void gestionnaire(int sig) { (void)sig; signal_recu = 1; }
+
+static unsigned lire_fs(void) { unsigned v; __asm__ volatile ("mov %%fs, %0" : "=r"(v)); return v & 0xFFFF; }
+static unsigned lire_gs(void) { unsigned v; __asm__ volatile ("mov %%gs, %0" : "=r"(v)); return v & 0xFFFF; }
+
 static int tls_prendre(void) {
     struct user_desc d;
     memset(&d, 0, sizeof d);
@@ -55,6 +64,28 @@ static void tls_rendre(int entree) {
     d.read_exec_only = 1;
     d.seg_not_present = 1;
     syscall(SYS_set_thread_area, &d);
+}
+
+/* tgkill : le signal arrive au thread vise, pas a un autre */
+static volatile pid_t tid_recu, tid_enfant;
+static volatile int enfant_fini;
+static void note_tid(int sig) { (void)sig; tid_recu = (pid_t)syscall(SYS_gettid); }
+static void *enfant(void *x) {
+    (void)x;
+    tid_enfant = (pid_t)syscall(SYS_gettid);
+    while (!tid_recu && !enfant_fini) usleep(1000);
+    return 0;
+}
+
+/* sigaltstack : Wine retrouve son TEB par %esp, sur la pile de secours */
+static char pile_secours[16384];
+static volatile int sur_secours, dit_onstack;
+static void sur_pile(int sig) {
+    (void)sig;
+    char ici;
+    sur_secours = &ici >= pile_secours && &ici < pile_secours + sizeof pile_secours;
+    stack_t st;
+    dit_onstack = sigaltstack(0, &st) == 0 && (st.ss_flags & SS_ONSTACK);
 }
 
 int main(void) {
@@ -98,6 +129,14 @@ int main(void) {
     verifier(e1 >= 6 && e2 >= 6 && e1 != e2, "set_thread_area(-1) : deux entrees de plus, differentes");
     tls_rendre(e2);
     verifier(tls_prendre() == e2, "une entree rendue peut resservir");
+    /* Wine met son TEB dans %fs : un signal ne doit pas le lui enlever (ni %gs a glibc) */
+    unsigned sel = (unsigned)e1 * 8 + 3, gs_avant = lire_gs(), fs_avant = lire_fs();
+    __asm__ volatile ("mov %0, %%fs" : : "r"(sel));
+    signal(SIGUSR1, gestionnaire);
+    raise(SIGUSR1);
+    unsigned fs_apres = lire_fs(), gs_apres = lire_gs();
+    __asm__ volatile ("mov %0, %%fs" : : "r"(fs_avant));
+    verifier(signal_recu && fs_apres == sel && gs_apres == gs_avant, "apres un signal, %fs et %gs sont intacts");
     tls_rendre(e1); tls_rendre(e2);
 
     /* ce que Wine lit pour decrire la machine */
@@ -123,6 +162,39 @@ int main(void) {
     sync();
     verifier(fsync(9999) == -1 && errno == EBADF, "fsync d'un mauvais descripteur : EBADF");
     unlink("/tmp/sync.txt");
+
+    /* Wine vise un thread precis (suspendre, terminer) : le signal doit aller a lui */
+    signal(SIGUSR2, note_tid);
+    pthread_t th;
+    if (pthread_create(&th, 0, enfant, 0) == 0) {
+        for (int i = 0; i < 2000 && !tid_enfant; i++) usleep(1000);
+        int r = (int)syscall(SYS_tgkill, getpid(), tid_enfant, SIGUSR2);
+        for (int i = 0; i < 2000 && !tid_recu; i++) usleep(1000);
+        enfant_fini = 1;
+        pthread_join(th, 0);
+        verifier(r == 0 && tid_recu == tid_enfant && tid_enfant != getpid(),
+                 "tgkill : le signal arrive au thread vise");
+    } else verifier(0, "tgkill : pthread_create");
+    verifier(syscall(SYS_tgkill, getpid(), 99999, SIGUSR2) == -1 && errno == ESRCH, "tgkill d'un thread absent : ESRCH");
+
+    /* sigaltstack + SA_ONSTACK */
+    stack_t ss = { .ss_sp = pile_secours, .ss_size = sizeof pile_secours, .ss_flags = 0 }, vieux;
+    verifier(sigaltstack(&ss, 0) == 0, "sigaltstack : pile de secours installee");
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = sur_pile;
+    sa.sa_flags = SA_ONSTACK;
+    sigaction(SIGUSR1, &sa, 0);
+    raise(SIGUSR1);
+    verifier(sur_secours && dit_onstack, "SA_ONSTACK : le gestionnaire tourne sur la pile de secours");
+    verifier(sigaltstack(0, &vieux) == 0 && vieux.ss_sp == pile_secours && vieux.ss_flags == 0,
+             "sigaltstack : hors gestionnaire, la pile est rendue telle quelle");
+    stack_t petite = { .ss_sp = pile_secours, .ss_size = 100, .ss_flags = 0 };
+    verifier(sigaltstack(&petite, 0) == -1 && errno == ENOMEM, "sigaltstack : trop petite, ENOMEM");
+    stack_t non = { .ss_flags = SS_DISABLE };
+    verifier(sigaltstack(&non, 0) == 0 && sigaltstack(0, &vieux) == 0 && (vieux.ss_flags & SS_DISABLE),
+             "sigaltstack : SS_DISABLE la retire");
+    signal(SIGUSR1, SIG_DFL);
 
     printf("systeme : %s\n", echecs ? "des essais ont echoue" : "tout est juste");
     return echecs;

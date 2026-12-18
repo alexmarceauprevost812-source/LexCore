@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - terminal (tty) : la "discipline de ligne" de Linux pour la console
  * - mode ligne (ICANON) : edition avec Retour arriere, Ctrl+U, Ctrl+W, Ctrl+D
  * - mode brut : les touches arrivent une a une (editeurs, shell avec historique)

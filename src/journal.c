@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - journal des appels systeme : notre « strace » maison.
  *   trace non      : silence
  *   trace manques  : (par defaut) appels inconnus et options pas encore la

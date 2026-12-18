@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* signaux : essai des signaux POSIX (programme Linux standard, glibc).
  * Code de sortie 0 si tout se passe comme sous Linux. */
 #define _GNU_SOURCE

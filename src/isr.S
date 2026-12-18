@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 # LexCore - entrees des interruptions (0-31 exceptions CPU, 32-47 IRQ materiel)
 
 .macro ISR_SANS_ERREUR n

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - gestion de la memoire
  *   pmm_*    : pages physiques de 4 Ko (qui possede quel morceau de RAM)
  *   pages_*  : pagination, adresses virtuelles -> physiques
