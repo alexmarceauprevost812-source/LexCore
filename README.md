@@ -1,1 +1,43 @@
 # LexCore
+
+**Le cœur de LexOS** : un noyau écrit à partir de zéro, en C et en assembleur x86.
+
+LexCore doit à terme se placer au centre de LexOS, entre le côté libre (programmes Linux) et le côté Windows, accessible par le Portail LexOS.
+
+## État actuel : v0.1 (la base)
+
+| Pièce | Rôle | État |
+|---|---|---|
+| `src/boot.S` | Point d'entrée Multiboot, pile du noyau | ✅ |
+| `src/console.c` | Écran texte VGA et port série COM1 | ✅ |
+| `src/interruptions.c` | GDT, IDT, PIC, horloge 100 Hz, clavier | ✅ |
+| `src/isr.S` | Entrées des 32 exceptions CPU et des 16 IRQ | ✅ |
+| `src/noyau.c` | `kmain` : démarre chaque pièce | ✅ |
+
+## Construire et lancer
+
+Il faut Linux ou WSL (Debian) avec `gcc`, `make` et `qemu-system-i386`.
+
+```sh
+make        # construit build/lexcore.bin
+make run    # ouvre LexCore dans QEMU
+make test   # démarre 4 s sans écran et montre la sortie
+```
+
+Depuis Windows (PowerShell) :
+
+```powershell
+.\lancer.ps1          # construit et ouvre QEMU
+.\lancer.ps1 -Test    # test sans écran
+```
+
+## Feuille de route
+
+1. ✅ Démarrage, écran, interruptions, horloge, clavier
+2. ⬜ Gestion de la mémoire (pages, allocateur)
+3. ⬜ Multitâche
+4. ⬜ Disque et système de fichiers
+5. ⬜ Programmes en mode utilisateur, appels système
+6. ⬜ Couche de compatibilité Linux (appels système Linux)
+7. ⬜ Intégration au Portail LexOS (côté Windows via Proton/Wine, dual-boot avec Secure Boot)
+8. ⬜ Habillage LexOS-pro
