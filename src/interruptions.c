@@ -52,11 +52,12 @@ struct idt_ptr    { uint16_t limite; uint32_t base; } __attribute__((packed));
 
 static struct idt_entree idt[256];
 static struct idt_ptr idtp;
-extern uint32_t isr_table[48];
+extern uint32_t isr_table[49];
 static gestionnaire_irq irqs[16];
+uint32_t (*ordonnanceur)(uint32_t esp);
 
 void idt_init(void) {
-    for (int i = 0; i < 48; i++) {
+    for (int i = 0; i < 49; i++) {
         idt[i].base_bas  = isr_table[i] & 0xFFFF;
         idt[i].base_haut = (isr_table[i] >> 16) & 0xFFFF;
         idt[i].selecteur = 0x08;
@@ -85,7 +86,7 @@ static const char *exceptions[32] = {
     "Securite", "Reserve"
 };
 
-void isr_gestionnaire(struct registres *r) {
+uint32_t isr_gestionnaire(struct registres *r) {
     if (r->numero < 32) {
         console_couleur(BLANC, ROUGE);
         kprintf("\n*** LexCore : PANIQUE ***\nException %u : %s (code %x)\nEIP=%08x CS=%x EFLAGS=%08x\n",
@@ -99,10 +100,16 @@ void isr_gestionnaire(struct registres *r) {
         }
         for (;;) __asm__ volatile ("cli; hlt");
     }
+    if (r->numero == VECTEUR_CEDER)
+        return ordonnanceur ? ordonnanceur((uint32_t)r) : (uint32_t)r;
+
     int irq = (int)r->numero - 32;
     if (irqs[irq]) irqs[irq](r);
     if (irq >= 8) outb(0xA0, 0x20);           /* fin d'interruption (EOI) */
     outb(0x20, 0x20);
+
+    if (irq == 0 && ordonnanceur) return ordonnanceur((uint32_t)r);   /* preemption */
+    return (uint32_t)r;
 }
 
 /* ---------- Horloge PIT (IRQ 0) ---------- */

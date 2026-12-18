@@ -55,7 +55,13 @@ void console_init(void) {
     console_effacer();
 }
 
+void console_ecrire_a(int x, int y, const char *s, enum couleur texte, enum couleur fond) {
+    uint8_t a = (uint8_t)(texte | (fond << 4));
+    for (; *s && x < LARGEUR; s++, x++) vga[y * LARGEUR + x] = (uint16_t)((uint8_t)*s | a << 8);
+}
+
 void kputc(char c) {
+    uint32_t f = irq_couper();
     serie_putc(c);
     if (c == '\n') { col = 0; lig++; }
     else if (c == '\r') { col = 0; }
@@ -67,9 +73,14 @@ void kputc(char c) {
     }
     if (lig == HAUTEUR) defiler();
     curseur_maj();
+    irq_restaurer(f);
 }
 
-void kputs(const char *s) { while (*s) kputc(*s++); }
+void kputs(const char *s) {
+    uint32_t f = irq_couper();
+    while (*s) kputc(*s++);
+    irq_restaurer(f);
+}
 
 static void ecrire_nombre(uint32_t n, unsigned base, int largeur) {
     char tmp[12];
@@ -81,6 +92,7 @@ static void ecrire_nombre(uint32_t n, unsigned base, int largeur) {
 
 /* printf minimal : %s %c %d %u %x %08x %% */
 void kprintf(const char *fmt, ...) {
+    uint32_t f = irq_couper();                 /* une ligne n'est jamais coupee par une autre tache */
     va_list ap;
     va_start(ap, fmt);
     for (; *fmt; fmt++) {
@@ -99,4 +111,5 @@ void kprintf(const char *fmt, ...) {
         }
     }
     va_end(ap);
+    irq_restaurer(f);
 }

@@ -13,3 +13,14 @@ static inline uint8_t inb(uint16_t port) {
 }
 
 static inline void io_attendre(void) { outb(0x80, 0); }
+
+/* Section critique : coupe les interruptions et rend l'etat precedent */
+static inline uint32_t irq_couper(void) {
+    uint32_t f;
+    __asm__ volatile ("pushf; pop %0; cli" : "=r"(f) : : "memory");
+    return f;
+}
+
+static inline void irq_restaurer(uint32_t f) {
+    if (f & 0x200) __asm__ volatile ("sti" : : : "memory");
+}

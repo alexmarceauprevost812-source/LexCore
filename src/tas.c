@@ -3,6 +3,7 @@
  * Le tas commence a 0xD0000000 et grandit page par page. */
 #include "memoire.h"
 #include "console.h"
+#include "io.h"
 
 #define TAS_DEBUT 0xD0000000u
 #define MAGIE     0x1E5C0DE5u
@@ -41,7 +42,16 @@ static int agrandir(uint32_t octets) {
 
 void tas_init(void) { agrandir(TAILLE_PAGE - sizeof(struct bloc)); }
 
+static void *kmalloc_interne(size_t taille);
+
 void *kmalloc(size_t taille) {
+    uint32_t f = irq_couper();                 /* une seule tache a la fois dans le tas */
+    void *p = kmalloc_interne(taille);
+    irq_restaurer(f);
+    return p;
+}
+
+static void *kmalloc_interne(size_t taille) {
     if (taille == 0) return 0;
     taille = ALIGNER(taille);
     for (;;) {
@@ -65,7 +75,15 @@ void *kmalloc(size_t taille) {
     }
 }
 
+static void kfree_interne(void *ptr);
+
 void kfree(void *ptr) {
+    uint32_t f = irq_couper();
+    kfree_interne(ptr);
+    irq_restaurer(f);
+}
+
+static void kfree_interne(void *ptr) {
     if (!ptr) return;
     struct bloc *b = (struct bloc *)ptr - 1;
     if (b->magie != MAGIE || b->libre) {

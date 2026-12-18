@@ -4,7 +4,7 @@
 
 LexCore doit à terme se placer au centre de LexOS, entre le côté libre (programmes Linux) et le côté Windows, accessible par le Portail LexOS.
 
-## État actuel : v0.2 (la mémoire)
+## État actuel : v0.3 (le multitâche)
 
 | Pièce | Rôle | État |
 |---|---|---|
@@ -15,6 +15,7 @@ LexCore doit à terme se placer au centre de LexOS, entre le côté libre (progr
 | `src/pmm.c` | Pages physiques de 4 Ko (bitmap, jusqu'à 4 Go) | ✅ |
 | `src/pages.c` | Pagination : mémoire virtuelle | ✅ |
 | `src/tas.c` | Tas du noyau : `kmalloc` / `kfree` | ✅ |
+| `src/tache.c` | Tâches, ordonnanceur préemptif (tourniquet de 10 ms), sommeil | ✅ |
 | `src/noyau.c` | `kmain` : démarre chaque pièce et lance les essais | ✅ |
 
 ## Construire et lancer
@@ -38,7 +39,7 @@ Depuis Windows (PowerShell) :
 
 1. ✅ Démarrage, écran, interruptions, horloge, clavier
 2. ✅ Gestion de la mémoire (pages physiques, pagination, tas)
-3. ⬜ Multitâche
+3. ✅ Multitâche (tâches noyau préemptives)
 4. ⬜ Disque et système de fichiers
 5. ⬜ Programmes en mode utilisateur, appels système
 6. ⬜ Couche de compatibilité Linux (appels système Linux)

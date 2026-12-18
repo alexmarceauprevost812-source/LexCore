@@ -11,6 +11,7 @@ enum couleur {
 void console_init(void);
 void console_couleur(enum couleur texte, enum couleur fond);
 void console_effacer(void);
+void console_ecrire_a(int x, int y, const char *s, enum couleur texte, enum couleur fond);
 void kputc(char c);
 void kputs(const char *s);
 void kprintf(const char *fmt, ...);

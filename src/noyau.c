@@ -5,8 +5,9 @@
 #include "interruptions.h"
 #include "memoire.h"
 #include "multiboot.h"
+#include "tache.h"
 
-#define LEXCORE_VERSION "0.2"
+#define LEXCORE_VERSION "0.3"
 
 static int echecs;
 
@@ -51,6 +52,63 @@ static void essais_memoire(void) {
     verifier(tas_utilise() == 0, "Tas : tout est libere, rien ne fuit");
 }
 
+/* ---------- Essais du multitache ---------- */
+static volatile int compteurs[3], terminees, arret;
+static volatile uint32_t occupation;
+
+static void travailleur(void *arg) {
+    int n = (int)arg;
+    for (int i = 0; i < 5; i++) { compteurs[n]++; tache_dormir(20); }
+    terminees++;                               /* puis retour : la tache se termine seule */
+}
+
+static void gourmande(void *arg) {
+    (void)arg;
+    while (!arret) occupation++;               /* ne cede jamais : seule la preemption peut l'arreter */
+}
+
+static void attendre_ticks(uint32_t n) {
+    uint32_t d = horloge_ticks();
+    while (horloge_ticks() - d < n) { }
+}
+
+static void essais_multitache(void) {
+    size_t tas_avant = tas_utilise();
+    uint32_t nb_avant = tache_nombre();
+
+    for (int i = 0; i < 3; i++) tache_creer("travailleur", travailleur, (void *)i);
+    verifier(tache_nombre() == nb_avant + 3, "Taches : creation de 3 travailleurs");
+    uint32_t d = horloge_ticks();
+    while (terminees < 3 && horloge_ticks() - d < 300) tache_dormir(10);
+    verifier(terminees == 3 && compteurs[0] == 5 && compteurs[1] == 5 && compteurs[2] == 5,
+             "Taches : les 3 tournent en parallele et dorment");
+
+    tache_creer("gourmande", gourmande, 0);
+    attendre_ticks(20);                        /* le noyau ne cede pas non plus */
+    uint32_t vu = occupation;
+    attendre_ticks(20);
+    verifier(vu > 0 && occupation > vu, "Preemption : l'horloge partage le processeur");
+    arret = 1;
+
+    tache_dormir(50);                          /* laisser l'ordonnanceur ramasser les taches finies */
+    verifier(tache_nombre() == nb_avant, "Taches terminees : retirees de la liste");
+    verifier(tas_utilise() == tas_avant, "Taches terminees : piles liberees, rien ne fuit");
+}
+
+/* Horloge affichee en haut a droite, par sa propre tache */
+static void tache_horloge(void *arg) {
+    (void)arg;
+    for (;;) {
+        uint32_t s = horloge_ticks() / 100;
+        char txt[] = " 00:00:00 ";
+        txt[1] = (char)('0' + (s / 36000) % 10); txt[2] = (char)('0' + (s / 3600) % 10);
+        txt[4] = (char)('0' + (s / 600) % 6);    txt[5] = (char)('0' + (s / 60) % 10);
+        txt[7] = (char)('0' + (s / 10) % 6);     txt[8] = (char)('0' + s % 10);
+        console_ecrire_a(70, 0, txt, NOIR, JAUNE);
+        tache_dormir(200);
+    }
+}
+
 void kmain(uint32_t magie, struct multiboot_info *mbi) {
     console_init();
 
@@ -88,6 +146,12 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
     uint32_t depart = horloge_ticks();
     while (horloge_ticks() - depart < 50) __asm__ volatile ("hlt");
     ok("Interruptions actives (horloge verifiee)");
+
+    tache_init();        ok("Multitache (ordonnanceur tourniquet, 10 ms)");
+    essais_multitache();
+    tache_creer("horloge", tache_horloge, 0);
+    kputs("\nTaches en cours :\n");
+    tache_lister();
 
     if (echecs) {
         console_couleur(ROUGE_CLAIR, NOIR);

@@ -2,6 +2,7 @@
  * Un bit par page de 4 Ko : 1 = occupee, 0 = libre. Couvre jusqu'a 4 Go. */
 #include "memoire.h"
 #include "console.h"
+#include "io.h"
 
 #define PAGES_MAX (1024u * 1024u)                 /* 4 Go / 4 Ko */
 
@@ -48,7 +49,16 @@ void pmm_init(struct multiboot_info *mbi) {
     indice_recherche = fin_noyau / 32;
 }
 
+static uint32_t pmm_allouer_interne(void);
+
 uint32_t pmm_allouer(void) {
+    uint32_t f = irq_couper();
+    uint32_t a = pmm_allouer_interne();
+    irq_restaurer(f);
+    return a;
+}
+
+static uint32_t pmm_allouer_interne(void) {
     for (uint32_t i = indice_recherche; i < PAGES_MAX / 32; i++) {
         if (carte[i] == 0xFFFFFFFF) continue;
         for (uint32_t b = 0; b < 32; b++) {
@@ -69,8 +79,10 @@ void pmm_liberer(uint32_t adresse) {
         kprintf("pmm : double liberation de %08x\n", adresse);
         return;
     }
+    uint32_t f = irq_couper();
     demarquer(p); libres++;
     if (p / 32 < indice_recherche) indice_recherche = p / 32;
+    irq_restaurer(f);
 }
 
 uint32_t pmm_pages_libres(void)  { return libres; }
