@@ -11,7 +11,8 @@
 
 /* Numeros Linux i386 (arch/x86/entry/syscalls/syscall_32.tbl) */
 enum {
-    SYS_EXIT = 1, SYS_READ = 3, SYS_WRITE = 4, SYS_OPEN = 5, SYS_CLOSE = 6,
+    SYS_EXIT = 1, SYS_FORK = 2, SYS_WAITPID = 7, SYS_EXECVE = 11, SYS_GETPPID = 64,
+    SYS_WAIT4 = 114, SYS_CLONE = 120, SYS_VFORK = 190, SYS_READ = 3, SYS_WRITE = 4, SYS_OPEN = 5, SYS_CLOSE = 6,
     SYS_LSEEK = 19, SYS_GETPID = 20, SYS_GETUID = 24, SYS_ACCESS = 33, SYS_BRK = 45,
     SYS_GETGID = 47, SYS_GETEUID = 49, SYS_GETEGID = 50, SYS_IOCTL = 54,
     SYS_READLINK = 85, SYS_MUNMAP = 91, SYS_UNAME = 122, SYS_MPROTECT = 125,
@@ -20,14 +21,14 @@ enum {
     SYS_UGETRLIMIT = 191, SYS_MMAP2 = 192, SYS_STAT64 = 195, SYS_FSTAT64 = 197,
     SYS_GETUID32 = 199, SYS_GETGID32 = 200, SYS_GETEUID32 = 201, SYS_GETEGID32 = 202,
     SYS_GETTID = 224, SYS_SET_THREAD_AREA = 243, SYS_EXIT_GROUP = 252,
-    SYS_SET_TID_ADDRESS = 258, SYS_CLOCK_GETTIME = 265, SYS_OPENAT = 295,
+    SYS_SET_TID_ADDRESS = 258, SYS_CLOCK_GETTIME = 265, SYS_CLOCK_NANOSLEEP = 267, SYS_OPENAT = 295,
     SYS_FSTATAT64 = 300, SYS_READLINKAT = 305, SYS_SET_ROBUST_LIST = 311,
     SYS_PRLIMIT64 = 340, SYS_GETRANDOM = 355, SYS_STATX = 383, SYS_ARCH_PRCTL = 384,
-    SYS_RSEQ = 386, SYS_CLOCK_GETTIME64 = 403,
+    SYS_RSEQ = 386, SYS_CLOCK_GETTIME64 = 403, SYS_CLOCK_NANOSLEEP64 = 407,
 };
 
 /* Codes d'erreur Linux */
-enum { ENOENT = 2, EBADF = 9, ENOMEM = 12, EFAULT = 14, ENOTDIR = 20, EISDIR = 21,
+enum { ENOENT = 2, E2BIG = 7, ENOEXEC = 8, EBADF = 9, ECHILD = 10, EAGAIN = 11, ENOMEM = 12, EFAULT = 14, ENOTDIR = 20, EISDIR = 21,
        EINVAL = 22, EMFILE = 24, ENOTTY = 25, EROFS = 30, ESPIPE = 29, ENOSYS = 38 };
 
 #define AT_FDCWD        -100
@@ -37,6 +38,10 @@ enum { ENOENT = 2, EBADF = 9, ENOMEM = 12, EFAULT = 14, ENOTDIR = 20, EISDIR = 2
 #define MAP_PRIVATE     0x02
 #define MAP_FIXED       0x10
 #define MAP_ANONYMOUS   0x20
+#define CLONE_VM        0x00000100
+#define CLONE_PARENT_SETTID 0x00100000
+#define CLONE_CHILD_SETTID  0x01000000
+#define WNOHANG         1
 
 static int memoire_ok(uint32_t adresse, uint32_t taille) {
     return taille == 0 || pages_utilisateur_valide(tache_repertoire(), adresse, taille);
@@ -293,6 +298,91 @@ static int32_t sys_nanosleep(uint32_t demande) {
     return 0;
 }
 
+/* ---------- Processus : fork, execve, waitpid ---------- */
+
+static int32_t sys_fork(struct registres *r, uint32_t drapeaux, uint32_t parent_tid, uint32_t enfant_tid) {
+    if (drapeaux & CLONE_VM) return -ENOSYS;  /* threads : plus tard */
+    int pid = tache_fork(r);
+    if (pid < 0) return -EAGAIN;
+    if ((drapeaux & CLONE_PARENT_SETTID) && memoire_ok(parent_tid, 4)) *(uint32_t *)parent_tid = (uint32_t)pid;
+    if (drapeaux & CLONE_CHILD_SETTID) {        /* ecrire le tid dans la memoire de l'enfant */
+        uint32_t *rep = tache_repertoire_de((uint32_t)pid);
+        uint32_t phys = rep ? pages_traduire_dans(rep, enfant_tid) : 0;
+        if (phys && (enfant_tid & 0xFFF) <= 0xFFC) *(uint32_t *)PHYS(phys) = (uint32_t)pid;
+    }
+    return pid;
+}
+
+#define EXEC_OCTETS 32768
+#define EXEC_ARGS   64
+
+/* Copie un tableau argv/envp du programme dans le noyau */
+static int copier_tableau(uint32_t tableau, char **dest, char *zone, uint32_t *utilise) {
+    int n = 0;
+    if (!tableau) { dest[0] = 0; return 0; }
+    for (;;) {
+        if (!memoire_ok(tableau + (uint32_t)n * 4, 4)) return -EFAULT;
+        uint32_t ptr = *(uint32_t *)(tableau + (uint32_t)n * 4);
+        if (!ptr) break;
+        if (n == EXEC_ARGS - 1) return -E2BIG;
+        int e = chaine_utilisateur(ptr, zone + *utilise, EXEC_OCTETS - *utilise);
+        if (e < 0) return e == -EINVAL ? -E2BIG : e;
+        dest[n++] = zone + *utilise;
+        while (zone[*utilise]) (*utilise)++;
+        (*utilise)++;
+    }
+    dest[n] = 0;
+    return n;
+}
+
+static int32_t sys_execve(struct registres *r, uint32_t chemin_u, uint32_t argv_u, uint32_t envp_u) {
+    char *zone = kmalloc(EXEC_OCTETS + 2 * EXEC_ARGS * sizeof(char *));
+    if (!zone) return -ENOMEM;
+    char **argv = (char **)(zone + EXEC_OCTETS), **envp = argv + EXEC_ARGS;
+    uint32_t utilise = 0;
+    int e = chaine_utilisateur(chemin_u, zone, 256);
+    char *chemin = zone;
+    if (e == 0) { while (zone[utilise]) utilise++; utilise++; }
+    if (e == 0) e = copier_tableau(argv_u, argv, zone, &utilise);
+    if (e >= 0) e = copier_tableau(envp_u, envp, zone, &utilise);
+    if (e < 0) { kfree(zone); return e; }
+
+    struct chargement c;
+    e = processus_charger(chemin, argv, envp, &c);
+    if (e < 0) {
+        kfree(zone);
+        return e == -1 ? -ENOENT : e == -4 ? -ENOMEM : -ENOEXEC;
+    }
+    tache_remplacer(chemin, &c, r);            /* plus de retour vers l'ancien programme */
+    kfree(zone);
+    return 0;
+}
+
+static int32_t sys_wait(int pid, uint32_t statut, int options) {
+    if (statut && !memoire_ok(statut, 4)) return -EFAULT;
+    int code = 0;
+    int res = tache_attendre_enfant(pid > 0 ? pid : -1, &code, options & WNOHANG);
+    if (res == -10) return -ECHILD;
+    if (res > 0 && statut)                     /* code 139 = arrete par une faute (SIGSEGV) */
+        *(uint32_t *)statut = code == 139 ? 11u : ((uint32_t)code & 0xFF) << 8;
+    return res;
+}
+
+/* clock_nanosleep : relatif, ou absolu (TIMER_ABSTIME) par rapport a l'horloge du noyau */
+static int32_t sys_clock_nanosleep(int drapeaux, uint32_t demande, int en_64bits) {
+    if (!memoire_ok(demande, en_64bits ? 16 : 8)) return -EFAULT;
+    int64_t sec  = en_64bits ? ((int64_t *)demande)[0] : ((int32_t *)demande)[0];
+    int64_t nsec = en_64bits ? ((int64_t *)demande)[1] : ((int32_t *)demande)[1];
+    if (sec < 0 || nsec < 0 || nsec >= 1000000000) return -EINVAL;
+    uint32_t ms = (uint32_t)sec * 1000 + (uint32_t)nsec / 1000000;
+    if (drapeaux & 1) {
+        uint32_t maintenant = horloge_ticks() * 10;
+        ms = ms > maintenant ? ms - maintenant : 0;
+    }
+    tache_dormir(ms);
+    return 0;
+}
+
 uint32_t appel_systeme(struct registres *r) {
     if (!tache_processus()) { r->eax = (uint32_t)-ENOSYS; return (uint32_t)r; }
     int32_t res;
@@ -305,6 +395,17 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_SCHED_YIELD:
         r->eax = 0;
         return ordonnanceur((uint32_t)r);
+    case SYS_EXECVE:
+        res = sys_execve(r, b, c, d);
+        if (res == 0) return (uint32_t)r;      /* registres deja prepares pour le nouveau programme */
+        break;
+
+    case SYS_FORK:
+    case SYS_VFORK:         res = sys_fork(r, 0, 0, 0); break;
+    case SYS_CLONE:         res = sys_fork(r, b, d, di); break;
+    case SYS_WAITPID:       res = sys_wait((int)b, c, (int)d); break;
+    case SYS_WAIT4:         res = sys_wait((int)b, c, (int)d); break;
+    case SYS_GETPPID:       res = (int32_t)tache_parent(); break;
 
     case SYS_READ:          res = sys_read((int)b, c, d); break;
     case SYS_WRITE:         res = sys_write((int)b, c, d); break;
@@ -353,6 +454,8 @@ uint32_t appel_systeme(struct registres *r) {
         res = 0;
         break;
     case SYS_NANOSLEEP:     res = sys_nanosleep(b); break;
+    case SYS_CLOCK_NANOSLEEP:   res = sys_clock_nanosleep((int)c, d, 0); break;
+    case SYS_CLOCK_NANOSLEEP64: res = sys_clock_nanosleep((int)c, d, 1); break;
     case SYS_RT_SIGACTION:
     case SYS_RT_SIGPROCMASK:
     case SYS_SET_ROBUST_LIST: res = 0; break;  /* signaux : plus tard */

@@ -48,6 +48,7 @@ uint32_t pages_traduire(uint32_t virt); /* 0 si non associee */
 uint32_t *pages_noyau(void);
 uint32_t *pages_creer_espace(void);
 void      pages_detruire_espace(uint32_t *rep);
+uint32_t *pages_copier_espace(uint32_t *source);
 void      pages_activer(uint32_t *rep);
 int       pages_associer_dans(uint32_t *rep, uint32_t virt, uint32_t phys, uint32_t drapeaux);
 void      pages_retirer_dans(uint32_t *rep, uint32_t virt);

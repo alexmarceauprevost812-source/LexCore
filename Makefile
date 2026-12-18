@@ -66,9 +66,9 @@ run: all
 
 # Test sans ecran : demarre, tape quelques commandes par le port serie, affiche tout
 test: all
-	(sleep 6; for c in "ls /bin" bonjour crash salut lire taches mem; \
+	(sleep 9; for c in "args bonjour LexOS" lsh "args a b c" salut nexiste crash exit taches mem; \
 	   do printf '%s\r' "$$c"; sleep 1.5; done; sleep 1) | \
-	   timeout 20 $(QEMU) -display none -serial stdio || true
+	   timeout 30 $(QEMU) -display none -serial stdio || true
 
 clean:
 	rm -rf build

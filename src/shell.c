@@ -87,20 +87,31 @@ static void cmd_aide(void) {
           "  <programme>     lancer un programme de /bin (ls /bin pour la liste)\n");
 }
 
-/* Une commande inconnue est cherchee dans /bin, puis lancee comme programme */
-static void lancer(const char *nom) {
+/* Une commande inconnue est cherchee dans /bin, puis lancee comme programme
+ * avec ses arguments (argv[0] = nom tape). */
+static void lancer(char *nom, char *arguments) {
     char chemin[LIGNE_MAX + 8];
     int n = 0;
     if (nom[0] != '/') { const char *b = "/bin/"; while (*b) chemin[n++] = *b++; }
     for (int i = 0; nom[i] && n < (int)sizeof chemin - 1; i++) chemin[n++] = nom[i];
     chemin[n] = 0;
 
+    char *argv[16];
+    int argc = 0;
+    argv[argc++] = nom;
+    while (*arguments && argc < 15) {
+        argv[argc++] = arguments;
+        while (*arguments && *arguments != ' ') arguments++;
+        if (*arguments) { *arguments++ = 0; while (*arguments == ' ') arguments++; }
+    }
+    argv[argc] = 0;
+
     struct fichier_info f;
     if (fs_chercher(chemin, &f) < 0) {
         kprintf("%s : commande inconnue (tape \"aide\")\n", nom);
         return;
     }
-    int id = processus_lancer(chemin);
+    int id = processus_lancer(chemin, argv);
     if (id < 0) { kprintf("%s : %s\n", nom, processus_erreur(id)); return; }
     tache_attendre((uint32_t)id);
     int code = tache_dernier_code();
@@ -126,7 +137,7 @@ static void executer(char *ligne) {
     else if (egal(ligne, "disque"))     cmd_disque();
     else if (egal(ligne, "effacer"))    console_effacer();
     else if (egal(ligne, "redemarrer")) outb(0x64, 0xFE);
-    else lancer(ligne);
+    else lancer(ligne, arg);
 }
 
 void shell_tache(void *argument) {

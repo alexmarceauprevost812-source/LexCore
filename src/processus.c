@@ -20,6 +20,7 @@
 #define PILE_HAUT    ESPACE_UTILISATEUR_FIN     /* 0xC0000000, comme Linux */
 #define PILE_PAGES   64                         /* 256 Ko */
 #define MMAP_HAUT    0xB0000000u
+#define ARGS_MAX     64
 
 /* Vecteur auxiliaire Linux (auxv) */
 #define AT_NULL    0
@@ -83,7 +84,10 @@ static uint32_t aleatoire(void) {
     return hasard ^ horloge_ticks();
 }
 
-int processus_lancer(const char *chemin) {
+/* Charge un ELF dans un espace memoire neuf et prepare la pile de demarrage.
+ * argv/envp : tableaux de chaines du noyau termines par 0 (envp peut etre 0). */
+int processus_charger(const char *chemin, char *const argv[], char *const envp[],
+                      struct chargement *res) {
     struct fichier_info f;
     if (fs_chercher(chemin, &f) < 0 || f.dossier) return -1;
     if (f.taille < sizeof(struct elf_entete)) return -2;
@@ -101,11 +105,7 @@ int processus_lancer(const char *chemin) {
     }
 
     uint32_t *rep = pages_creer_espace();
-    struct processus_info *proc = kmalloc(sizeof *proc);
-    if (!rep || !proc) { kfree(image); kfree(proc); if (rep) pages_detruire_espace(rep); return -4; }
-    uint8_t *z = (uint8_t *)proc;
-    for (uint32_t i = 0; i < sizeof *proc; i++) z[i] = 0;
-    for (int i = 0; i < 3; i++) proc->fds[i].utilise = 1;
+    if (!rep) { kfree(image); return -4; }
 
     int erreur = 0;
     uint32_t fin_programme = 0, adresse_phdr = 0;
@@ -125,30 +125,37 @@ int processus_lancer(const char *chemin) {
     }
     if (!erreur && (e->entree < ESPACE_UTILISATEUR_DEBUT || !pages_traduire_dans(rep, e->entree)))
         erreur = -3;
+    if (!erreur && processus_preparer_pages(rep, PILE_HAUT - PILE_PAGES * TAILLE_PAGE, PILE_HAUT) < 0)
+        erreur = -4;
 
-    proc->brk_debut = proc->brk_actuel = (fin_programme + TAILLE_PAGE - 1) & ~(TAILLE_PAGE - 1);
-    proc->mmap_bas = MMAP_HAUT;
-
-    /* Pile de demarrage, du haut vers le bas :
-     *   16 octets aleatoires (AT_RANDOM), nom du programme,
-     *   puis argc, argv[0], NULL, NULL (envp), paires auxv, AT_NULL */
+    /* Pile de demarrage Linux, du haut vers le bas :
+     *   16 octets aleatoires, chaines d'argv et d'envp, puis
+     *   argc, argv[0..n-1], NULL, envp[0..m-1], NULL, paires auxv, AT_NULL */
     uint32_t esp = 0;
-    if (!erreur && processus_preparer_pages(rep, PILE_HAUT - PILE_PAGES * TAILLE_PAGE, PILE_HAUT) < 0) erreur = -4;
     if (!erreur) {
         uint32_t alea[4] = { aleatoire(), aleatoire(), aleatoire(), aleatoire() };
-        uint32_t adr_alea = PILE_HAUT - 16;
-        ecrire_dans(rep, adr_alea, alea, sizeof alea);
+        uint32_t haut = PILE_HAUT - 16;
+        ecrire_dans(rep, haut, alea, sizeof alea);
+        uint32_t adr_alea = haut;
 
-        char nom[48];
-        int n = 0;
-        while (chemin[n] && n < 47) { nom[n] = chemin[n]; n++; }
-        nom[n] = 0;
-        uint32_t adr_nom = adr_alea - 48;
-        ecrire_dans(rep, adr_nom, nom, (uint32_t)n + 1);
+        uint32_t nb_arg = 0, nb_env = 0;
+        while (argv && argv[nb_arg] && nb_arg < ARGS_MAX) nb_arg++;
+        while (envp && envp[nb_env] && nb_env < ARGS_MAX) nb_env++;
 
-        uint32_t pile[] = {
-            1, adr_nom, 0,                    /* argc, argv[0], fin de argv */
-            0,                                /* fin de envp */
+        uint32_t ptr_arg[ARGS_MAX], ptr_env[ARGS_MAX];
+        for (uint32_t i = 0; i < nb_arg; i++) {
+            uint32_t n = 0; while (argv[i][n]) n++;
+            haut -= n + 1; ecrire_dans(rep, haut, argv[i], n + 1); ptr_arg[i] = haut;
+        }
+        for (uint32_t i = 0; i < nb_env; i++) {
+            uint32_t n = 0; while (envp[i][n]) n++;
+            haut -= n + 1; ecrire_dans(rep, haut, envp[i], n + 1); ptr_env[i] = haut;
+        }
+        uint32_t n = 0; while (chemin[n]) n++;
+        haut -= n + 1; ecrire_dans(rep, haut, chemin, n + 1);
+        uint32_t adr_chemin = haut;
+
+        uint32_t auxv[] = {
             AT_PHDR,   adresse_phdr,
             AT_PHENT,  sizeof(struct elf_segment),
             AT_PHNUM,  e->ph_nombre,
@@ -159,19 +166,53 @@ int processus_lancer(const char *chemin) {
             AT_CLKTCK, 100,
             AT_SECURE, 0,
             AT_RANDOM, adr_alea,
-            AT_EXECFN, adr_nom,
+            AT_EXECFN, adr_chemin,
             AT_NULL,   0
         };
-        esp = (adr_nom - sizeof pile) & ~0xFu;   /* pile alignee sur 16 octets */
-        ecrire_dans(rep, esp, pile, sizeof pile);
+        uint32_t mots = 1 + nb_arg + 1 + nb_env + 1;
+        esp = (haut - sizeof auxv - mots * 4) & ~0xFu;   /* alignee sur 16 octets */
+        uint32_t pos = esp;
+        ecrire_dans(rep, pos, &nb_arg, 4); pos += 4;
+        ecrire_dans(rep, pos, ptr_arg, nb_arg * 4); pos += nb_arg * 4;
+        uint32_t zero = 0;
+        ecrire_dans(rep, pos, &zero, 4); pos += 4;
+        ecrire_dans(rep, pos, ptr_env, nb_env * 4); pos += nb_env * 4;
+        ecrire_dans(rep, pos, &zero, 4); pos += 4;
+        ecrire_dans(rep, pos, auxv, sizeof auxv);
     }
 
-    uint32_t entree = e->entree;
+    res->entree = e->entree;
     kfree(image);
-    if (erreur) { pages_detruire_espace(rep); kfree(proc); return erreur; }
+    if (erreur) { pages_detruire_espace(rep); return erreur; }
 
-    int id = tache_creer_utilisateur(chemin, rep, entree, esp, proc);
-    if (id < 0) { pages_detruire_espace(rep); kfree(proc); return -4; }
+    res->repertoire = rep;
+    res->pile = esp;
+    res->brk = (fin_programme + TAILLE_PAGE - 1) & ~(TAILLE_PAGE - 1);
+    return 0;
+}
+
+void processus_reinitialiser_memoire(struct processus_info *proc, uint32_t brk) {
+    proc->brk_debut = proc->brk_actuel = brk;
+    proc->mmap_bas = MMAP_HAUT;
+    proc->tls_base = proc->tls_limite = 0;
+}
+
+int processus_lancer(const char *chemin, char *const argv[]) {
+    char *argv_defaut[] = { (char *)chemin, 0 };
+    char *envp[] = { "PATH=/bin", "HOME=/", "TERM=lexcore", 0 };
+    struct chargement c;
+    int e = processus_charger(chemin, argv && argv[0] ? argv : argv_defaut, envp, &c);
+    if (e < 0) return e;
+
+    struct processus_info *proc = kmalloc(sizeof *proc);
+    if (!proc) { pages_detruire_espace(c.repertoire); return -4; }
+    uint8_t *z = (uint8_t *)proc;
+    for (uint32_t i = 0; i < sizeof *proc; i++) z[i] = 0;
+    for (int i = 0; i < 3; i++) proc->fds[i].utilise = 1;
+    processus_reinitialiser_memoire(proc, c.brk);
+
+    int id = tache_creer_utilisateur(chemin, c.repertoire, c.entree, c.pile, proc);
+    if (id < 0) { pages_detruire_espace(c.repertoire); kfree(proc); return -4; }
     return id;
 }
 

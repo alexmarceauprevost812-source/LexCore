@@ -80,6 +80,30 @@ uint32_t *pages_creer_espace(void) {
     return (uint32_t *)phys;
 }
 
+/* Copie complete de la partie programme d'un espace memoire (pour fork) */
+uint32_t *pages_copier_espace(uint32_t *source_phys) {
+    uint32_t *copie = pages_creer_espace();
+    if (!copie) return 0;
+    uint32_t *src = acces((uint32_t)source_phys);
+    for (uint32_t i = PDE_UTILISATEUR_DEBUT; i < PDE_UTILISATEUR_FIN; i++) {
+        if (!(src[i] & PAGE_PRESENTE)) continue;
+        uint32_t *table = acces(src[i] & ~0xFFFu);
+        for (uint32_t j = 0; j < 1024; j++) {
+            if (!(table[j] & PAGE_PRESENTE)) continue;
+            uint32_t phys = pmm_allouer();
+            if (!phys) { pages_detruire_espace(copie); return 0; }
+            uint32_t *de = acces(table[j] & ~0xFFFu), *vers = acces(phys);
+            for (int k = 0; k < 1024; k++) vers[k] = de[k];
+            if (pages_associer_dans(copie, (i << 22) | (j << 12), phys, table[j] & 0xFFF) < 0) {
+                pmm_liberer(phys);
+                pages_detruire_espace(copie);
+                return 0;
+            }
+        }
+    }
+    return copie;
+}
+
 void pages_detruire_espace(uint32_t *rep_phys) {
     uint32_t *rep = acces((uint32_t)rep_phys);
     for (uint32_t i = PDE_UTILISATEUR_DEBUT; i < PDE_UTILISATEUR_FIN; i++) {

@@ -15,6 +15,14 @@ int      tache_creer_utilisateur(const char *nom, uint32_t *repertoire,
                                  struct processus_info *proc);
 struct processus_info *tache_processus(void);     /* 0 pour une tache noyau */
 void     tache_fpu_init(void);                    /* active FPU/SSE pour les programmes */
+
+struct registres;
+struct chargement;
+int      tache_fork(struct registres *r);
+void     tache_remplacer(const char *nom, struct chargement *c, struct registres *r);
+int      tache_attendre_enfant(int pid, int *code, int sans_attente);
+uint32_t tache_parent(void);
+uint32_t *tache_repertoire_de(uint32_t id);
 void     tache_ceder(void);                      /* laisser la main aux autres */
 void     tache_dormir(uint32_t millisecondes);
 void     tache_sortir(void);                     /* terminer la tache en cours */

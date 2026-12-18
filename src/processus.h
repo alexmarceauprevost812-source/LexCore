@@ -19,8 +19,19 @@ struct processus_info {
     struct fd_ouvert fds[FD_MAX];       /* 0, 1, 2 = console ; 3+ = fichiers */
 };
 
-/* Renvoie l'identifiant du nouveau processus, ou un nombre negatif :
+/* Resultat du chargement d'un ELF dans un espace memoire neuf */
+struct chargement {
+    uint32_t *repertoire;
+    uint32_t entree, pile, brk;
+};
+
+/* Codes d'erreur (negatifs) :
  *   -1 introuvable  -2 pas un ELF i386 executable  -3 adresses interdites  -4 memoire */
-int processus_lancer(const char *chemin);
+int  processus_charger(const char *chemin, char *const argv[], char *const envp[],
+                       struct chargement *res);
+void processus_reinitialiser_memoire(struct processus_info *proc, uint32_t brk);
+
+/* Lance un nouveau processus ; argv peut etre 0. Renvoie son identifiant. */
+int processus_lancer(const char *chemin, char *const argv[]);
 int processus_preparer_pages(uint32_t *rep, uint32_t debut, uint32_t fin);
 const char *processus_erreur(int code);

@@ -12,7 +12,7 @@
 #include "shell.h"
 #include "processus.h"
 
-#define LEXCORE_VERSION "0.6"
+#define LEXCORE_VERSION "0.7"
 
 static int echecs;
 
@@ -149,7 +149,7 @@ static int essais_disque(void) {
 
 /* ---------- Essais des programmes (anneau 3) ---------- */
 static void essais_programmes(void) {
-    int id = processus_lancer("/bin/bonjour");
+    int id = processus_lancer("/bin/bonjour", 0);
     verifier(id > 0, "Programme : charger /bin/bonjour (ELF)");
     if (id <= 0) return;
     tache_attendre((uint32_t)id);
@@ -158,22 +158,22 @@ static void essais_programmes(void) {
     tache_dormir(30);                          /* laisser ramasser le processus */
     uint32_t pages = pmm_pages_libres();
     size_t tas = tas_utilise();
-    id = processus_lancer("/bin/bonjour");
+    id = processus_lancer("/bin/bonjour", 0);
     tache_attendre((uint32_t)id);
     tache_dormir(30);
     verifier(pmm_pages_libres() == pages && tas_utilise() == tas,
              "Programme : sa memoire est entierement rendue");
 
-    id = processus_lancer("/bin/crash");
+    id = processus_lancer("/bin/crash", 0);
     tache_attendre((uint32_t)id);
     verifier(tache_dernier_code() == 139, "Protection : un programme fautif est arrete, le noyau survit");
 
-    verifier(processus_lancer("/bienvenue.txt") == -2, "Chargeur : refuse un fichier qui n'est pas un programme");
+    verifier(processus_lancer("/bienvenue.txt", 0) == -2, "Chargeur : refuse un fichier qui n'est pas un programme");
 }
 
 /* ---------- Essais de la compatibilite Linux ---------- */
 static int lancer_et_attendre(const char *chemin) {
-    int id = processus_lancer(chemin);
+    int id = processus_lancer(chemin, 0);
     if (id <= 0) return -1;
     tache_attendre((uint32_t)id);
     return tache_dernier_code();
@@ -194,6 +194,17 @@ static void essais_linux(void) {
     tache_dormir(30);
     verifier(pmm_pages_libres() == pages && tas_utilise() == tas,
              "Linux : memoire des programmes entierement rendue");
+
+    verifier(lancer_et_attendre("/bin/famille") == 0, "Linux : fork, execve, waitpid (programme glibc)");
+    tache_dormir(30);
+    lancer_et_attendre("/bin/famille");          /* deuxieme passage : rien ne doit fuir */
+    tache_dormir(30);
+    pages = pmm_pages_libres();
+    tas = tas_utilise();
+    lancer_et_attendre("/bin/famille");
+    tache_dormir(30);
+    verifier(pmm_pages_libres() == pages && tas_utilise() == tas,
+             "Linux : fork / execve rendent toute leur memoire");
 }
 
 /* Horloge affichee en haut a droite, par sa propre tache */

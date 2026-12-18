@@ -24,8 +24,14 @@ struct tache {
     struct processus_info *proc;  /* donnees du processus (0 pour une tache noyau) */
     uint8_t *fpu;              /* registres FPU/SSE sauvegardes (512 octets, alignes sur 16) */
     uint32_t reveil;           /* tic d'horloge ou se reveiller */
+    uint32_t parent;           /* identifiant de la tache qui l'a creee */
     struct tache *suivante;    /* liste circulaire */
 };
+
+/* Processus termines dont le parent n'a pas encore lu le code de sortie
+ * (les "zombies" de Unix). */
+struct zombie { uint32_t pid, ppid; int code; struct zombie *suivant; };
+static struct zombie *zombies;
 
 static struct tache *courante, *inactive;
 static uint32_t prochain_id, nombre;
@@ -113,6 +119,7 @@ static struct tache *nouvelle(const char *nom, uint32_t *rep, int utilisateur) {
     t->fpu = 0;
     t->etat = PRETE;
     t->reveil = 0;
+    t->parent = courante ? courante->id : 0;
     return t;
 }
 
@@ -193,6 +200,9 @@ void tache_init(void) {
     t->pile = 0;
     t->repertoire = pages_noyau();
     t->utilisateur = 0;
+    t->proc = 0;
+    t->fpu = 0;
+    t->parent = 0;
     t->esp = 0;
     t->reveil = 0;
     t->suivante = t;
@@ -217,9 +227,63 @@ void tache_dormir(uint32_t ms) {
     irq_restaurer(f);
 }
 
+static struct tache *trouver(uint32_t id) {
+    struct tache *t = courante;
+    do {
+        if (t->id == id && t->etat != TERMINEE) return t;
+        t = t->suivante;
+    } while (t != courante);
+    return 0;
+}
+
 void tache_terminer_courante(int code) {
+    uint32_t f = irq_couper();
     courante->etat = TERMINEE;
     dernier_code = code;
+    /* ses propres zombies ne seront jamais lus : on les oublie */
+    for (struct zombie **z = &zombies; *z; ) {
+        if ((*z)->ppid == courante->id) { struct zombie *x = *z; *z = x->suivant; kfree(x); }
+        else z = &(*z)->suivant;
+    }
+    /* un processus laisse son code de sortie a son parent, s'il vit encore */
+    if (courante->utilisateur && trouver(courante->parent)) {
+        struct zombie *z = kmalloc(sizeof *z);
+        if (z) {
+            z->pid = courante->id; z->ppid = courante->parent; z->code = code;
+            z->suivant = zombies; zombies = z;
+        }
+    }
+    irq_restaurer(f);
+}
+
+/* waitpid : pid = -1 pour n'importe quel enfant. Renvoie le pid de l'enfant
+ * termine, 0 si aucun n'est fini (sans_attente), ou -10 (ECHILD) sans enfant. */
+int tache_attendre_enfant(int pid, int *code, int sans_attente) {
+    for (;;) {
+        uint32_t f = irq_couper();
+        for (struct zombie **z = &zombies; *z; z = &(*z)->suivant) {
+            struct zombie *x = *z;
+            if (x->ppid == courante->id && (pid == -1 || (uint32_t)pid == x->pid)) {
+                *z = x->suivant;
+                int trouve = (int)x->pid;
+                if (code) *code = x->code;
+                kfree(x);
+                irq_restaurer(f);
+                return trouve;
+            }
+        }
+        int enfants = 0;
+        struct tache *t = courante;
+        do {
+            if (t->parent == courante->id && t->etat != TERMINEE && t->utilisateur &&
+                (pid == -1 || (uint32_t)pid == t->id)) enfants++;
+            t = t->suivante;
+        } while (t != courante);
+        irq_restaurer(f);
+        if (!enfants) return -10;
+        if (sans_attente) return 0;
+        tache_dormir(10);
+    }
 }
 
 void tache_sortir(void) {
@@ -248,7 +312,67 @@ int tache_existe(uint32_t id) {
 }
 
 void tache_attendre(uint32_t id) {
-    while (tache_existe(id)) tache_dormir(10);
+    int code = 0;
+    if (tache_attendre_enfant((int)id, &code, 0) > 0) dernier_code = code;
+    else while (tache_existe(id)) tache_dormir(10);
+}
+
+uint32_t tache_parent(void) { return courante->parent; }
+
+uint32_t *tache_repertoire_de(uint32_t id) {
+    struct tache *t = trouver(id);
+    return t ? t->repertoire : 0;
+}
+
+/* fork : copie complete du processus en cours (memoire, fichiers, FPU) ;
+ * l'enfant reprend au meme endroit avec eax = 0. */
+int tache_fork(struct registres *r) {
+    if (!courante->proc) return -1;
+    uint32_t *rep = pages_copier_espace(courante->repertoire);
+    if (!rep) return -1;
+    struct tache *t = nouvelle(courante->nom, rep, 1);
+    struct processus_info *proc = kmalloc(sizeof *proc);
+    uint8_t *fpu = fpu_disponible ? kmalloc(512) : 0;
+    if (!t || !proc || (fpu_disponible && !fpu)) {
+        if (t) { kfree(t->pile); kfree(t); }
+        kfree(proc); kfree(fpu);
+        pages_detruire_espace(rep);
+        return -1;
+    }
+    *proc = *courante->proc;
+    t->proc = proc;
+    t->fpu = fpu;
+    if (fpu) __asm__ volatile ("fxsave (%0)" : : "r"(fpu) : "memory");
+
+    struct registres *e = (struct registres *)((uint8_t *)t->pile + TAILLE_PILE) - 1;
+    *e = *r;
+    e->eax = 0;                                /* fork() renvoie 0 dans l'enfant */
+    t->esp = (uint32_t)e;
+    inserer(t);
+    return (int)t->id;
+}
+
+/* execve : le processus garde son identite et ses fichiers ouverts,
+ * mais tout le reste est remplace par le nouveau programme. */
+void tache_remplacer(const char *nom, struct chargement *c, struct registres *r) {
+    uint32_t *ancien = courante->repertoire;
+    courante->repertoire = c->repertoire;
+    pages_activer(c->repertoire);
+    pages_detruire_espace(ancien);
+    copier_nom(courante->nom, nom);
+    processus_reinitialiser_memoire(courante->proc, c->brk);
+    gdt_tls(0, 0);
+    if (courante->fpu) {
+        for (int i = 0; i < 512; i++) courante->fpu[i] = fpu_propre[i];
+        __asm__ volatile ("fxrstor (%0)" : : "r"(courante->fpu) : "memory");
+    }
+    zero(r, sizeof *r);
+    r->gs = r->fs = r->es = r->ds = 0x23;
+    r->cs = 0x1B;
+    r->ss = 0x23;
+    r->eip = c->entree;
+    r->esp_utilisateur = c->pile;
+    r->eflags = 0x202;
 }
 
 void tache_lister(void) {

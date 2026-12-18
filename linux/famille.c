@@ -1,0 +1,68 @@
+/* famille : essai de fork, execve et waitpid (programme Linux standard).
+ * Code de sortie 0 seulement si tout se passe exactement comme sous Linux. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+static int echecs;
+
+static void verifier(int ok, const char *quoi) {
+    printf("  %s %s\n", ok ? "[ok]   " : "[ECHEC]", quoi);
+    if (!ok) echecs++;
+}
+
+int main(void) {
+    printf("famille : je suis le processus %d\n", getpid());
+    fflush(stdout);
+
+    /* 1. fork : l'enfant a une copie de la memoire, pas la meme */
+    int valeur = 10;
+    pid_t enfant = fork();
+    if (enfant == 0) {
+        valeur = 99;                       /* ne doit pas toucher la copie du parent */
+        printf("  (enfant %d, parent %d) je sors avec le code 7\n", getpid(), getppid());
+        exit(7);
+    }
+    int statut = 0;
+    pid_t fini = waitpid(enfant, &statut, 0);
+    verifier(enfant > 0 && fini == enfant, "fork + waitpid : le bon enfant est attendu");
+    verifier(WIFEXITED(statut) && WEXITSTATUS(statut) == 7, "code de sortie de l'enfant transmis (7)");
+    verifier(valeur == 10, "memoire separee : la variable du parent n'a pas change");
+
+    /* 2. fork + execve : l'enfant devient un autre programme, avec des arguments */
+    fflush(stdout);
+    enfant = fork();
+    if (enfant == 0) {
+        char *argv[] = { "args", "un", "deux", "trois", NULL };
+        char *envp[] = { "PATH=/bin", NULL };
+        execve("/bin/args", argv, envp);
+        perror("execve");
+        exit(100);
+    }
+    waitpid(enfant, &statut, 0);
+    verifier(WIFEXITED(statut) && WEXITSTATUS(statut) == 4, "execve /bin/args avec 3 arguments");
+
+    /* 3. execve d'un programme absent : l'erreur revient au programme */
+    fflush(stdout);
+    enfant = fork();
+    if (enfant == 0) {
+        execl("/bin/nexiste-pas", "nexiste-pas", NULL);
+        exit(42);                          /* on arrive ici seulement si execve a echoue */
+    }
+    waitpid(enfant, &statut, 0);
+    verifier(WEXITSTATUS(statut) == 42, "execve d'un fichier absent echoue proprement");
+
+    /* 4. trois enfants a la fois, attendus avec wait() */
+    for (int i = 1; i <= 3; i++) {
+        fflush(stdout);
+        if (fork() == 0) { usleep(20000 * (4 - i)); exit(i); }
+    }
+    int somme = 0;
+    for (int i = 0; i < 3; i++) { wait(&statut); somme += WEXITSTATUS(statut); }
+    verifier(somme == 6, "trois enfants en parallele, tous attendus");
+    verifier(wait(&statut) == -1, "plus d'enfant : wait() renvoie -1 (ECHILD)");
+
+    printf("famille : %s\n", echecs ? "des essais ont echoue" : "tout est juste");
+    return echecs;
+}
