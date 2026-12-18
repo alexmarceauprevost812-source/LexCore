@@ -4,7 +4,7 @@
 
 LexCore doit à terme se placer au centre de LexOS, entre le côté libre (programmes Linux) et le côté Windows, accessible par le Portail LexOS.
 
-## État actuel : v0.3 (le multitâche)
+## État actuel : v0.4 (le disque, les fichiers et le shell)
 
 | Pièce | Rôle | État |
 |---|---|---|
@@ -16,11 +16,16 @@ LexCore doit à terme se placer au centre de LexOS, entre le côté libre (progr
 | `src/pages.c` | Pagination : mémoire virtuelle | ✅ |
 | `src/tas.c` | Tas du noyau : `kmalloc` / `kfree` | ✅ |
 | `src/tache.c` | Tâches, ordonnanceur préemptif (tourniquet de 10 ms), sommeil | ✅ |
+| `src/disque.c` | Pilote de disque ATA (IDE), lecture et écriture | ✅ |
+| `src/fichiers.c` | Système de fichiers ext2, en lecture (le format de Linux) | ✅ |
+| `src/entree.c` | Touches du clavier et du port série | ✅ |
+| `src/shell.c` | `lexsh` : `aide`, `ls`, `cat`, `taches`, `mem`, `disque` | ✅ |
 | `src/noyau.c` | `kmain` : démarre chaque pièce et lance les essais | ✅ |
 
 ## Construire et lancer
 
-Il faut Linux ou WSL (Debian) avec `gcc`, `make` et `qemu-system-i386`.
+Il faut Linux ou WSL (Debian) avec `gcc`, `make`, `qemu-system-i386` et `mke2fs` (e2fsprogs).
+Le contenu du dossier `racine/` est copié sur le disque virtuel `build/disque.img`.
 
 ```sh
 make        # construit build/lexcore.bin
@@ -40,7 +45,7 @@ Depuis Windows (PowerShell) :
 1. ✅ Démarrage, écran, interruptions, horloge, clavier
 2. ✅ Gestion de la mémoire (pages physiques, pagination, tas)
 3. ✅ Multitâche (tâches noyau préemptives)
-4. ⬜ Disque et système de fichiers
+4. ✅ Disque et système de fichiers (ATA + ext2 en lecture, shell)
 5. ⬜ Programmes en mode utilisateur, appels système
 6. ⬜ Couche de compatibilité Linux (appels système Linux)
 7. ⬜ Intégration au Portail LexOS (côté Windows via Proton/Wine, dual-boot avec Secure Boot)

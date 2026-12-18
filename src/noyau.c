@@ -6,8 +6,12 @@
 #include "memoire.h"
 #include "multiboot.h"
 #include "tache.h"
+#include "disque.h"
+#include "fichiers.h"
+#include "entree.h"
+#include "shell.h"
 
-#define LEXCORE_VERSION "0.3"
+#define LEXCORE_VERSION "0.4"
 
 static int echecs;
 
@@ -95,6 +99,53 @@ static void essais_multitache(void) {
     verifier(tas_utilise() == tas_avant, "Taches terminees : piles liberees, rien ne fuit");
 }
 
+/* ---------- Essais du disque et des fichiers ---------- */
+static int compte_entrees;
+static void compter(const char *nom, const struct fichier_info *i, void *c) { (void)nom; (void)i; (void)c; compte_entrees++; }
+
+static int commence_par(const char *s, const char *debut) {
+    while (*debut) if (*s++ != *debut++) return 0;
+    return 1;
+}
+
+static int essais_disque(void) {
+    if (disque_init() < 0) {
+        console_couleur(JAUNE, NOIR); kputs("[ -- ] Aucun disque ATA : fichiers indisponibles\n");
+        console_couleur(GRIS_CLAIR, NOIR);
+        return -1;
+    }
+    kprintf("[ OK ] Disque ATA : %s, %u Mo\n", disque_modele(), disque_secteurs() / 2048);
+
+    /* ecriture brute dans le dernier Mo, hors du systeme de fichiers */
+    uint32_t lba = disque_secteurs() - 8;
+    uint8_t *ecrit = kmalloc(512), *relu = kmalloc(512);
+    for (int i = 0; i < 512; i++) { ecrit[i] = (uint8_t)(i * 7 + 3); relu[i] = 0; }
+    int ok_rw = disque_ecrire(lba, 1, ecrit) == 0 && disque_lire(lba, 1, relu) == 0;
+    for (int i = 0; ok_rw && i < 512; i++) if (relu[i] != ecrit[i]) ok_rw = 0;
+    kfree(ecrit); kfree(relu);
+    verifier(ok_rw, "Disque : ecrire puis relire un secteur");
+
+    if (fs_monter() < 0) { verifier(0, "ext2 : monter le systeme de fichiers"); return -1; }
+    ok("ext2 : systeme de fichiers monte");
+
+    fs_lister("/", compter, 0);
+    verifier(compte_entrees >= 5, "ext2 : lister la racine");
+
+    struct fichier_info f;
+    char debut[16] = {0};
+    verifier(fs_chercher("/bienvenue.txt", &f) == 0 && fs_lire(&f, 0, debut, 9) == 9
+             && commence_par(debut, "Bienvenue"), "ext2 : lire /bienvenue.txt");
+    verifier(fs_chercher("lexos/portail.txt", &f) == 0 && !f.dossier, "ext2 : chemin dans un sous-dossier");
+    verifier(fs_chercher("/introuvable", &f) < 0, "ext2 : fichier absent bien signale");
+
+    /* 48 894 octets : force la lecture par blocs indirects */
+    char fin[8] = {0};
+    int ok_grand = fs_chercher("/essais/grand.txt", &f) == 0 && f.taille == 48894
+                && fs_lire(&f, f.taille - 6, fin, 6) == 6 && commence_par(fin, "10000\n");
+    verifier(ok_grand, "ext2 : gros fichier (blocs indirects)");
+    return 0;
+}
+
 /* Horloge affichee en haut a droite, par sa propre tache */
 static void tache_horloge(void *arg) {
     (void)arg;
@@ -150,16 +201,18 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
     tache_init();        ok("Multitache (ordonnanceur tourniquet, 10 ms)");
     essais_multitache();
     tache_creer("horloge", tache_horloge, 0);
-    kputs("\nTaches en cours :\n");
-    tache_lister();
+
+    essais_disque();
+    serie_activer_reception();
 
     if (echecs) {
         console_couleur(ROUGE_CLAIR, NOIR);
         kprintf("\n%d essai(s) en echec.\n", echecs);
     }
     console_couleur(CYAN_CLAIR, NOIR);
-    kputs("\nLexCore est pret. Tape au clavier :\n> ");
-    console_couleur(BLANC, NOIR);
+    kputs("\nLexCore est pret. Tape \"aide\" pour voir les commandes.\n\n");
+    console_couleur(GRIS_CLAIR, NOIR);
 
-    for (;;) __asm__ volatile ("hlt");
+    tache_creer("shell", shell_tache, 0);
+    for (;;) tache_dormir(1000);               /* le noyau se repose ; le shell prend le relais */
 }

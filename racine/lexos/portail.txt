@@ -1,0 +1,5 @@
+Portail LexOS
+=============
+Cote libre  : LexCore + programmes Linux (a venir : couche de compatibilite)
+Cote Windows: le vrai Windows, via le gestionnaire de demarrage officiel
+              (Secure Boot actif, pour les jeux avec anti-triche)

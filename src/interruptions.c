@@ -2,6 +2,7 @@
 #include "interruptions.h"
 #include "console.h"
 #include "io.h"
+#include "entree.h"
 
 /* ---------- GDT : segments plats code/donnees noyau ---------- */
 struct gdt_entree { uint16_t lim_bas, base_bas; uint8_t base_mil, acces, gran, base_haut; } __attribute__((packed));
@@ -151,7 +152,7 @@ static void clavier_touche(struct registres *r) {
     if (code == 0xAA || code == 0xB6) { majuscule = 0; return; }
     if (code & 0x80) return;                  /* touche relachee */
     char c = (majuscule ? clavier_us_maj : clavier_us)[code];
-    if (c) kputc(c);
+    if (c) entree_ajouter(c);
 }
 
 void clavier_init(void) {

@@ -1,0 +1,117 @@
+/* LexCore - lexsh : le premier shell de LexOS */
+#include <stdint.h>
+#include "shell.h"
+#include "console.h"
+#include "entree.h"
+#include "fichiers.h"
+#include "disque.h"
+#include "memoire.h"
+#include "tache.h"
+#include "interruptions.h"
+#include "io.h"
+
+#define LIGNE_MAX 128
+
+static int egal(const char *a, const char *b) {
+    while (*a && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+
+static void lire_ligne(char *ligne) {
+    int n = 0;
+    for (;;) {
+        char c = entree_lire();
+        if (c == '\n') { kputc('\n'); break; }
+        if (c == '\b') { if (n > 0) { n--; kputs("\b"); } continue; }
+        if (c < ' ' || n == LIGNE_MAX - 1) continue;
+        ligne[n++] = c;
+        kputc(c);
+    }
+    ligne[n] = 0;
+}
+
+static void afficher_entree(const char *nom, const struct fichier_info *info, void *ctx) {
+    (void)ctx;
+    if (nom[0] == '.') return;
+    if (info->dossier) {
+        console_couleur(BLEU_CLAIR, NOIR); kprintf("  %s/\n", nom);
+        console_couleur(GRIS_CLAIR, NOIR);
+    } else {
+        kprintf("  %s  (%u octets)\n", nom, info->taille);
+    }
+}
+
+static void cmd_ls(const char *chemin) {
+    if (fs_lister(*chemin ? chemin : "/", afficher_entree, 0) < 0)
+        kprintf("ls : dossier introuvable : %s\n", chemin);
+}
+
+static void cmd_cat(const char *chemin) {
+    struct fichier_info f;
+    if (!*chemin) { kputs("utilisation : cat <fichier>\n"); return; }
+    if (fs_chercher(chemin, &f) < 0) { kprintf("cat : introuvable : %s\n", chemin); return; }
+    if (f.dossier) { kprintf("cat : %s est un dossier\n", chemin); return; }
+    char morceau[257];
+    for (uint32_t pos = 0; pos < f.taille; ) {
+        int n = fs_lire(&f, pos, morceau, 256);
+        if (n <= 0) break;
+        morceau[n] = 0;
+        kputs(morceau);
+        pos += (uint32_t)n;
+    }
+}
+
+static void cmd_mem(void) {
+    kprintf("  Memoire physique : %u Mo libres sur %u Mo\n",
+            pmm_pages_libres() / 256, pmm_pages_totales() / 256);
+    kprintf("  Tas du noyau     : %u octets utilises sur %u\n",
+            (uint32_t)tas_utilise(), (uint32_t)tas_taille());
+}
+
+static void cmd_disque(void) {
+    kprintf("  Disque  : %s, %u Mo\n", disque_modele(), disque_secteurs() / 2048);
+    kprintf("  ext2    : blocs de %u octets, %u libres sur %u\n",
+            fs_taille_bloc(), fs_blocs_libres(), fs_blocs_total());
+}
+
+static void cmd_aide(void) {
+    kputs("  aide            cette liste\n"
+          "  ls [dossier]    lister un dossier\n"
+          "  cat <fichier>   afficher un fichier\n"
+          "  taches          taches en cours\n"
+          "  mem             memoire utilisee\n"
+          "  disque          informations du disque\n"
+          "  effacer         effacer l'ecran\n"
+          "  redemarrer      redemarrer la machine\n");
+}
+
+static void executer(char *ligne) {
+    while (*ligne == ' ') ligne++;
+    char *arg = ligne;
+    while (*arg && *arg != ' ') arg++;
+    if (*arg) { *arg++ = 0; while (*arg == ' ') arg++; }
+
+    if (!*ligne) return;
+    else if (egal(ligne, "aide"))       cmd_aide();
+    else if (egal(ligne, "ls"))         cmd_ls(arg);
+    else if (egal(ligne, "cat"))        cmd_cat(arg);
+    else if (egal(ligne, "taches"))     tache_lister();
+    else if (egal(ligne, "mem"))        cmd_mem();
+    else if (egal(ligne, "disque"))     cmd_disque();
+    else if (egal(ligne, "effacer"))    console_effacer();
+    else if (egal(ligne, "redemarrer")) outb(0x64, 0xFE);
+    else kprintf("%s : commande inconnue (tape \"aide\")\n", ligne);
+}
+
+void shell_tache(void *argument) {
+    (void)argument;
+    char ligne[LIGNE_MAX];
+    for (;;) {
+        console_couleur(JAUNE, NOIR); kputs("lexcore");
+        console_couleur(GRIS_CLAIR, NOIR); kputs("> ");
+        console_couleur(BLANC, NOIR);
+        lire_ligne(ligne);
+        console_couleur(GRIS_CLAIR, NOIR);
+        executer(ligne);
+    }
+}

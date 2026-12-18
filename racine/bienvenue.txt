@@ -1,0 +1,6 @@
+Bienvenue dans LexCore, le coeur de LexOS !
+
+Ce fichier est lu depuis un vrai disque, avec le systeme de fichiers ext2
+(le meme format que Linux utilise depuis 1993).
+
+Tape "aide" pour voir les commandes.
