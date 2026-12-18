@@ -938,7 +938,11 @@ uint32_t appel_systeme(struct registres *r) {
     }
     case SYS_KILL:          res = sys_kill((int)b, (int)c); break;
     case SYS_TKILL:         res = signal_envoyer((int)b, (int)c); break;
-    case SYS_TGKILL:        res = signal_envoyer((int)c, (int)d); break;
+    case SYS_TGKILL:                           /* le thread c doit appartenir au processus b */
+        if ((int)b <= 0 || (int)c <= 0) res = -EINVAL;
+        else if (tache_tgid_de(c) != b) res = -ESRCH;
+        else res = signal_envoyer((int)c, (int)d);
+        break;
     case SYS_FSYNC:
     case SYS_FDATASYNC:     res = descripteur((int)b) ? 0 : -EBADF; break;   /* deja ecrit sur le disque */
     case SYS_TIME:

@@ -28,7 +28,7 @@ build/bin/%: programmes/%.c programmes/lexlib.h programmes/programme.ld
 	$(LD) -m elf_i386 -T programmes/programme.ld $@.o -o $@
 	@rm -f $@.o
 
-# Disque de 16 Mo : systeme de fichiers ext2 sur les 14 premiers Mo, la fin
+# Disque de 256 Mo : systeme de fichiers ext2 sur les 254 premiers Mo, la fin
 # reste libre pour les essais d'ecriture brute du pilote.
 # Programmes Linux ordinaires : gcc + glibc, rien de propre a LexCore
 LINUX_SRC := $(wildcard linux/*.c)
@@ -100,8 +100,8 @@ $(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS)
 	for outil in $$($(BUSYBOX) --list); do \
 	  [ -e build/racine/bin/$$outil ] || ln build/racine/bin/busybox build/racine/bin/$$outil; done
 	mkdir -p build/racine/essais && seq 1 10000 > build/racine/essais/grand.txt
-	dd if=/dev/zero of=$@ bs=1M count=16 status=none
-	mke2fs -q -F -t ext2 -b 1024 -d build/racine $@ 14336
+	dd if=/dev/zero of=$@ bs=1M count=0 seek=256 status=none
+	mke2fs -q -F -t ext2 -b 1024 -d build/racine $@ 260096
 	@echo "==> $@ construit"
 
 build/%.c.o: src/%.c $(wildcard src/*.h)

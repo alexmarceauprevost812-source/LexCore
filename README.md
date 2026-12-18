@@ -47,10 +47,13 @@ MONDE WINDOWS: LES .EXE ROULENT DIRECTEMENT SUR LEXCORE, SANS REDEMARRER.
 271
 ```
 
-**Les threads fonctionnent** : `pthread_create`, `pthread_join`, verrous, conditions, attentes avec délai, variables `__thread`. Un thread est une tâche LexCore qui partage la mémoire, les fichiers et les signaux de son processus, avec sa propre pile, son propre TLS (`%gs`) et son propre masque de signaux, comme sous Linux. `futex` (la brique de base des verrous de la glibc) endort vraiment le thread jusqu'à son réveil, sans attente active. `exit()` dans n'importe quel thread, ou un signal mortel, arrête tout le processus.
+**Les threads fonctionnent** : `pthread_create`, `pthread_join`, verrous, conditions, attentes avec délai, variables `__thread`. Un thread est une tâche LexCore qui partage la mémoire, les fichiers et les signaux de son processus, avec sa propre pile, son propre TLS (`%gs`) et son propre masque de signaux, comme sous Linux. `futex` (la brique de base des verrous de la glibc) endort vraiment le thread jusqu'à son réveil, sans attente active. `exit()` dans n'importe quel thread, ou un signal mortel, arrête tout le processus. `pthread_exit` et `tgkill` (qui vérifie que le thread appartient bien au processus) sont essayés aussi.
+
+**Disque de 256 Mo** (ext2 de 254 Mo, 32 groupes de blocs) : la place pour la suite (Wine pèse des centaines de Mo). Il était plein à 93 % avec l'ancien disque de 16 Mo.
 
 ```
-  [ok]    4 threads x 20000 avec pthread_mutex : 80000 exactement
+  [ok]    4 threads x 100000 avec pthread_mutex : 400000 exactement
+  [ok]    tgkill : signal vers un thread, ESRCH si le processus ne correspond pas
   [ok]    variables __thread separees (TLS par thread)
   [ok]    pthread_cond : producteur / consommateur (5050)
   [ok]    SIGTERM arrete un processus a 3 threads

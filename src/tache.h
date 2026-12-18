@@ -24,6 +24,7 @@ int      tache_attendre_enfant(int pid, int *code, int sans_attente);
 uint32_t tache_parent(void);
 uint32_t *tache_repertoire_de(uint32_t id);
 uint32_t tache_prochain_id(void);
+uint32_t tache_tgid_de(uint32_t id);            /* processus d'un thread, 0 s'il n'existe pas */
 struct processus_info *tache_processus_de(uint32_t id);
 void     tache_reveiller(uint32_t id);
 int      tache_est_enfant(uint32_t id);

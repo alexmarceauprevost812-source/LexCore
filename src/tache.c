@@ -406,6 +406,11 @@ uint32_t tache_parent(void) { return courante->parent; }
 
 uint32_t tache_prochain_id(void) { return prochain_id; }
 
+uint32_t tache_tgid_de(uint32_t id) {
+    struct tache *t = trouver(id);
+    return t && t->proc ? t->tgid : 0;
+}
+
 struct processus_info *tache_processus_de(uint32_t id) {
     struct tache *t = trouver(id);
     return t ? t->proc : 0;

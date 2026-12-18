@@ -24,13 +24,13 @@ static pthread_mutex_t verrou = PTHREAD_MUTEX_INITIALIZER;
 static long compteur;
 
 static void *compter(void *arg) {
-    for (int i = 0; i < 20000; i++) {
+    for (int i = 0; i < 100000; i++) {
         pthread_mutex_lock(&verrou);
         compteur++;
-        if (i % 1000 == 0) sched_yield();      /* pour que les threads se croisent vraiment */
+        if (i % 5000 == 0) sched_yield();      /* pour que les threads se croisent vraiment */
         pthread_mutex_unlock(&verrou);
     }
-    return arg;
+    pthread_exit(arg);                         /* comme un return, mais explicite */
 }
 
 /* 2. identites et variables propres a chaque thread (TLS) */
@@ -72,6 +72,15 @@ static void *dort_pour_toujours(void *arg) {
     return NULL;
 }
 
+static volatile sig_atomic_t usr1_recu;
+static void sur_usr1(int s) { (void)s; usr1_recu = 1; }
+
+static void *attendre_usr1(void *arg) {
+    *(long *)arg = syscall(SYS_gettid);
+    while (!usr1_recu) usleep(1000);
+    return NULL;
+}
+
 static void *sortir_7(void *arg) {
     (void)arg;
     usleep(20000);
@@ -90,8 +99,8 @@ int main(void) {
         pthread_join(t[i], &r);
         if ((long)r != i) retours = 0;
     }
-    verifier(compteur == 80000, "4 threads x 20000 avec pthread_mutex : 80000 exactement");
-    verifier(retours, "pthread_join rend la valeur de chaque thread");
+    verifier(compteur == 400000, "4 threads x 100000 avec pthread_mutex : 400000 exactement");
+    verifier(retours, "pthread_exit : pthread_join rend la valeur de chaque thread");
 
     pthread_t u;
     void *r;
@@ -126,6 +135,18 @@ int main(void) {
     clock_gettime(CLOCK_MONOTONIC, &apres);
     long ms = (apres.tv_sec - avant.tv_sec) * 1000 + (apres.tv_nsec - avant.tv_nsec) / 1000000;
     verifier(e == ETIMEDOUT && ms >= 100 && ms < 2000, "pthread_cond_timedwait : ETIMEDOUT apres ~200 ms");
+
+    /* tgkill : un signal adresse a un thread precis */
+    signal(SIGUSR1, sur_usr1);
+    long tid_cible = 0;
+    pthread_t g;
+    pthread_create(&g, NULL, attendre_usr1, &tid_cible);
+    while (!tid_cible) sched_yield();
+    long ok_tg = syscall(SYS_tgkill, getpid(), tid_cible, SIGUSR1);
+    pthread_join(g, NULL);
+    long mauvais = syscall(SYS_tgkill, getpid() + 1000, tid_cible, SIGUSR1);
+    verifier(ok_tg == 0 && usr1_recu && mauvais == -1 && errno == ESRCH,
+             "tgkill : signal vers un thread, ESRCH si le processus ne correspond pas");
 
     /* exit() depuis un thread termine tout le processus */
     pid_t enfant = fork();
