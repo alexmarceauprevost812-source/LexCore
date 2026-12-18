@@ -10,7 +10,7 @@
 struct gdt_entree { uint16_t lim_bas, base_bas; uint8_t base_mil, acces, gran, base_haut; } __attribute__((packed));
 struct gdt_ptr    { uint16_t limite; uint32_t base; } __attribute__((packed));
 
-static struct gdt_entree gdt[6];
+static struct gdt_entree gdt[7];
 static struct gdt_ptr gdtp;
 extern void gdt_charger(struct gdt_ptr *p);
 
@@ -25,6 +25,13 @@ struct tss {
 static struct tss tss;
 
 void tss_pile_noyau(uint32_t esp0) { tss.esp0 = esp0; }
+
+static void gdt_poser(int i, uint32_t base, uint32_t lim, uint8_t acces, uint8_t gran);
+
+/* Segment TLS (entree 6) : glibc y range les variables propres au fil d'execution */
+void gdt_tls(uint32_t base, uint32_t limite) {
+    gdt_poser(6, base, limite ? limite : 0xFFFFF, 0xF2, 0xCF);
+}
 
 static void gdt_poser(int i, uint32_t base, uint32_t lim, uint8_t acces, uint8_t gran) {
     gdt[i].base_bas  = base & 0xFFFF;
@@ -44,6 +51,7 @@ void gdt_init(void) {
     tss.ss0 = 0x10;
     tss.iomap = sizeof(tss);                  /* aucun port permis aux programmes */
     gdt_poser(5, (uint32_t)&tss, sizeof(tss) - 1, 0x89, 0x00);  /* 0x28 TSS */
+    gdt_poser(6, 0, 0xFFFFF, 0xF2, 0xCF);     /* 0x30 TLS du programme en cours (%gs) */
     gdtp.limite = sizeof(gdt) - 1;
     gdtp.base   = (uint32_t)&gdt;
     gdt_charger(&gdtp);

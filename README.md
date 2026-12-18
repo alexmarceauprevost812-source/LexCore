@@ -4,7 +4,9 @@
 
 LexCore doit à terme se placer au centre de LexOS, entre le côté libre (programmes Linux) et le côté Windows, accessible par le Portail LexOS.
 
-## État actuel : v0.5 (les vrais programmes)
+## État actuel : v0.6 (les programmes Linux tournent tels quels)
+
+Un programme C ordinaire compilé pour Linux avec `gcc -m32 -static` (glibc) démarre et tourne sur LexCore sans aucune modification : `printf`, `malloc`, `fopen`, `fscanf`, virgule flottante, etc. Voir `linux/`.
 
 | Pièce | Rôle | État |
 |---|---|---|
@@ -13,21 +15,22 @@ LexCore doit à terme se placer au centre de LexOS, entre le côté libre (progr
 | `src/interruptions.c` | GDT, IDT, PIC, horloge 100 Hz, clavier | ✅ |
 | `src/isr.S` | Entrées des 32 exceptions CPU et des 16 IRQ | ✅ |
 | `src/pmm.c` | Pages physiques de 4 Ko (bitmap, jusqu'à 4 Go) | ✅ |
-| `src/pages.c` | Pagination : mémoire virtuelle | ✅ |
+| `src/pages.c` | Pagination ; plan mémoire de Linux i386 (programmes en bas, noyau à 3 Go) | ✅ |
 | `src/tas.c` | Tas du noyau : `kmalloc` / `kfree` | ✅ |
 | `src/tache.c` | Tâches, ordonnanceur préemptif (tourniquet de 10 ms), sommeil | ✅ |
 | `src/disque.c` | Pilote de disque ATA (IDE), lecture et écriture | ✅ |
 | `src/fichiers.c` | Système de fichiers ext2, en lecture (le format de Linux) | ✅ |
 | `src/entree.c` | Touches du clavier et du port série | ✅ |
 | `src/shell.c` | `lexsh` : `aide`, `ls`, `cat`, `taches`, `mem`, `disque` | ✅ |
-| `src/processus.c` | Chargeur ELF : un espace mémoire isolé par programme, anneau 3 | ✅ |
-| `src/appels.c` | Appels système `int $0x80` **aux numéros Linux** : `exit`, `read`, `write`, `getpid`, `nanosleep`, `sched_yield` | ✅ |
-| `programmes/` | Programmes d'essai : `bonjour`, `compte`, `crash` (copiés dans `/bin`) | ✅ |
+| `src/processus.c` | Chargeur ELF, pile de démarrage Linux (argc, argv, envp, auxv), anneau 3 | ✅ |
+| `src/appels.c` | **Couche de compatibilité Linux** : ~45 appels système i386 (fichiers, `brk`, `mmap2`, TLS `set_thread_area`, `uname`, `stat64`, horloge…) | ✅ |
+| `programmes/` | Programmes LexCore d'essai : `bonjour`, `compte`, `crash` | ✅ |
+| `linux/` | Programmes Linux ordinaires (gcc + glibc) : `salut`, `lire` | ✅ |
 | `src/noyau.c` | `kmain` : démarre chaque pièce et lance les essais | ✅ |
 
 ## Construire et lancer
 
-Il faut Linux ou WSL (Debian) avec `gcc`, `make`, `qemu-system-i386` et `mke2fs` (e2fsprogs).
+Il faut Linux ou WSL (Debian) avec `gcc`, `gcc-multilib` (glibc 32 bits), `make`, `qemu-system-i386` et `mke2fs` (e2fsprogs).
 Le contenu du dossier `racine/` est copié sur le disque virtuel `build/disque.img`.
 
 ```sh
@@ -50,6 +53,6 @@ Depuis Windows (PowerShell) :
 3. ✅ Multitâche (tâches noyau préemptives)
 4. ✅ Disque et système de fichiers (ATA + ext2 en lecture, shell)
 5. ✅ Programmes en mode utilisateur, appels système (les programmes de `programmes/` tournent aussi tels quels sous Linux)
-6. ⬜ Couche de compatibilité Linux (appels système Linux)
+6. 🟡 Couche de compatibilité Linux : programmes statiques glibc ✅ ; à venir : `fork`/`execve`, signaux, écriture sur disque, bibliothèques dynamiques, threads
 7. ⬜ Intégration au Portail LexOS (côté Windows via Proton/Wine, dual-boot avec Secure Boot)
 8. ⬜ Habillage LexOS-pro

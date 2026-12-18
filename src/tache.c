@@ -6,6 +6,7 @@
 #include "memoire.h"
 #include "console.h"
 #include "io.h"
+#include "processus.h"
 
 #define TAILLE_PILE (16 * 1024)
 
@@ -20,6 +21,8 @@ struct tache {
     void *pile;                /* pile noyau ; 0 pour la tache 0 (pile de boot.S) */
     uint32_t *repertoire;      /* espace memoire (pages) */
     int utilisateur;           /* 1 = processus en anneau 3 */
+    struct processus_info *proc;  /* donnees du processus (0 pour une tache noyau) */
+    uint8_t *fpu;              /* registres FPU/SSE sauvegardes (512 octets, alignes sur 16) */
     uint32_t reveil;           /* tic d'horloge ou se reveiller */
     struct tache *suivante;    /* liste circulaire */
 };
@@ -35,6 +38,8 @@ static void ramasser(void) {
         if (t->etat == TERMINEE) {
             prec->suivante = t->suivante;
             if (t->repertoire != pages_noyau()) pages_detruire_espace(t->repertoire);
+            kfree(t->proc);
+            kfree(t->fpu);
             kfree(t->pile);
             kfree(t);
             nombre--;
@@ -57,10 +62,18 @@ static uint32_t ordonnancer(uint32_t esp) {
         if (t->etat == PRETE && t != inactive) { choix = t; break; }
     }
     if (!choix) choix = inactive;              /* personne a faire tourner */
+
+    /* Registres FPU/SSE : seuls les programmes s'en servent */
+    if (choix != courante) {
+        if (courante->fpu && courante->etat != TERMINEE)
+            __asm__ volatile ("fxsave (%0)" : : "r"(courante->fpu) : "memory");
+        if (choix->fpu) __asm__ volatile ("fxrstor (%0)" : : "r"(choix->fpu) : "memory");
+    }
     courante = choix;
 
     pages_activer(courante->repertoire);       /* changer d'espace memoire si besoin */
     if (courante->pile) tss_pile_noyau((uint32_t)courante->pile + TAILLE_PILE);
+    if (courante->proc) gdt_tls(courante->proc->tls_base, courante->proc->tls_limite);
     return courante->esp;
 }
 
@@ -96,6 +109,8 @@ static struct tache *nouvelle(const char *nom, uint32_t *rep, int utilisateur) {
     t->pile = pile;
     t->repertoire = rep;
     t->utilisateur = utilisateur;
+    t->proc = 0;
+    t->fpu = 0;
     t->etat = PRETE;
     t->reveil = 0;
     return t;
@@ -124,9 +139,36 @@ int tache_creer(const char *nom, fonction_tache f, void *argument) {
     return (int)t->id;
 }
 
-int tache_creer_utilisateur(const char *nom, uint32_t *rep, uint32_t entree, uint32_t pile_utilisateur) {
+/* Etat FPU/SSE propre (apres fninit), copie dans chaque nouveau programme */
+static uint8_t fpu_propre[512] __attribute__((aligned(16)));
+static int fpu_disponible;
+
+void tache_fpu_init(void) {
+    uint32_t a, b, c, d;
+    __asm__ volatile ("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1));
+    if (!(d & (1u << 24)) || !(d & (1u << 25))) return;   /* FXSR et SSE requis */
+    uint32_t cr0, cr4;
+    __asm__ volatile ("mov %%cr0, %0" : "=r"(cr0));
+    cr0 &= ~((1u << 2) | (1u << 3));            /* EM = 0, TS = 0 */
+    cr0 |= (1u << 1) | (1u << 5);               /* MP = 1, NE = 1 */
+    __asm__ volatile ("mov %0, %%cr0" : : "r"(cr0));
+    __asm__ volatile ("mov %%cr4, %0" : "=r"(cr4));
+    cr4 |= (1u << 9) | (1u << 10);              /* OSFXSR, OSXMMEXCPT */
+    __asm__ volatile ("mov %0, %%cr4" : : "r"(cr4));
+    __asm__ volatile ("fninit; fxsave (%0)" : : "r"(fpu_propre) : "memory");
+    fpu_disponible = 1;
+}
+
+int tache_creer_utilisateur(const char *nom, uint32_t *rep, uint32_t entree, uint32_t pile_utilisateur,
+                            struct processus_info *proc) {
     struct tache *t = nouvelle(nom, rep, 1);
     if (!t) return -1;
+    t->proc = proc;
+    if (fpu_disponible) {
+        t->fpu = kmalloc(512);
+        if (!t->fpu) { kfree(t->pile); kfree(t); return -1; }
+        for (int i = 0; i < 512; i++) t->fpu[i] = fpu_propre[i];
+    }
 
     /* Le premier "retour d'interruption" fera descendre le CPU dans l'anneau 3 */
     struct registres *r = (struct registres *)((uint8_t *)t->pile + TAILLE_PILE) - 1;
@@ -191,6 +233,7 @@ uint32_t tache_id(void)     { return courante->id; }
 uint32_t tache_nombre(void) { return nombre; }
 int      tache_dernier_code(void) { return dernier_code; }
 uint32_t *tache_repertoire(void) { return courante->repertoire; }
+struct processus_info *tache_processus(void) { return courante->proc; }
 
 int tache_existe(uint32_t id) {
     uint32_t f = irq_couper();

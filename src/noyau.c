@@ -12,7 +12,7 @@
 #include "shell.h"
 #include "processus.h"
 
-#define LEXCORE_VERSION "0.5"
+#define LEXCORE_VERSION "0.6"
 
 static int echecs;
 
@@ -171,6 +171,31 @@ static void essais_programmes(void) {
     verifier(processus_lancer("/bienvenue.txt") == -2, "Chargeur : refuse un fichier qui n'est pas un programme");
 }
 
+/* ---------- Essais de la compatibilite Linux ---------- */
+static int lancer_et_attendre(const char *chemin) {
+    int id = processus_lancer(chemin);
+    if (id <= 0) return -1;
+    tache_attendre((uint32_t)id);
+    return tache_dernier_code();
+}
+
+static void essais_linux(void) {
+    verifier(lancer_et_attendre("/bin/salut") == 0,
+             "Linux : programme gcc + glibc (printf, malloc, uname, virgule flottante)");
+    verifier(lancer_et_attendre("/bin/lire") == 0, "Linux : fopen / fgets / fscanf / fseek sur ext2");
+
+    /* Le tas du noyau a grandi une fois pour charger ces gros programmes ;
+     * a partir de maintenant, relancer ne doit plus rien couter. */
+    tache_dormir(30);
+    uint32_t pages = pmm_pages_libres();
+    size_t tas = tas_utilise();
+    lancer_et_attendre("/bin/salut");
+    lancer_et_attendre("/bin/lire");
+    tache_dormir(30);
+    verifier(pmm_pages_libres() == pages && tas_utilise() == tas,
+             "Linux : memoire des programmes entierement rendue");
+}
+
 /* Horloge affichee en haut a droite, par sa propre tache */
 static void tache_horloge(void *arg) {
     (void)arg;
@@ -227,7 +252,8 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
     essais_multitache();
     tache_creer("horloge", tache_horloge, 0);
 
-    if (essais_disque() == 0) essais_programmes();
+    tache_fpu_init();
+    if (essais_disque() == 0) { essais_programmes(); essais_linux(); }
     serie_activer_reception();
 
     if (echecs) {

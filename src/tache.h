@@ -9,8 +9,12 @@ typedef void (*fonction_tache)(void *argument);
 
 void     tache_init(void);                       /* kmain devient la tache 0 */
 int      tache_creer(const char *nom, fonction_tache f, void *argument);
+struct processus_info;
 int      tache_creer_utilisateur(const char *nom, uint32_t *repertoire,
-                                 uint32_t entree, uint32_t pile_utilisateur);
+                                 uint32_t entree, uint32_t pile_utilisateur,
+                                 struct processus_info *proc);
+struct processus_info *tache_processus(void);     /* 0 pour une tache noyau */
+void     tache_fpu_init(void);                    /* active FPU/SSE pour les programmes */
 void     tache_ceder(void);                      /* laisser la main aux autres */
 void     tache_dormir(uint32_t millisecondes);
 void     tache_sortir(void);                     /* terminer la tache en cours */

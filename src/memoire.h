@@ -22,13 +22,23 @@ uint32_t pmm_limite(void);             /* fin de la RAM utilisable */
 #define PAGE_ECRITURE   0x2
 #define PAGE_UTILISATEUR 0x4
 
-#define ESPACE_UTILISATEUR_DEBUT 0x40000000u
+/* Plan de l'espace virtuel, le meme que Linux i386 pour les programmes :
+ *   0x00000000 - 0x007FFFFF  noyau (code, donnees, ecran) associe a l'identique
+ *   0x00800000 - 0xBFFFFFFF  programme : propre a chaque processus
+ *   0xC0000000 - 0xEFFFFFFF  carte directe de la RAM (physique + 0xC0000000)
+ *   0xF0000000 - 0xF3FFFFFF  tas du noyau */
+#define NOYAU_IDENTITE_FIN       0x00800000u
+#define ESPACE_UTILISATEUR_DEBUT NOYAU_IDENTITE_FIN
 #define ESPACE_UTILISATEUR_FIN   0xC0000000u
 #define PDE_UTILISATEUR_DEBUT    (ESPACE_UTILISATEUR_DEBUT >> 22)
 #define PDE_UTILISATEUR_FIN      (ESPACE_UTILISATEUR_FIN >> 22)
-#define TAS_DEBUT                0xD0000000u
-#define TAS_FIN                  0xD4000000u   /* 64 Mo de tas au plus */
-#define RAM_MAX                  ESPACE_UTILISATEUR_DEBUT  /* 1 Go utilise pour l'instant */
+#define CARTE_DIRECTE            0xC0000000u
+#define RAM_MAX                  0x30000000u   /* 768 Mo utilises pour l'instant */
+#define TAS_DEBUT                0xF0000000u
+#define TAS_FIN                  0xF4000000u   /* 64 Mo de tas au plus */
+
+/* Acceder a une adresse physique depuis le noyau (pagination active) */
+#define PHYS(adresse) ((void *)((uint32_t)(adresse) + CARTE_DIRECTE))
 
 void pages_init(void);
 int  pages_associer(uint32_t virt, uint32_t phys, uint32_t drapeaux);
@@ -40,6 +50,7 @@ uint32_t *pages_creer_espace(void);
 void      pages_detruire_espace(uint32_t *rep);
 void      pages_activer(uint32_t *rep);
 int       pages_associer_dans(uint32_t *rep, uint32_t virt, uint32_t phys, uint32_t drapeaux);
+void      pages_retirer_dans(uint32_t *rep, uint32_t virt);
 uint32_t  pages_traduire_dans(uint32_t *rep, uint32_t virt);
 int       pages_utilisateur_valide(uint32_t *rep, uint32_t debut, uint32_t taille);
 

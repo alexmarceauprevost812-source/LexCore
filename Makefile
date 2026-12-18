@@ -28,15 +28,24 @@ build/bin/%: programmes/%.c programmes/lexlib.h programmes/programme.ld
 	$(LD) -m elf_i386 -T programmes/programme.ld $@.o -o $@
 	@rm -f $@.o
 
-# Disque de 8 Mo : systeme de fichiers ext2 sur les 7 premiers Mo, le dernier Mo
+# Disque de 16 Mo : systeme de fichiers ext2 sur les 14 premiers Mo, la fin
 # reste libre pour les essais d'ecriture brute du pilote.
-$(DISQUE): $(shell find racine -type f) $(PROGS)
+# Programmes Linux ordinaires : gcc + glibc, rien de propre a LexCore
+LINUX_SRC := $(wildcard linux/*.c)
+LINUX     := $(patsubst linux/%.c,build/linux/%,$(LINUX_SRC))
+
+build/linux/%: linux/%.c
+	@mkdir -p build/linux
+	$(CC) -m32 -static -O2 $< -o $@
+	strip $@
+
+$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX)
 	@mkdir -p build
 	rm -rf build/racine && cp -r racine build/racine
-	mkdir -p build/racine/bin && cp $(PROGS) build/racine/bin/
+	mkdir -p build/racine/bin && cp $(PROGS) $(LINUX) build/racine/bin/
 	mkdir -p build/racine/essais && seq 1 10000 > build/racine/essais/grand.txt
-	dd if=/dev/zero of=$@ bs=1M count=8 status=none
-	mke2fs -q -F -t ext2 -b 1024 -d build/racine $@ 7168
+	dd if=/dev/zero of=$@ bs=1M count=16 status=none
+	mke2fs -q -F -t ext2 -b 1024 -d build/racine $@ 14336
 	@echo "==> $@ construit"
 
 build/%.c.o: src/%.c $(wildcard src/*.h)
@@ -57,9 +66,9 @@ run: all
 
 # Test sans ecran : demarre, tape quelques commandes par le port serie, affiche tout
 test: all
-	(sleep 4; for c in aide "ls /bin" "cat /lexos/portail.txt" bonjour compte crash taches mem; \
-	   do printf '%s\r' "$$c"; sleep 1.2; done; sleep 1) | \
-	   timeout 16 $(QEMU) -display none -serial stdio || true
+	(sleep 6; for c in "ls /bin" bonjour crash salut lire taches mem; \
+	   do printf '%s\r' "$$c"; sleep 1.5; done; sleep 1) | \
+	   timeout 20 $(QEMU) -display none -serial stdio || true
 
 clean:
 	rm -rf build
