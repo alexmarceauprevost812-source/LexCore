@@ -303,6 +303,8 @@ int processus_lancer(const char *chemin, char *const argv[]) {
     if (!console) { pages_detruire_espace(c.repertoire); kfree(proc); return -4; }
     for (int i = 0; i < 3; i++) proc->fds[i] = i ? objet_prendre(console) : console;
     proc->cwd[0] = '/';
+    proc->masque_creation = 022;
+    for (int i = 0; i < 255 && chemin[i]; i++) proc->exe[i] = chemin[i];
     processus_reinitialiser_memoire(proc, &c);
     proc->monde = c.monde;
     proc->ligne_commande = c.ligne_commande;

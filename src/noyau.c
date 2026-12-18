@@ -17,7 +17,7 @@
 #include "clavier.h"
 #include "entree.h"
 
-#define LEXCORE_VERSION "0.18"
+#define LEXCORE_VERSION "0.19"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -358,6 +358,7 @@ static void essais_linux(void) {
     verifier(lancer_et_attendre("/bin/tubes") == 0, "Linux : tubes, dup2, fcntl, dossier courant (glibc)");
     verifier(lancer_et_attendre("/bin/dynamique") == 0, "Linux : programme dynamique (ld-linux.so.2, libc.so.6, libm.so.6)");
     verifier(lancer_et_attendre("/bin/peripheriques") == 0, "Linux : /dev/null, /dev/zero, /dev/urandom, /tmp");
+    verifier(lancer_et_attendre("/bin/verrous") == 0, "Linux : verrous de fichiers, permissions, /proc/self/exe, statfs");
     verifier(lancer_et_attendre("/bin/minuteries") == 0, "Linux : horloge fine, alarm, setitimer, MAP_FIXED bas");
     verifier(lancer_et_attendre("/bin/attente") == 0, "Linux : poll, select, epoll (EPOLLET), eventfd");
     verifier(lancer_et_attendre("/bin/prises") == 0, "Linux : sockets Unix (connect/accept, SCM_RIGHTS)");

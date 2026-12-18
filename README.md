@@ -33,7 +33,34 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.18 (minuteries, noyau en haut, mémoire à la demande)
+## État actuel : v0.19 (Wine démarre sur LexCore)
+
+**Les premiers programmes de Wine tournent sur LexCore.** Wine 10.0, compilé par nous en 32 bits sans X11 (voir [`wine/LISEZMOI.md`](wine/LISEZMOI.md)), est copié sur le disque dans `/opt/wine` :
+
+```
+/ # /opt/wine/bin/wine --version
+wine-10.0
+/ # /opt/wine/bin/wineserver -f -p -d1 &
+wineserver: starting (pid=142)
+/ # /opt/wine/bin/wineserver -k
+wineserver: exiting (pid=142)
+```
+
+Pour y arriver, le noyau a appris ce que le journal `trace` et les messages de Wine ont réclamé :
+- **les verrous de fichiers** (`fcntl` `F_SETLK`, `F_GETLK`, `F_SETLKW`, en 32 et 64 bits, plus les verrous `OFD`). `wineserver` s'en sert pour être seul : le verrou d'un autre est refusé (`EAGAIN`), `F_GETLK` dit qui le tient, un `close` le lâche, et `F_SETLKW` attend ;
+- **les permissions gardées sur le disque** : `mkdir` et `open` respectent le mode demandé et `umask`, `chmod` et `fchmod` les changent, `stat` les rend. `wineserver` refuse un dossier que d'autres pourraient lire. Elles ne sont pas encore *appliquées* : tout le monde est `root` ;
+- **`readlink` et un petit `/proc`** : `/proc/self`, `/proc/<pid>/exe` et `/proc/<pid>/cwd`. Wine trouve ses bibliothèques grâce à `/proc/self/exe` ;
+- **`statfs` / `fstatfs`** (la place sur le disque ext2) ;
+- **`mkdir` sur un dossier existant** rend `EEXIST` (`mkdir -p` en a besoin).
+
+Le disque de LexCore passe à **2 Go** pour faire de la place à Wine (160 Mo sans infos de débogage). Wine n'y est copié que s'il a été construit avec `wine/construire.sh` : sans lui, LexCore se construit comme avant.
+
+Limites honnêtes :
+- seuls `wine --version` et `wineserver` sont essayés. Lancer un vrai `.exe` dans Wine (`wineboot`, `wine cmd.exe`) est la prochaine étape, et d'autres manques apparaîtront ;
+- la socket de `wineserver` apparaît comme un fichier ordinaire dans `ls` ;
+- `/proc` ne connaît que `self`, `exe` et `cwd`.
+
+### v0.18 : minuteries, noyau en haut, mémoire à la demande
 
 **Le temps, au plus près.**
 - **Une horloge fine** : `clock_gettime` lit le compteur du PIT, avec un pas de 838 ns au lieu du tic de 10 ms, et ne recule jamais. `clock_getres` et `gettimeofday` suivent.
@@ -196,6 +223,7 @@ code=130
 | `src/temps.c` | Heure réelle (horloge CMOS du PC) pour dater les fichiers | ✅ |
 | `src/entree.c` | Touches du clavier et du port série | ✅ |
 | `src/shell.c` | `lexsh` : `aide`, `ls`, `cat`, `taches`, `mem`, `disque`, `clavier`, `trace` | ✅ |
+| `src/verrous.c` | Verrous de fichiers (`fcntl` POSIX et OFD) | ✅ |
 | `src/veille.c` | `epoll` (niveau, `EPOLLET`, `EPOLLONESHOT`) et `eventfd` | ✅ |
 | `src/prises.c` | Sockets Unix : connexions, messages, descripteurs en vol (`SCM_RIGHTS`) | ✅ |
 | `src/partage.c` | Mémoire partagée (`MAP_SHARED`) : pages communes entre processus, réécriture dans le fichier | ✅ |
@@ -236,7 +264,7 @@ Depuis Windows (PowerShell) :
 7. 🟡 Portail LexOS, monde Windows (voir [Architecture du Portail](#architecture-du-portail)) :
    - étape 0 ✅ vision au clair ;
    - étape 1 ✅ premier `.exe` natif (chargeur PE, kernel32 minimal : 4 fonctions) ;
-   - étape 2 : un côté Linux assez fort pour Wine — a. bibliothèques dynamiques ✅ ; b. threads (`clone`, `futex`, TLS) ✅ ; c. mémoire partagée ✅, journal `trace` ✅, sockets Unix avec `SCM_RIGHTS` ✅, `poll`/`select`/`epoll`/`eventfd` ✅, minuteries et `MAP_FIXED` bas ✅ ; d. ce que `strace` montre en lançant Wine ;
+   - étape 2 : un côté Linux assez fort pour Wine — a. bibliothèques dynamiques ✅ ; b. threads (`clone`, `futex`, TLS) ✅ ; c. mémoire partagée ✅, journal `trace` ✅, sockets Unix avec `SCM_RIGHTS` ✅, `poll`/`select`/`epoll`/`eventfd` ✅, minuteries et `MAP_FIXED` bas ✅ ; d. ce que Wine demande : verrous, permissions, `/proc/self/exe` ✅, `wine --version` et `wineserver` ✅ ;
    - étape 3 : Wine en mode console, branché au Portail ;
    - étape 4 : graphisme (framebuffer, serveur d'affichage), le Bloc-notes de Wine ;
    - étape 5 : vers les jeux (64 bits, souris, son, réseau, Vulkan, DXVK), à discuter avant de commencer.

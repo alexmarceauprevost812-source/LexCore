@@ -8,12 +8,14 @@ struct fichier_info {
     uint32_t taille;
     int dossier;
     uint32_t modification;      /* date (secondes depuis 1970) */
+    uint16_t permissions;       /* rwxrwxrwx + setuid/setgid/sticky (07777) */
 };
 
 typedef void (*rappel_lister)(const char *nom, const struct fichier_info *info, void *contexte);
 
 int  fs_monter(void);                                    /* 0 si ext2 reconnu */
 int  fs_chercher(const char *chemin, struct fichier_info *info);
+int  fs_permissions(struct fichier_info *f, uint16_t permissions);   /* chmod */
 int  fs_lire(const struct fichier_info *f, uint32_t decalage, void *tampon, uint32_t taille);
 int  fs_lister(const char *chemin, rappel_lister rappel, void *contexte);
 uint32_t fs_taille_bloc(void);

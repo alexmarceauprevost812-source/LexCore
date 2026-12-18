@@ -7,6 +7,8 @@
 #include "signaux.h"
 #include "prises.h"
 #include "veille.h"
+#include "verrous.h"
+#include "tache.h"
 #include "terminal.h"
 
 #define EINTR  4
@@ -73,6 +75,7 @@ void objet_lacher(struct objet *o) {
     if (!o) return;
     uint32_t f = irq_couper();
     if (--o->refs > 0) { irq_restaurer(f); return; }
+    verrous_lacher_tout((uint32_t)o);          /* verrous OFD de ce fichier ouvert */
     if (o->type == OBJ_TUBE) {
         struct tube *t = o->tube;
         if ((o->drapeaux & 3) == 0) { t->lecteurs--; t->departs++; } else { t->ecrivains--; t->arrivees++; }
@@ -156,6 +159,7 @@ void descripteurs_fermer(struct processus_info *p, int seulement_exec) {
         struct objet *o = p->fds[fd];
         p->fds[fd] = 0;
         p->fermer_exec[fd] = 0;
+        if (o->type == OBJ_FICHIER) verrous_lacher(o->fichier.inode, tache_tgid());   /* verrous POSIX */
         objet_lacher(o);
     }
 }

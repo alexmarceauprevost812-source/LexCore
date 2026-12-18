@@ -211,6 +211,7 @@ static void remplir_info(uint32_t numero, const struct inode *ino, struct fichie
     info->taille = ino->taille;
     info->dossier = (ino->mode & MODE_TYPE) == MODE_DOSSIER;
     info->modification = ino->modification;
+    info->permissions = ino->mode & 07777;
 }
 
 int fs_chercher(const char *chemin, struct fichier_info *info) {
@@ -248,7 +249,7 @@ static int lister_entree(struct entree_dossier *e, void *ctx) {
     for (int i = 0; i < e->longueur_nom; i++) nom[i] = e->nom[i];
     nom[e->longueur_nom] = 0;
     struct inode ino;
-    struct fichier_info info = { e->inode, 0, 0, 0 };
+    struct fichier_info info = { e->inode, 0, 0, 0, 0 };
     if (lire_inode(e->inode, &ino) == 0) remplir_info(e->inode, &ino, &info);
     l->rappel(nom, &info, l->ctx);
     return 0;
@@ -645,6 +646,8 @@ static int compter_entrees(struct entree_dossier *e, void *ctx) {
 
 int fs_creer(const char *chemin, int dossier, struct fichier_info *info) {
     if (!monte) return -E_IO;
+    struct fichier_info deja;
+    if (fs_chercher(chemin, &deja) == 0) return -E_EXIST;   /* "/", "x/." ou un nom pris : comme Linux */
     char parent[256];
     const char *nom;
     int longueur = separer(chemin, parent, &nom);
@@ -814,6 +817,15 @@ int fs_dater(struct fichier_info *f, uint32_t acces, uint32_t modification) {
     if (!monte || lire_inode(f->inode, &ino) < 0) return -E_IO;
     ino.acces = acces;
     ino.modification = modification;
+    if (ecrire_inode(f->inode, &ino) < 0) return -E_IO;
+    remplir_info(f->inode, &ino, f);
+    return 0;
+}
+
+int fs_permissions(struct fichier_info *f, uint16_t permissions) {
+    struct inode ino;
+    if (!monte || lire_inode(f->inode, &ino) < 0) return -E_IO;
+    ino.mode = (uint16_t)((ino.mode & ~07777) | (permissions & 07777));
     if (ecrire_inode(f->inode, &ino) < 0) return -E_IO;
     remplir_info(f->inode, &ino, f);
     return 0;

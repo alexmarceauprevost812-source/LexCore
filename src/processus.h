@@ -21,6 +21,8 @@ struct processus_info {
     struct signaux signaux;
     /* setitimer : [0] ITIMER_REAL (tic d'echeance), [1] VIRTUAL et [2] PROF (tics restants) */
     struct minuterie { uint32_t valeur, intervalle; } minuteries[3];
+    uint16_t masque_creation;           /* umask (022 au depart) */
+    char exe[256];                      /* chemin du programme : /proc/self/exe */
 };
 
 /* Resultat du chargement d'un ELF dans un espace memoire neuf */

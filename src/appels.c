@@ -6,6 +6,7 @@
 #include "partage.h"
 #include "prises.h"
 #include "veille.h"
+#include "verrous.h"
 #include "io.h"
 #include "console.h"
 #include "entree.h"
@@ -34,7 +35,7 @@ enum {
     SYS_WAIT4 = 114, SYS_CLONE = 120, SYS_VFORK = 190, SYS_READ = 3, SYS_WRITE = 4, SYS_OPEN = 5, SYS_CLOSE = 6,
     SYS_LSEEK = 19, SYS_GETPID = 20, SYS_GETUID = 24, SYS_ACCESS = 33, SYS_BRK = 45,
     SYS_GETGID = 47, SYS_GETEUID = 49, SYS_GETEGID = 50, SYS_IOCTL = 54,
-    SYS_READLINK = 85, SYS_MUNMAP = 91, SYS_UNAME = 122, SYS_MPROTECT = 125,
+    SYS_READLINK = 85, SYS_STATFS = 99, SYS_FSTATFS = 100, SYS_STATFS64 = 268, SYS_FSTATFS64 = 269, SYS_CHMOD = 15, SYS_FCHMOD = 94, SYS_FCHMODAT = 306, SYS_MUNMAP = 91, SYS_UNAME = 122, SYS_MPROTECT = 125,
     SYS_LLSEEK = 140, SYS_PSELECT6 = 308, SYS_PSELECT6_TIME64 = 413, SYS_EPOLL_CREATE = 254, SYS_EPOLL_CTL = 255, SYS_EPOLL_WAIT = 256, SYS_EPOLL_PWAIT = 319, SYS_EPOLL_CREATE1 = 329, SYS_EPOLL_PWAIT2 = 441, SYS_EVENTFD = 323, SYS_EVENTFD2 = 328, SYS_SOCKETCALL = 102, SYS_SOCKET = 359, SYS_SOCKETPAIR = 360, SYS_BIND = 361, SYS_CONNECT = 362, SYS_LISTEN = 363, SYS_ACCEPT4 = 364, SYS_GETSOCKOPT = 365, SYS_SETSOCKOPT = 366, SYS_GETSOCKNAME = 367, SYS_GETPEERNAME = 368, SYS_SENDTO = 369, SYS_SENDMSG = 370, SYS_RECVFROM = 371, SYS_RECVMSG = 372, SYS_SHUTDOWN = 373, SYS_UTIMENSAT = 320, SYS_UTIMENSAT_TIME64 = 412, SYS_PREAD64 = 180, SYS_PWRITE64 = 181, SYS_WRITEV = 146, SYS_SCHED_YIELD = 158, SYS_NANOSLEEP = 162, SYS_ALARM = 27, SYS_SETITIMER = 104, SYS_GETITIMER = 105, SYS_CLOCK_GETRES = 266, SYS_CLOCK_GETRES64 = 406,
     SYS_RT_SIGACTION = 174, SYS_RT_SIGPROCMASK = 175, SYS_GETCWD = 183,
     SYS_UGETRLIMIT = 191, SYS_MMAP2 = 192, SYS_STAT64 = 195, SYS_FSTAT64 = 197,
@@ -292,7 +293,7 @@ static int32_t peripherique_lire(struct objet *o, uint32_t tampon, uint32_t tail
     return (int32_t)taille;
 }
 
-static int32_t ouvrir(int dossier_fd, uint32_t chemin_u, int drapeaux) {
+static int32_t ouvrir(int dossier_fd, uint32_t chemin_u, int drapeaux, uint32_t permissions) {
     char chemin[256];
     int e = chemin_utilisateur(dossier_fd, chemin_u, chemin);
     if (e < 0) return e;
@@ -313,6 +314,7 @@ static int32_t ouvrir(int dossier_fd, uint32_t chemin_u, int drapeaux) {
         if (!(drapeaux & O_CREAT)) return -ENOENT;
         e = fs_creer(chemin, 0, &f);
         if (e < 0) return e;
+        fs_permissions(&f, (uint16_t)(permissions & 07777 & ~tache_processus()->masque_creation));
     } else if ((drapeaux & O_CREAT) && (drapeaux & O_EXCL)) {
         return -EEXIST;
     }
@@ -335,6 +337,7 @@ static int32_t sys_close(int fd) {
     struct objet *o = descripteur(fd);
     if (!o) return -EBADF;
     tache_processus()->fds[fd] = 0;
+    if (o->type == OBJ_FICHIER) verrous_lacher(o->fichier.inode, tache_tgid());   /* POSIX : tout close lache */
     objet_lacher(o);
     return 0;
 }
@@ -369,6 +372,51 @@ static int32_t sys_pipe(uint32_t tableau, int drapeaux) {
     return 0;
 }
 
+/* Verrous : struct flock (16 octets, decalages 32 bits) ou flock64 (24 octets) */
+static int32_t verrou_fcntl(struct objet *o, int commande, uint32_t arg) {
+    int en_64 = commande >= 12, ofd = commande >= 36;
+    int base = ofd ? 36 : en_64 ? 12 : 5;      /* GETLK, SETLK, SETLKW */
+    int quoi = commande - base;
+    if (!memoire_ok(arg, en_64 ? 24 : 16)) return -EFAULT;
+    if (o->type != OBJ_FICHIER) return -EBADF;
+    int16_t type = *(int16_t *)arg, depart = *(int16_t *)(arg + 2);
+    int64_t debut = en_64 ? *(int64_t *)(arg + 4) : *(int32_t *)(arg + 4);
+    int64_t longueur = en_64 ? *(int64_t *)(arg + 12) : *(int32_t *)(arg + 8);
+    if (type < 0 || type > 2 || depart < 0 || depart > 2) return -EINVAL;
+    if (ofd && *(int32_t *)(arg + 20) != 0) return -EINVAL;   /* l_pid doit etre 0 */
+    if (quoi == 1 || quoi == 2) {              /* poser : lecture/ecriture compatibles avec l'ouverture ? */
+        if (type == 0 && (o->drapeaux & 3) == 1) return -EBADF;
+        if (type == 1 && (o->drapeaux & 3) == 0) return -EBADF;
+    }
+    if (depart == 1) debut += o->position;
+    else if (depart == 2) { fs_actualiser(&o->fichier); debut += o->fichier.taille; }
+    uint64_t d, fin;
+    if (longueur > 0) { d = (uint64_t)debut; fin = (uint64_t)(debut + longueur - 1); }
+    else if (longueur == 0) { d = (uint64_t)debut; fin = VERROU_FIN; }
+    else { d = (uint64_t)(debut + longueur); fin = (uint64_t)debut - 1; if (debut + longueur < 0) return -EINVAL; }
+    if (debut < 0) return -EINVAL;
+    uint32_t proprio = ofd ? (uint32_t)o : tache_tgid();
+    uint32_t inode = o->fichier.inode;
+    if (quoi == 0) {                           /* GETLK : qui me generait ? */
+        int t; uint64_t dt, ft; uint32_t qui;
+        if (type == 2) return -EINVAL;
+        if (!verrou_conflit(inode, proprio, type, d, fin, &t, &dt, &ft, &qui)) { *(int16_t *)arg = 2; return 0; }
+        *(int16_t *)arg = (int16_t)t;
+        *(int16_t *)(arg + 2) = 0;
+        int64_t lg = ft == VERROU_FIN ? 0 : (int64_t)(ft - dt + 1);
+        int32_t pid = qui >= 0xC0000000u ? -1 : (int32_t)qui;
+        if (en_64) { *(int64_t *)(arg + 4) = (int64_t)dt; *(int64_t *)(arg + 12) = lg; *(int32_t *)(arg + 20) = pid; }
+        else { *(int32_t *)(arg + 4) = (int32_t)dt; *(int32_t *)(arg + 8) = (int32_t)lg; *(int32_t *)(arg + 12) = pid; }
+        return 0;
+    }
+    for (;;) {
+        int e = verrou_poser(inode, proprio, type, d, fin);
+        if (e != -EAGAIN || quoi == 1) return e;
+        if (signal_interrompt()) return -EINTR;    /* SETLKW : attendre que l'autre lache */
+        tache_dormir(10);
+    }
+}
+
 static int32_t sys_fcntl(int fd, int commande, uint32_t arg) {
     struct objet *o = descripteur(fd);
     if (!o) return -EBADF;
@@ -385,7 +433,10 @@ static int32_t sys_fcntl(int fd, int commande, uint32_t arg) {
     case F_SETFD: p->fermer_exec[fd] = (uint8_t)(arg & 1); return 0;
     case F_GETFL: return o->drapeaux;
     case F_SETFL: o->drapeaux = (o->drapeaux & ~(O_APPEND | O_NONBLOCK)) | ((int)arg & (O_APPEND | O_NONBLOCK)); return 0;
-    case F_GETLK: case F_SETLK: case F_SETLKW: return 0;   /* verrous : un seul utilisateur */
+    case 5: case 6: case 7:                    /* F_GETLK, F_SETLK, F_SETLKW */
+    case 12: case 13: case 14:                 /* les memes en 64 bits (fcntl64) */
+    case 36: case 37: case 38:                 /* F_OFD_* : verrous du fichier ouvert */
+        return verrou_fcntl(o, commande, arg);
     default: return -EINVAL;
     }
 }
@@ -397,11 +448,115 @@ static int32_t sys_unlink(int dossier_fd, uint32_t chemin_u, int drapeaux) {
     return fs_supprimer(chemin, (drapeaux & AT_REMOVEDIR) != 0);
 }
 
-static int32_t sys_mkdir(int dossier_fd, uint32_t chemin_u) {
+static int32_t sys_mkdir(int dossier_fd, uint32_t chemin_u, uint32_t permissions) {
     char chemin[256];
     int e = chemin_utilisateur(dossier_fd, chemin_u, chemin);
     if (e < 0) return e;
-    return fs_creer(chemin, 1, 0);
+    struct fichier_info f;
+    if ((e = fs_creer(chemin, 1, &f)) < 0) return e;
+    fs_permissions(&f, (uint16_t)(permissions & 07777 & ~tache_processus()->masque_creation));
+    return 0;
+}
+
+/* statfs : la place sur le disque ext2 (toujours le meme, il n'y en a qu'un) */
+static int32_t remplir_statfs(uint32_t tampon, int en_64, uint32_t taille) {
+    if (en_64 && taille != 84) return -EINVAL;
+    if (!memoire_ok(tampon, en_64 ? 84 : 64)) return -EFAULT;
+    uint8_t *s = (uint8_t *)tampon;
+    mettre_zero(s, en_64 ? 84 : 64);
+    uint32_t v[7] = { 0xEF53, fs_taille_bloc(), fs_blocs_total(), fs_blocs_libres(), fs_blocs_libres(),
+                      fs_inodes_libres() + 1024, fs_inodes_libres() };   /* type, bsize, blocks, bfree, bavail, files, ffree */
+    if (en_64) {
+        ((uint32_t *)s)[0] = v[0]; ((uint32_t *)s)[1] = v[1];
+        for (int i = 0; i < 5; i++) *(uint64_t *)(s + 8 + i * 8) = v[2 + i];
+        *(uint32_t *)(s + 56) = 255;           /* f_namelen */
+        *(uint32_t *)(s + 60) = v[1];          /* f_frsize */
+    } else {
+        for (int i = 0; i < 7; i++) ((uint32_t *)s)[i] = v[i];
+        ((uint32_t *)s)[9] = 255;
+        ((uint32_t *)s)[10] = v[1];
+    }
+    return 0;
+}
+
+static int32_t sys_statfs(uint32_t chemin_u, uint32_t tampon, int en_64, uint32_t taille) {
+    char chemin[256];
+    int e = chemin_utilisateur(AT_FDCWD, chemin_u, chemin);
+    if (e < 0) return e;
+    struct fichier_info f;
+    if (fs_chercher(chemin, &f) < 0 && !peripherique_de(chemin, 0)) return -ENOENT;
+    return remplir_statfs(tampon, en_64, taille);
+}
+
+/* chmod / fchmod / fchmodat : LexCore garde les permissions et les rend dans stat
+ * (il ne les fait pas encore respecter : tout le monde est root). */
+static int32_t sys_chmod(int dossier_fd, uint32_t chemin_u, uint32_t permissions) {
+    char chemin[256];
+    int e = chemin_utilisateur(dossier_fd, chemin_u, chemin);
+    if (e < 0) return e;
+    struct fichier_info f;
+    if (fs_chercher(chemin, &f) < 0) return -ENOENT;
+    return fs_permissions(&f, (uint16_t)permissions) < 0 ? -EIO : 0;
+}
+
+static int32_t sys_fchmod(int fd, uint32_t permissions) {
+    struct objet *o = descripteur(fd);
+    if (!o) return -EBADF;
+    if (o->type != OBJ_FICHIER) return 0;
+    return fs_permissions(&o->fichier, (uint16_t)permissions) < 0 ? -EIO : 0;
+}
+
+/* readlink : LexCore n'a pas de liens symboliques sur le disque ; seul /proc en a.
+ *   /proc/self -> "<pid>", /proc/<pid>/exe -> le chemin du programme (Wine s'en sert
+ *   pour trouver ses bibliotheques). Un fichier ordinaire : EINVAL, comme Linux. */
+static int proc_pid(const char *p, const char **reste) {
+    if (p[0] == 's' && p[1] == 'e' && p[2] == 'l' && p[3] == 'f' && (p[4] == '/' || !p[4])) {
+        *reste = p + 4;
+        return (int)tache_tgid();
+    }
+    int n = 0, i = 0;
+    for (; p[i] >= '0' && p[i] <= '9'; i++) n = n * 10 + (p[i] - '0');
+    if (!i || (p[i] && p[i] != '/')) return -1;
+    *reste = p + i;
+    return n;
+}
+
+static int32_t sys_readlink(int dossier_fd, uint32_t chemin_u, uint32_t tampon, uint32_t taille) {
+    char chemin[256];
+    int e = chemin_utilisateur(dossier_fd, chemin_u, chemin);
+    if (e < 0) return e;
+    if ((int32_t)taille <= 0) return -EINVAL;
+    if (!memoire_ok(tampon, taille)) return -EFAULT;
+    char cible[256];
+    cible[0] = 0;
+    const char *c = chemin;
+    if (c[0] == '/' && c[1] == 'p' && c[2] == 'r' && c[3] == 'o' && c[4] == 'c' && (c[5] == '/' || !c[5])) {
+        if (!c[5] || !c[6]) return -EINVAL;                      /* /proc : un dossier */
+        const char *reste;
+        int pid = proc_pid(c + 6, &reste);
+        struct processus_info *p = pid > 0 ? tache_processus_de((uint32_t)pid) : 0;
+        if (!p) return -ENOENT;
+        if (!reste[0] || (reste[0] == '/' && !reste[1])) {
+            if (c[6] != 's') return -EINVAL;                    /* /proc/<pid> : un dossier */
+            int n = 0, v = pid, chiffres[10];
+            do { chiffres[n++] = v % 10; v /= 10; } while (v);
+            for (int i = 0; i < n; i++) cible[i] = (char)('0' + chiffres[n - 1 - i]);
+            cible[n] = 0;
+        } else if (reste[0] == '/' && reste[1] == 'e' && reste[2] == 'x' && reste[3] == 'e' && !reste[4]) {
+            copier_chaine(cible, p->exe);
+        } else if (reste[0] == '/' && reste[1] == 'c' && reste[2] == 'w' && reste[3] == 'd' && !reste[4]) {
+            copier_chaine(cible, p->cwd);
+        } else {
+            journal_manque("readlink dans /proc (autre que self, exe, cwd)");
+            return -ENOENT;
+        }
+    } else {
+        struct fichier_info f;
+        return fs_chercher(chemin, &f) < 0 ? -ENOENT : -EINVAL;
+    }
+    uint32_t n = 0;
+    while (cible[n] && n < taille) { ((char *)tampon)[n] = cible[n]; n++; }
+    return (int32_t)n;
 }
 
 static int32_t sys_rename(int fd_a, uint32_t ancien_u, int fd_n, uint32_t nouveau_u) {
@@ -483,7 +638,7 @@ static void remplir_stat(uint32_t tampon, int type, const struct fichier_info *f
     mettre_zero(s, 96);
     int fichier = type == OBJ_FICHIER;
     uint32_t mode = type == OBJ_CONSOLE ? 0020620 : type == OBJ_TUBE ? 0010600 : type == OBJ_PERIPH ? 0020666 : type == OBJ_PRISE ? 0140777
-                  : f->dossier ? 0040755 : 0100755;
+                  : (f->dossier ? 0040000 : 0100000) | f->permissions;
     uint32_t ino = fichier ? f->inode : 1;
     *(uint32_t *)(s + 12) = ino;                             /* __st_ino */
     *(uint32_t *)(s + 16) = mode;                            /* st_mode */
@@ -1617,6 +1772,10 @@ static int32_t sys_execve(struct registres *r, uint32_t chemin_u, uint32_t argv_
         kfree(zone);
         return e == -1 || e == -6 ? -ENOENT : e == -4 ? -ENOMEM : -ENOEXEC;
     }
+    struct processus_info *moi = tache_processus();
+    int i = 0;
+    for (; i < 255 && chemin[i]; i++) moi->exe[i] = chemin[i];
+    moi->exe[i] = 0;
     tache_remplacer(chemin, &c, r);            /* plus de retour vers l'ancien programme */
     partage_ramasser();                        /* l'ancienne memoire partagee n'est peut-etre plus a personne */
     tache_processus()->monde = c.monde;        /* le Portail a peut-etre change de monde */
@@ -1714,8 +1873,8 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_PREAD64:       res = sys_pread_pwrite(0, (int)b, c, d, s, di); break;
     case SYS_PWRITE64:      res = sys_pread_pwrite(1, (int)b, c, d, s, di); break;
     case SYS_WRITEV:        res = sys_writev((int)b, c, (int)d); break;
-    case SYS_OPEN:          res = ouvrir(AT_FDCWD, b, (int)c); break;
-    case SYS_OPENAT:        res = ouvrir((int)b, c, (int)d); break;
+    case SYS_OPEN:          res = ouvrir(AT_FDCWD, b, (int)c, d); break;
+    case SYS_OPENAT:        res = ouvrir((int)b, c, (int)d, s); break;
     case SYS_CLOSE:         res = sys_close((int)b); break;
     case SYS_LSEEK:         res = (int32_t)deplacer((int)b, (int32_t)c, (int)d); break;
     case SYS_LLSEEK: {
@@ -1728,8 +1887,15 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_UNLINK:        res = sys_unlink(AT_FDCWD, b, 0); break;
     case SYS_UNLINKAT:      res = sys_unlink((int)b, c, (int)d); break;
     case SYS_RMDIR:         res = sys_unlink(AT_FDCWD, b, AT_REMOVEDIR); break;
-    case SYS_MKDIR:         res = sys_mkdir(AT_FDCWD, b); break;
-    case SYS_MKDIRAT:       res = sys_mkdir((int)b, c); break;
+    case SYS_MKDIR:         res = sys_mkdir(AT_FDCWD, b, c); break;
+    case SYS_MKDIRAT:       res = sys_mkdir((int)b, c, d); break;
+    case SYS_CHMOD:         res = sys_chmod(AT_FDCWD, b, c); break;
+    case SYS_STATFS:        res = sys_statfs(b, c, 0, 64); break;
+    case SYS_STATFS64:      res = sys_statfs(b, d, 1, c); break;
+    case SYS_FSTATFS:       res = descripteur((int)b) ? remplir_statfs(c, 0, 64) : -EBADF; break;
+    case SYS_FSTATFS64:     res = descripteur((int)b) ? remplir_statfs(d, 1, c) : -EBADF; break;
+    case SYS_FCHMODAT:      res = sys_chmod((int)b, c, d); break;
+    case SYS_FCHMOD:        res = sys_fchmod((int)b, c); break;
     case SYS_RENAME:        res = sys_rename(AT_FDCWD, b, AT_FDCWD, c); break;
     case SYS_RENAMEAT:
     case SYS_RENAMEAT2:     res = sys_rename((int)b, c, (int)d, s); break;
@@ -1774,7 +1940,10 @@ uint32_t appel_systeme(struct registres *r) {
         res = !o ? -EBADF : (o->type != OBJ_FICHIER || !o->fichier.dossier) ? -ENOTDIR : sys_chdir(o->chemin);
         break;
     }
-    case SYS_UMASK:         res = 022; break;
+    case SYS_UMASK:
+        res = tache_processus()->masque_creation;
+        tache_processus()->masque_creation = (uint16_t)(b & 0777);
+        break;
     case SYS_SETPGID:       res = sys_setpgid((int)b, (int)c); break;
     case SYS_SETSID: {
         struct processus_info *p = tache_processus();
@@ -1898,8 +2067,8 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_EVENTFD:       res = sys_eventfd(b, 0); break;
     case SYS_EVENTFD2:      res = sys_eventfd(b, (int)c); break;
     case SYS_SET_ROBUST_LIST: res = 0; break;
-    case SYS_READLINK:
-    case SYS_READLINKAT:    res = -ENOENT; break;
+    case SYS_READLINK:      res = sys_readlink(AT_FDCWD, b, c, d); break;
+    case SYS_READLINKAT:    res = sys_readlink((int)b, c, d, s); break;
     case SYS_PRCTL:         res = sys_prctl((int)b, c); break;
     case SYS_MSYNC:         res = sys_msync(b, c); break;
     case SYS_SENDFILE:

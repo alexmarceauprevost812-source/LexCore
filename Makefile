@@ -49,6 +49,12 @@ build/linux/dynamique: linux/dynamique.c
 
 LIBS_I386 := ld-linux.so.2 libc.so.6 libm.so.6
 
+# Wine minimal (32 bits, sans X11), compile a part depuis les sources officielles
+# signees de WineHQ (licence LGPL) : voir wine/LISEZMOI.md. S'il n'est pas la, le
+# disque est construit sans lui.
+WINE_INSTALLE ?= $(HOME)/wine-lexcore/installe/opt/wine
+WINE_SOURCES  ?= $(HOME)/wine-lexcore/wine-10.0
+
 # BusyBox : le vrai paquet Debian i386 (statique, glibc), verifie par son empreinte.
 # Plus de 300 outils Linux dans un seul programme : sh, ls, grep, sed, awk, vi...
 BUSYBOX_DEB := busybox-static_1.37.0-6+b10_i386.deb
@@ -88,7 +94,7 @@ build/windows/%.exe: windows/%.c $(if $(findstring externe/,$(MINGW_CC)),$(MINGW
 	@mkdir -p build/windows
 	$(MINGW_CC) -O2 -Wall -Wextra -nostdlib -ffreestanding -e _debut -s $< -o $@ -lkernel32
 
-$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS)
+$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
 	@mkdir -p build
 	rm -rf build/racine && cp -r racine build/racine
 	mkdir -p build/racine/bin && cp $(PROGS) $(LINUX) build/racine/bin/
@@ -102,8 +108,11 @@ $(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS)
 	mkdir -p build/racine/essais && seq 1 10000 > build/racine/essais/grand.txt
 	mkdir -p build/racine/tmp build/racine/dev/shm && chmod 1777 build/racine/tmp build/racine/dev/shm
 	touch build/racine/dev/null build/racine/dev/zero build/racine/dev/random build/racine/dev/urandom
-	dd if=/dev/zero of=$@ bs=1M count=0 seek=256 status=none
-	mke2fs -q -F -t ext2 -b 1024 -d build/racine $@ 260096
+	if [ -d "$(WINE_INSTALLE)" ]; then mkdir -p build/racine/opt && cp -a "$(WINE_INSTALLE)" build/racine/opt/wine && \
+	  mkdir -p build/racine/opt/wine/share/doc/wine && \
+	  cp $(WINE_SOURCES)/LICENSE $(WINE_SOURCES)/COPYING.LIB $(WINE_SOURCES)/AUTHORS build/racine/opt/wine/share/doc/wine/; fi
+	dd if=/dev/zero of=$@ bs=1M count=0 seek=2048 status=none
+	mke2fs -q -F -t ext2 -b 1024 -d build/racine $@ 2095104
 	@echo "==> $@ construit"
 
 build/%.c.o: src/%.c $(wildcard src/*.h)
@@ -129,7 +138,12 @@ test: all
 	   "bonjour.exe un \"deux trois\"" \
 	   "clavier" "clavier fr" "clavier ca" \
 	   "trace tout" "args un deux" "trace manques" \
-	   "sh -i" "bonjour.exe lance par BusyBox && echo code=\$$?" "dynamique | tail -1" "echo Ça marche : é è à ç ô ï É" "echo cafx\\0177é" \
+	   "sh -i" "bonjour.exe lance par BusyBox && echo code=\$$?" "dynamique | tail -1" \
+	   "export HOME=/tmp WINEPREFIX=/tmp/prefixe" "mkdir -p /tmp/prefixe" PAUSE=1 \
+	   "W=/opt/wine/bin; [ -x \$$W/wine ] && \$$W/wine --version" PAUSE=2 \
+	   "[ -x \$$W/wineserver ] && \$$W/wineserver -p" PAUSE=3 \
+	   "ls /tmp/.wine-0/*/" "\$$W/wineserver -k && echo wineserver arrete" PAUSE=3 \
+	   "echo Ça marche : é è à ç ô ï É" "echo cafx\\0177é" \
 	   "echo cache > /dev/null && echo rien vu" "head -c 1000 /dev/zero | wc -c" "touch /tmp/reste && ls /tmp" "echo «Québec» | wc -c" "echo Bonjour de BusyBox sur \$$(uname -s)" \
 	   "cat /lexos/portail.txt | grep -i windows | tr a-z A-Z" "seq 1 1000 | grep 7 | wc -l" PAUSE=3 \
 	   "sleep 30" PAUSE=1 "^C" "echo code=\$$?" \
@@ -137,7 +151,7 @@ test: all
 	   "cd /essais && ls -l && cat /etc/hostname" \
 	   "vi vi.txt" PAUSE=1 "iBonjour depuis vi sur LexCore" "\033" ":wq" PAUSE=1 "cat vi.txt && rm vi.txt" \
 	   "ls /bin | wc -l" "exit" "taches" "mem" | \
-	   timeout 100 $(QEMU) -display none -serial stdio || true
+	   timeout 140 $(QEMU) -display none -serial stdio || true
 	@echo "==> Verification du disque par e2fsck (l'outil officiel de Linux)"
 	e2fsck -fn $(DISQUE)
 
