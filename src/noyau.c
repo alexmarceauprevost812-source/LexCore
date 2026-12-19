@@ -21,7 +21,7 @@
 #include "pci.h"
 #include "io.h"
 
-#define LEXCORE_VERSION "0.30"
+#define LEXCORE_VERSION "0.31"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -241,6 +241,72 @@ static int option(const char *mot) {
     return 0;
 }
 
+static uint32_t tsc_par_ms;                       /* etalonne dans essais_disque */
+static uint32_t tsc_haut(void);
+static uint32_t ms_depuis(uint32_t t0);
+
+/* ext2, justesse et vitesse : 6 Mo (blocs directs, indirects et doublement indirects)
+ * ecrits par morceaux de 64 Ko, le cache vide, relus et compares ; puis des morceaux
+ * qui ne tombent pas sur des blocs (un bloc neuf a moitie ecrit doit montrer des zeros). */
+static void essais_ext2_vitesse(void) {
+    const uint32_t morceau = 64 * 1024, total = 6 * 1024 * 1024;
+    fs_supprimer("/essais/vitesse.bin", 0);
+    uint32_t blocs = fs_blocs_libres();
+    struct fichier_info f;
+    uint8_t *t = kmalloc(morceau);
+    if (!t || fs_creer("/essais/vitesse.bin", 0, &f) < 0) { kfree(t); verifier(0, "ext2 : creer /essais/vitesse.bin"); return; }
+    int ok = 1;
+    uint32_t t0 = tsc_haut();
+    for (uint32_t p = 0; ok && p < total; p += morceau) {
+        for (uint32_t i = 0; i < morceau; i += 4) *(uint32_t *)(t + i) = (p + i) * 2654435761u;
+        ok = fs_ecrire(&f, p, t, morceau) == (int)morceau;
+    }
+    uint32_t ms_e = ms_depuis(t0);
+    disque_vider();
+    fs_cache_vider();                          /* relire vraiment le disque */
+    t0 = tsc_haut();
+    int juste = ok;
+    for (uint32_t p = 0; juste && p < total; p += morceau) {
+        if (fs_lire(&f, p, t, morceau) != (int)morceau) { juste = 0; break; }
+        for (uint32_t i = 0; i < morceau; i += 4) if (*(uint32_t *)(t + i) != (p + i) * 2654435761u) { juste = 0; break; }
+    }
+    uint32_t ms_l = ms_depuis(t0);
+    verifier(ok && juste, "ext2 : 6 Mo ecrits par 64 Ko, cache vide, relus et compares (tables simples et doubles)");
+    kprintf("       ext2 : ecriture %u Ko/s, lecture du disque %u Ko/s\n",
+            ms_e ? 6144 * 1000 / ms_e : 0, ms_l ? 6144 * 1000 / ms_l : 0);
+
+    /* morceaux de travers : un bloc neuf a moitie ecrit montre des zeros, jamais de vieux restes */
+    uint8_t *z = t;
+    for (int i = 0; i < 300; i++) z[i] = 0xAB;
+    int ok2 = fs_tronquer(&f, 0) == 0 && fs_ecrire(&f, 100, z, 50) == 50;
+    fs_cache_vider();
+    for (int i = 0; i < 300; i++) z[i] = 0x55;
+    ok2 = ok2 && fs_lire(&f, 0, z, 150) == 150;
+    for (int i = 0; ok2 && i < 150; i++) if (z[i] != (i < 100 ? 0 : 0xAB)) ok2 = 0;
+    ok2 = ok2 && fs_tronquer(&f, 3 * 4096 + 10) == 0;          /* agrandi : la suite doit lire des zeros */
+    for (uint32_t p = 150; ok2 && p < 3 * 4096 + 10; p += 4096) {
+        uint32_t n = 3 * 4096 + 10 - p < 4096 ? 3 * 4096 + 10 - p : 4096;
+        if (fs_lire(&f, p, z, n) != (int)n) ok2 = 0;
+        for (uint32_t i = 0; ok2 && i < n; i++) if (z[i]) ok2 = 0;
+    }
+    for (uint32_t i = 0; i < 20000; i++) t[i] = (uint8_t)(i * 13 + 7);
+    ok2 = ok2 && fs_ecrire(&f, 1000, t, 20000) == 20000;       /* a cheval sur 6 blocs */
+    fs_cache_vider();
+    uint8_t *r = kmalloc(21000);
+    ok2 = ok2 && r && fs_lire(&f, 0, r, 21000) == 21000;
+    for (uint32_t i = 0; ok2 && i < 21000; i++) {
+        uint8_t voulu = i < 100 ? 0 : i < 150 ? 0xAB : i < 1000 ? 0 : (uint8_t)((i - 1000) * 13 + 7);
+        if (r[i] != voulu) ok2 = 0;
+    }
+    kfree(r);
+    verifier(ok2, "ext2 : morceaux de travers ; un bloc neuf a moitie ecrit montre des zeros");
+    kfree(t);
+    verifier(fs_supprimer("/essais/vitesse.bin", 0) == 0 && fs_blocs_libres() == blocs,
+             "ext2 : effacer les 6 Mo rend tous les blocs");
+}
+
+static uint32_t ms_depuis(uint32_t t0) { return tsc_par_ms ? (tsc_haut() - t0) / tsc_par_ms : 0; }
+
 static uint32_t tsc_haut(void) {                  /* le compteur du processeur / 256 */
     uint32_t bas, haut;
     __asm__ volatile ("rdtsc" : "=a"(bas), "=d"(haut));
@@ -273,6 +339,7 @@ static int essais_disque(void) {
     uint32_t c0 = tsc_haut(), d1 = horloge_ticks();
     while (horloge_ticks() - d1 < 20) __asm__ volatile ("hlt");
     uint32_t par_ms = (tsc_haut() - c0) / 200;                  /* en unites de 256 cycles */
+    tsc_par_ms = par_ms;
     uint8_t *paquet = kmalloc(64 * 1024);
     uint32_t t0 = tsc_haut();
     int ok_brut = paquet != 0;
@@ -311,6 +378,7 @@ static int essais_disque(void) {
                 && fs_lire(&f, f.taille - 6, fin, 6) == 6 && commence_par(fin, "10000\n");
     verifier(ok_grand, "ext2 : gros fichier (blocs indirects)");
     essais_ecriture();
+    essais_ext2_vitesse();
     return 0;
 }
 

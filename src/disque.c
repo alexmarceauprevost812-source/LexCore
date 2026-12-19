@@ -8,6 +8,7 @@
 static int avec_ahci, pio_force;
 void disque_forcer_pio(void) { pio_force = 1; }
 const char *disque_pilote(void) { return avec_ahci ? "AHCI, DMA" : "ATA, PIO"; }
+int disque_rapide(void) { return avec_ahci; }
 
 #define BASE      0x1F0
 #define CONTROLE  0x3F6

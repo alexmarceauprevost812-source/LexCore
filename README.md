@@ -37,7 +37,42 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.30 (le disque des PC modernes : PCI et AHCI)
+## État actuel : v0.31 (ext2 accéléré : 13 fois plus vite sur AHCI)
+
+Avec AHCI, une commande au disque coûte presque le même temps qu'elle porte 4 Ko ou 64 Ko. ext2 en envoyait beaucoup trop, et des petites :
+- **en lecture**, un bloc de 4 Ko par commande ;
+- **en écriture**, 3 commandes par bloc neuf, et même 4 dans un gros fichier : la carte des blocs libres, le bloc rempli de zéros pour rien, la table d'indirection, puis les données.
+
+Les corrections :
+1. **Lecture en avance** : quand un bloc manque dans le cache, les 16 blocs suivants viennent avec lui, en une seule commande de 64 Ko. Seulement en DMA : en PIO, chaque octet de plus coûte du temps au processeur.
+2. **Écritures groupées** : les blocs pleins qui se suivent sur le disque partent en une seule commande.
+3. **Pas de zéros inutiles** : un bloc de données neuf n'est plus mis à zéro sur le disque. S'il n'est écrit qu'en partie, le reste est complété par des zéros **en mémoire** : jamais de vieux restes d'un fichier effacé.
+4. **Blocs retenus** : les cartes (blocs et inodes) et les tables d'indirection changées pendant une opération restent en mémoire, et partent sur le disque une seule fois à la fin, avec le superbloc et les groupes. Rien ne reste retenu d'une opération à l'autre ; un bloc écrit ou libéré par un autre chemin fait oublier sa copie retenue.
+
+**Mesuré par le noyau** (compteur du processeur ; 6 Mo écrits par 64 Ko, cache vidé, relus et comparés) :
+
+| ext2 | Avant (v0.30) | Après |
+|---|---|---|
+| AHCI, écriture | 364 Ko/s | **4 759 Ko/s** (13 fois) |
+| AHCI, lecture du disque | 3 477 Ko/s | **45 511 Ko/s** (13 fois) |
+| PIO, écriture | 181 Ko/s | 597 Ko/s (3 fois) |
+| PIO, lecture | 1 656 Ko/s | 1 689 Ko/s (pareil, voulu) |
+
+Les essais du disque passent de 41 à 4 secondes sur AHCI.
+
+Nouveaux essais : le fichier de 6 Mo touche les blocs directs, les tables simples et les tables doubles. Des morceaux « de travers » (pas alignés sur les blocs) : un bloc neuf à moitié écrit doit montrer des zéros, et un fichier agrandi par `truncate` aussi. Effacer les 6 Mo rend tous les blocs. Contre-épreuves faites, chacune fait tomber les essais :
+- pas de zéros dans un bloc neuf : le vieux contenu d'un fichier effacé réapparaît ;
+- blocs retenus jamais écrits : 9 essais tombent et e2fsck trouve le disque abîmé ;
+- lecture en avance mal rangée : 17 essais tombent.
+
+**Une erreur corrigée : les vitesses de `/bin/vitesse` étaient fausses** (v0.29 et v0.30 : « environ 6,5 Mo/s »). L'horloge de LexCore perd des tops pendant que le noyau travaille les interruptions coupées (lire le disque, par exemple), donc un programme croit que le temps passe moins vite qu'en vrai. Le vrai ext2 d'avant écrivait à 364 Ko/s, pas à 6 Mo/s. `/bin/vitesse` ne montre plus de vitesse : il vérifie seulement les données. La mesure fiable est celle du noyau, au démarrage.
+
+Limites honnêtes :
+- **L'horloge perd des tops** quand les interruptions sont coupées longtemps (voir plus haut) : l'heure des programmes prend du retard pendant les gros travaux de disque. À réparer (compter avec le compteur du processeur).
+- Les écritures restent « write-through » : chaque opération écrit ses données tout de suite (pas de cache d'écriture différée comme Linux). Plus sûr à une coupure de courant, mais plus lent.
+- Si une écriture groupée échoue (erreur du disque), les blocs déjà pris restent au fichier avec leur ancien contenu, au-delà de sa taille.
+
+### v0.30 : le disque des PC modernes (PCI et AHCI)
 
 **PCI : trouver les cartes de l'ordinateur.** `src/pci.c` parcourt le bus PCI (les ports 0xCF8/0xCFC, le « mécanisme 1 » de la norme) et note chaque carte : vendeur, modèle, classe (01 = stockage, 03 = écran, 06 = pont...) et ses adresses (BAR). La commande `pci` du shell les liste. Sous QEMU : 7 appareils, dont la carte AHCI. Essais : le pont hôte se trouve et sa configuration se relit, une carte de stockage existe, un 2e parcours trouve exactement la même chose.
 
@@ -52,7 +87,7 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 
 | | Disque brut (64 Ko à la fois) | Par ext2 (`/bin/vitesse`) |
 |---|---|---|
-| AHCI, DMA | **91 Mo/s** | 6,4 Mo/s |
+| AHCI, DMA | **91 Mo/s** | 6,4 Mo/s (faux : voir v0.31, le vrai était 0,36 Mo/s en écriture) |
 | ATA, PIO | 1,9 Mo/s | ~6,5 Mo/s (faux, voir plus bas) |
 
 Le pilote AHCI est **presque 50 fois** plus rapide. Mais ext2 lit et écrit un bloc de 4 Ko à la fois : c'est maintenant lui le frein, et le prochain travail (lire plusieurs blocs d'un coup, lecture en avance).

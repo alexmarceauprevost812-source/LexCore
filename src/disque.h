@@ -15,3 +15,4 @@ int      disque_ecrire(uint32_t lba, uint32_t nombre, const void *tampon);
 int      disque_vider(void);                              /* sync : vider le cache du disque */
 void     disque_forcer_pio(void);                         /* avant disque_init : "disque=pio" */
 const char *disque_pilote(void);                          /* "AHCI, DMA" ou "ATA, PIO" */
+int      disque_rapide(void);   /* 1 en DMA : lire 64 Ko coute presque comme lire 4 Ko (lecture en avance) */

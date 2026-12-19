@@ -100,6 +100,13 @@ void fs_cache_vider(void) {
     irq_restaurer(f);
 }
 
+/* Lecture en avance : quand un bloc manque, ses voisins suivants viennent avec lui,
+ * en une seule commande (les fichiers sont presque toujours en blocs qui se suivent).
+ * Seulement en DMA : en PIO, chaque octet de plus coute du temps au processeur. */
+#define AVANCE_OCTETS (64 * 1024)
+static uint8_t *avance;
+static uint32_t avance_blocs = 1;
+
 static int lire_bloc(uint32_t bloc, void *tampon) {
     if (cache_donnees) {
         uint32_t i = bloc % cache_blocs;
@@ -112,6 +119,18 @@ static int lire_bloc(uint32_t bloc, void *tampon) {
         irq_restaurer(f);
     }
     uint32_t spb = taille_bloc / TAILLE_SECTEUR;
+    uint32_t n = avance_blocs;
+    if (n > 1 && avance && cache_donnees && bloc < sb.blocs_total) {
+        if (n > sb.blocs_total - bloc) n = sb.blocs_total - bloc;
+        uint32_t f = irq_couper();             /* le tampon d'avance est a tout le monde */
+        int r = disque_lire(bloc * spb, n * spb, avance);
+        if (r == 0) {
+            for (uint32_t k = 0; k < n; k++) cache_ranger(bloc + k, avance + k * taille_bloc);
+            cache_copier(tampon, avance);
+        }
+        irq_restaurer(f);
+        return r < 0 ? -1 : 0;
+    }
     if (disque_lire(bloc * spb, spb, tampon) < 0) return -1;
     cache_ranger(bloc, tampon);
     return 0;
@@ -138,6 +157,8 @@ int fs_monter(void) {
     for (cache_blocs = CACHE_MAX; cache_blocs >= 256 && !cache_donnees; cache_blocs /= 4)
         cache_donnees = kmalloc(cache_blocs * taille_bloc);
     if (cache_donnees) cache_blocs *= 4;               /* la boucle a divise une fois de trop */
+    if (disque_rapide() && taille_bloc < AVANCE_OCTETS && (avance = kmalloc(AVANCE_OCTETS)))
+        avance_blocs = AVANCE_OCTETS / taille_bloc;
     monte = 1;
     return 0;
 }
@@ -456,11 +477,25 @@ uint32_t fs_blocs_libres(void) { return sb.blocs_libres; }
 
 static int meta_sale;
 
+static void retenus_oublier(uint32_t bloc);
+
 static int ecrire_bloc(uint32_t bloc, const void *tampon) {
+    retenus_oublier(bloc);                     /* une copie retenue serait maintenant vieille */
     uint32_t spb = taille_bloc / TAILLE_SECTEUR;
     if (disque_ecrire(bloc * spb, spb, tampon) < 0) { cache_oublier(bloc); return -1; }
     cache_ranger(bloc, tampon);
     return 0;
+}
+
+/* n blocs qui se suivent sur le disque, en une seule commande */
+static int ecrire_lot(uint32_t premier, uint32_t n, const uint8_t *donnees) {
+    uint32_t spb = taille_bloc / TAILLE_SECTEUR;
+    int r = disque_ecrire(premier * spb, n * spb, donnees);
+    for (uint32_t k = 0; k < n; k++) {
+        if (r < 0) cache_oublier(premier + k);
+        else cache_ranger(premier + k, donnees + k * taille_bloc);
+    }
+    return r < 0 ? -1 : 0;
 }
 
 static int ecrire_inode(uint32_t numero, const struct inode *ino) {
@@ -478,7 +513,10 @@ static int ecrire_inode(uint32_t numero, const struct inode *ino) {
     return r < 0 ? -E_IO : 0;
 }
 
+static int retenus_vider(void);
+
 static int ecrire_meta(void) {
+    if (retenus_vider() < 0) return -E_IO;
     if (!meta_sale) return 0;
     uint8_t tampon[1024];
     if (disque_lire(2, 2, tampon) < 0) return -E_IO;
@@ -492,32 +530,84 @@ static int ecrire_meta(void) {
     return 0;
 }
 
+/* Blocs retenus : les blocs de gestion qu'une operation change souvent (les cartes
+ * des blocs et des inodes, les tables d'indirection d'un gros fichier) restent en
+ * memoire pendant l'operation : ecrire 1000 blocs ne les reecrit plus 1000 fois.
+ * Ils partent sur le disque a la fin de chaque operation (ecrire_meta, avec le
+ * superbloc et les groupes), ou quand une place est reprise. Chaque changement va
+ * aussi dans le cache : qui relit le bloc voit la bonne version. */
+#define RETENUS 4
+static struct { uint32_t bloc, age; int valide, sale; uint8_t *d; } retenus[RETENUS];
+static uint32_t retenus_age;
+
+/* Ecrit le bloc retenu k s'il a change ; il n'est plus retenu ensuite */
+static int retenu_ecrire(int k) {
+    int sale = retenus[k].sale;
+    retenus[k].valide = retenus[k].sale = 0;
+    if (!sale) return 0;
+    return ecrire_bloc(retenus[k].bloc, retenus[k].d) < 0 ? -1 : 0;
+}
+
+/* Fin d'operation : tout part sur le disque, et rien ne reste retenu pour la suivante */
+static int retenus_vider(void) {
+    int r = 0;
+    for (int k = 0; k < RETENUS; k++) if (retenu_ecrire(k) < 0) r = -1;
+    return r;
+}
+
+/* Le contenu du bloc, qui fait foi jusqu'a la fin de l'operation (0 si erreur) */
+static uint8_t *retenu_charger(uint32_t bloc) {
+    int k, vieux = 0;
+    for (k = 0; k < RETENUS; k++)
+        if (retenus[k].valide && retenus[k].bloc == bloc) { retenus[k].age = ++retenus_age; return retenus[k].d; }
+    for (k = 0; k < RETENUS; k++) {
+        if (!retenus[k].valide) { vieux = k; break; }
+        if (retenus[k].age < retenus[vieux].age) vieux = k;
+    }
+    if (retenu_ecrire(vieux) < 0) return 0;
+    if (!retenus[vieux].d && !(retenus[vieux].d = kmalloc(taille_bloc))) return 0;
+    retenus[vieux].valide = 0;
+    if (lire_bloc(bloc, retenus[vieux].d) < 0) return 0;
+    retenus[vieux].bloc = bloc;
+    retenus[vieux].valide = 1;
+    retenus[vieux].age = ++retenus_age;
+    return retenus[vieux].d;
+}
+
+static void retenu_change(uint32_t bloc, const uint8_t *d) {   /* d vient de retenu_charger(bloc) */
+    for (int k = 0; k < RETENUS; k++)
+        if (retenus[k].valide && retenus[k].bloc == bloc) retenus[k].sale = 1;
+    cache_ranger(bloc, d);
+}
+
+static void retenus_oublier(uint32_t bloc) {                   /* le bloc est libere ou reecrit autrement */
+    for (int k = 0; k < RETENUS; k++)
+        if (retenus[k].valide && retenus[k].bloc == bloc) retenus[k].valide = retenus[k].sale = 0;
+}
+
 /* Cherche un bit libre dans une carte (blocs ou inodes) et le prend */
 static uint32_t prendre_bit(uint32_t carte, uint32_t limite) {
-    uint8_t *b = kmalloc(taille_bloc);
-    if (!b || lire_bloc(carte, b) < 0) { kfree(b); return 0xFFFFFFFF; }
+    uint8_t *b = retenu_charger(carte);
+    if (!b) return 0xFFFFFFFF;
     for (uint32_t i = 0; i < limite; i++) {
         if (b[i / 8] & (1 << (i % 8))) continue;
         b[i / 8] |= (uint8_t)(1 << (i % 8));
-        int r = ecrire_bloc(carte, b);
-        kfree(b);
-        return r < 0 ? 0xFFFFFFFF : i;
+        retenu_change(carte, b);
+        return i;
     }
-    kfree(b);
     return 0xFFFFFFFF;
 }
 
 static void rendre_bit(uint32_t carte, uint32_t i) {
-    uint8_t *b = kmalloc(taille_bloc);
-    if (b && lire_bloc(carte, b) == 0) {
-        b[i / 8] &= (uint8_t)~(1 << (i % 8));
-        ecrire_bloc(carte, b);
-    }
-    kfree(b);
+    uint8_t *b = retenu_charger(carte);
+    if (!b) return;
+    b[i / 8] &= (uint8_t)~(1 << (i % 8));
+    retenu_change(carte, b);
 }
 
-/* Nouveau bloc, rempli de zeros. 0 si le disque est plein. */
-static uint32_t allouer_bloc(void) {
+/* Nouveau bloc. zeros : rempli de zeros sur le disque (tables, dossiers) ; sinon
+ * (les donnees d'un fichier) l'appelant l'ecrit tout entier. 0 si le disque est plein. */
+static uint32_t allouer_bloc(int zeros) {
     for (uint32_t g = 0; g < nb_groupes; g++) {
         if (!groupes[g].blocs_libres) continue;
         uint32_t premier = sb.premier_bloc_donnees + g * sb.blocs_par_groupe;
@@ -528,8 +618,10 @@ static uint32_t allouer_bloc(void) {
         groupes[g].blocs_libres--;
         sb.blocs_libres--;
         meta_sale = 1;
-        uint8_t *z = kmalloc(taille_bloc);
-        if (z) { for (uint32_t k = 0; k < taille_bloc; k++) z[k] = 0; ecrire_bloc(premier + i, z); kfree(z); }
+        if (zeros) {
+            uint8_t *z = kmalloc(taille_bloc);
+            if (z) { for (uint32_t k = 0; k < taille_bloc; k++) z[k] = 0; ecrire_bloc(premier + i, z); kfree(z); }
+        }
         return premier + i;
     }
     return 0;
@@ -537,6 +629,7 @@ static uint32_t allouer_bloc(void) {
 
 static void liberer_bloc(uint32_t bloc) {
     if (!bloc) return;
+    retenus_oublier(bloc);
     uint32_t g = (bloc - sb.premier_bloc_donnees) / sb.blocs_par_groupe;
     rendre_bit(groupes[g].carte_blocs, (bloc - sb.premier_bloc_donnees) % sb.blocs_par_groupe);
     groupes[g].blocs_libres++;
@@ -569,42 +662,45 @@ static void liberer_inode(uint32_t numero, int dossier) {
 
 /* ---------- Blocs d'un fichier ---------- */
 
-static uint32_t assurer(uint32_t *case_bloc, struct inode *ino) {
+/* neuf != 0 : un bloc de donnees, pas mis a zero sur le disque ; *neuf dit s'il vient d'etre pris */
+static uint32_t assurer_neuf(uint32_t *case_bloc, struct inode *ino, int *neuf) {
     if (!*case_bloc) {
-        *case_bloc = allouer_bloc();
+        *case_bloc = allouer_bloc(neuf == 0);
         if (*case_bloc) ino->secteurs += taille_bloc / 512;
+        if (*case_bloc && neuf) *neuf = 1;
     }
     return *case_bloc;
 }
 
-/* Numero du n-ieme bloc du fichier, alloue au besoin (0 si disque plein) */
-static uint32_t bloc_ecriture(struct inode *ino, uint32_t n) {
+static uint32_t assurer(uint32_t *case_bloc, struct inode *ino) { return assurer_neuf(case_bloc, ino, 0); }
+
+/* Numero du n-ieme bloc du fichier, alloue au besoin (0 si disque plein).
+ * neuf != 0 : le bloc de donnees n'est pas mis a zero sur le disque, et *neuf passe a 1
+ * s'il vient d'etre pris (l'appelant doit alors l'ecrire tout entier). */
+static uint32_t bloc_ecriture(struct inode *ino, uint32_t n, int *neuf) {
     uint32_t par_bloc = taille_bloc / 4;
-    if (n < 12) return assurer(&ino->blocs[n], ino);
+    if (n < 12) return assurer_neuf(&ino->blocs[n], ino, neuf);
     n -= 12;
-    uint32_t *t = kmalloc(taille_bloc);
-    if (!t) return 0;
-    uint32_t res = 0;
+    uint32_t res = 0, *t;
     if (n < par_bloc) {
         uint32_t ind = assurer(&ino->blocs[12], ino);
-        if (ind && lire_bloc(ind, t) == 0) {
-            if (!t[n]) { assurer(&t[n], ino); ecrire_bloc(ind, t); }
+        if (ind && (t = (uint32_t *)retenu_charger(ind))) {     /* la table reste en memoire */
+            if (!t[n] && assurer_neuf(&t[n], ino, neuf)) retenu_change(ind, (uint8_t *)t);
             res = t[n];
         }
     } else if ((n -= par_bloc) < par_bloc * par_bloc) {
         uint32_t dbl = assurer(&ino->blocs[13], ino);
-        if (dbl && lire_bloc(dbl, t) == 0) {
+        if (dbl && (t = (uint32_t *)retenu_charger(dbl))) {
             uint32_t i1 = n / par_bloc;
-            if (!t[i1]) { assurer(&t[i1], ino); ecrire_bloc(dbl, t); }
+            if (!t[i1] && assurer(&t[i1], ino)) retenu_change(dbl, (uint8_t *)t);
             uint32_t niv1 = t[i1];
-            if (niv1 && lire_bloc(niv1, t) == 0) {
+            if (niv1 && (t = (uint32_t *)retenu_charger(niv1))) {
                 uint32_t i2 = n % par_bloc;
-                if (!t[i2]) { assurer(&t[i2], ino); ecrire_bloc(niv1, t); }
+                if (!t[i2] && assurer_neuf(&t[i2], ino, neuf)) retenu_change(niv1, (uint8_t *)t);
                 res = t[i2];
             }
         }
     }
-    kfree(t);
     return res;
 }
 
@@ -650,19 +746,39 @@ int fs_ecrire(struct fichier_info *f, uint32_t pos, const void *tampon, uint32_t
     const uint8_t *src = tampon;
     uint8_t *bloc = kmalloc(taille_bloc);
     if (!bloc) return -E_IO;
-    uint32_t ecrit = 0;
+    /* Les blocs pleins qui se suivent sur le disque partent en une seule commande (64 Ko au plus) */
+    uint32_t lot_max = taille >= 2 * taille_bloc ? AVANCE_OCTETS / taille_bloc : 0;
+    uint8_t *lot = lot_max > 1 ? kmalloc(lot_max * taille_bloc) : 0;
+    uint32_t lot_debut = 0, lot_n = 0, ecrit = 0;
     int erreur = 0;
     while (ecrit < taille) {
         uint32_t p = pos + ecrit, idx = p / taille_bloc, dans = p % taille_bloc;
         uint32_t morceau = taille_bloc - dans;
         if (morceau > taille - ecrit) morceau = taille - ecrit;
-        uint32_t numero = bloc_ecriture(&ino, idx);
+        int neuf = 0;
+        uint32_t numero = bloc_ecriture(&ino, idx, &neuf);
         if (!numero) { erreur = -E_NOSPC; break; }
-        if (morceau < taille_bloc && lire_bloc(numero, bloc) < 0) { erreur = -E_IO; break; }
+        if (lot_n && (morceau < taille_bloc || numero != lot_debut + lot_n || lot_n == lot_max)) {
+            if (ecrire_lot(lot_debut, lot_n, lot) < 0) { ecrit -= lot_n * taille_bloc; lot_n = 0; erreur = -E_IO; break; }
+            lot_n = 0;
+        }
+        if (lot && morceau == taille_bloc) {    /* un bloc plein : dans le lot */
+            if (!lot_n) lot_debut = numero;
+            for (uint32_t i = 0; i < morceau; i++) lot[lot_n * taille_bloc + i] = src[ecrit + i];
+            lot_n++;
+            ecrit += morceau;
+            continue;
+        }
+        if (morceau < taille_bloc) {            /* un morceau : garder le reste du bloc */
+            if (neuf) for (uint32_t i = 0; i < taille_bloc; i++) bloc[i] = 0;   /* jamais ecrit : des zeros */
+            else if (lire_bloc(numero, bloc) < 0) { erreur = -E_IO; break; }
+        }
         for (uint32_t i = 0; i < morceau; i++) bloc[dans + i] = src[ecrit + i];
         if (ecrire_bloc(numero, bloc) < 0) { erreur = -E_IO; break; }
         ecrit += morceau;
     }
+    if (lot_n && ecrire_lot(lot_debut, lot_n, lot) < 0) { ecrit -= lot_n * taille_bloc; erreur = -E_IO; }
+    kfree(lot);
     kfree(bloc);
     if (pos + ecrit > ino.taille) ino.taille = pos + ecrit;
     ino.modification = ino.creation = temps_unix();
@@ -756,7 +872,7 @@ static int ajouter_entree(uint32_t dossier, const char *nom, int longueur, uint3
         }
     }
     /* pas de place : un nouveau bloc pour le dossier */
-    uint32_t numero = bloc_ecriture(&d, nb);
+    uint32_t numero = bloc_ecriture(&d, nb, 0);
     if (!numero) { kfree(b); return -E_NOSPC; }
     for (uint32_t k = 0; k < taille_bloc; k++) b[k] = 0;
     struct entree_dossier *n = (struct entree_dossier *)b;
@@ -855,7 +971,7 @@ static int creer(const char *chemin, int genre, struct fichier_info *info) {
     ino.gid = (uint16_t)((p.permissions & 02000) ? p.gid : qui->egid);   /* dossier setgid : son groupe */
     if (dossier && (p.permissions & 02000)) ino.mode |= 02000;
     if (dossier) {
-        uint32_t bloc = bloc_ecriture(&ino, 0);
+        uint32_t bloc = bloc_ecriture(&ino, 0, 0);
         if (!bloc || !b) { kfree(b); liberer_inode(numero, 1); ecrire_meta(); return -E_NOSPC; }
         for (uint32_t k = 0; k < taille_bloc; k++) b[k] = 0;
         struct entree_dossier *point = (struct entree_dossier *)b;
