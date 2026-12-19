@@ -1,5 +1,7 @@
 # LexCore
 
+[![Essais](https://github.com/alexmarceauprevost812-source/LexCore/actions/workflows/essais.yml/badge.svg?branch=main)](https://github.com/alexmarceauprevost812-source/LexCore/actions/workflows/essais.yml)
+
 <p align="center"><img src="docs/logo.webp" alt="Logo de LexCore : le manchot Tux et un document .exe" width="320"></p>
 
 > Projet signé **Alex Marceau Prevost**, construit avec **Claude**.
@@ -555,6 +557,18 @@ make run    # ouvre LexCore dans QEMU
 make test   # démarre sans écran, tape des commandes, puis vérifie le disque avec e2fsck
 make test-wine  # plus lent : bonjour.exe et cmd.exe par Wine (à rouler avant chaque version)
 ```
+
+`make test` échoue tout seul (code différent de 0) si LexCore ne finit pas de démarrer, si un essai affiche `[ECHEC]` ou `PANIQUE`, ou si les commandes tapées ne sont pas toutes passées. Il attend que LexCore soit prêt avant de taper : `make test ATTENTE=240 DUREE=600` laisse plus de temps à une machine lente.
+
+### Essais automatiques sur GitHub (CI)
+
+À chaque envoi sur `main` et à chaque demande de fusion, GitHub construit LexCore et roule les mêmes essais qu'avant une version : le badge en haut de la page devient vert quand tout passe. Le fichier est [`.github/workflows/essais.yml`](.github/workflows/essais.yml).
+
+- Tout roule dans **Debian 13** (trixie), la même que sous WSL.
+- **Étapes :** construction sans avertissement, `make test` (avec le pilote PIO et e2fsck), puis `make test-wine`.
+- **Wine** est compilé par GitHub depuis ses sources officielles, signature GPG et SHA-256 vérifiées (`wine/construire.sh`). Aucun fichier de Microsoft, aucun Wine tout fait. Wine et son dossier préparé (`wineboot`) sont gardés en cache : seule la première fois est longue (environ une heure), ensuite le cache sert tant que `wine/construire.sh` ne change pas.
+- **Les journaux** (`test.txt`, `test-pio.txt`, `test-wine.txt`) sont joints à chaque exécution, pour comprendre un échec.
+- **Limite honnête :** les machines de GitHub sont plus lentes et partagées. Les essais ont des délais plus longs là-bas, mais un essai qui dépend du temps peut un jour échouer par hasard : on relance, et si ça revient, c'est un vrai problème à chercher.
 
 Depuis Windows (PowerShell) :
 

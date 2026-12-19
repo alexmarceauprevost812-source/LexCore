@@ -147,10 +147,15 @@ run: all
 	$(QEMU) -serial stdio
 
 # Test sans ecran : fabrique des fichiers orphelins (LexCore doit les liberer au
-# demarrage), demarre, tape quelques commandes par le port serie, affiche tout
+# demarrage), demarre, tape quelques commandes par le port serie, affiche tout.
+# Les commandes partent quand LexCore est pret (au plus ATTENTE secondes) ; DUREE
+# borne tout l'essai. La CI de GitHub, plus lente, les allonge.
+ATTENTE ?= 60
+DUREE   ?= 200
 test: all
 	sh outils/orphelins.sh $(DISQUE)
-	sh outils/clavier-serie.sh 24 \
+	: > build/test.txt
+	SORTIE=build/test.txt sh outils/clavier-serie.sh $(ATTENTE) \
 	   "sleep 30" "^C" \
 	   "portail natif" "bonjour.exe un \"deux trois\"" \
 	   "clavier" "clavier fr" "clavier ca" \
@@ -168,7 +173,13 @@ test: all
 	   "cd /essais && ls -l && cat /etc/hostname" \
 	   "vi vi.txt" PAUSE=1 "iBonjour depuis vi sur LexCore" "\033" ":wq" PAUSE=1 "cat vi.txt && rm vi.txt" \
 	   "ls /bin | wc -l" "exit" "taches" "mem" | \
-	   timeout 200 $(QEMU) -display none -serial stdio || true
+	   timeout $(DUREE) $(QEMU) -display none -serial stdio 2>&1 | tee build/test.txt || true
+	@echo "==> Verification de ce que LexCore a affiche (build/test.txt)"
+	@tr -d '\r' < build/test.txt > build/test-net.txt
+	@grep -aq "LexCore est pret" build/test-net.txt || { echo "ECHEC : LexCore n'a pas fini de demarrer"; exit 1; }
+	@! grep -aE "\[ECHEC\]|PANIQUE|essai\(s\) en echec" build/test-net.txt || { echo "ECHEC : voir les lignes ci-dessus"; exit 1; }
+	@grep -aq "^le shell est toujours la" build/test-net.txt || { echo "ECHEC : les commandes tapees ne sont pas toutes passees"; exit 1; }
+	@echo "==> $$(grep -acF '[ OK ]' build/test-net.txt) essais [ OK ], aucun en echec"
 	@echo "==> Verification du disque par e2fsck (l'outil officiel de Linux)"
 	e2fsck -fn $(DISQUE)
 	$(MAKE) --no-print-directory test-pio

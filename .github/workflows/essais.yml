@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# LexCore - essais automatiques sur GitHub (CI) : a chaque envoi sur main et a
+# chaque demande de fusion, GitHub construit LexCore et roule les memes essais
+# qu'avant une version : make test (avec test-pio et e2fsck) puis make test-wine.
+# Tout roule dans Debian 13 (trixie), comme sous WSL. Wine est compile depuis ses
+# sources officielles signees (wine/construire.sh) et garde en cache, ainsi que
+# son dossier prepare (wineboot) : seule la premiere fois est longue.
+name: Essais
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: essais-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  essais:
+    name: Construire et essayer LexCore
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    container: debian:trixie
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    defaults:
+      run:
+        shell: bash        # avec pipefail : un "make | tee" qui echoue fait echouer l'etape
+    steps:
+      - name: Outils de Debian
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends \
+            build-essential gcc-multilib make git ca-certificates curl xz-utils file gpg \
+            qemu-system-x86 e2fsprogs fakeroot \
+            flex bison pkg-config gcc-mingw-w64-i686 > /dev/null
+          gcc --version | head -1; qemu-system-i386 --version | head -1
+
+      - uses: actions/checkout@v4
+
+      - name: Wine en cache
+        id: wine
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/wine-lexcore/installe
+            ~/wine-lexcore/wine-10.0/LICENSE
+            ~/wine-lexcore/wine-10.0/COPYING.LIB
+            ~/wine-lexcore/wine-10.0/AUTHORS
+          key: wine-trixie-${{ hashFiles('wine/construire.sh') }}
+
+      - name: Compiler Wine (sources officielles, signature verifiee)
+        if: steps.wine.outputs.cache-hit != 'true'
+        run: bash wine/construire.sh > ~/wine-construction.txt 2>&1 || { tail -40 ~/wine-construction.txt; exit 1; }
+
+      - name: Garder Wine en cache
+        if: steps.wine.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/wine-lexcore/installe
+            ~/wine-lexcore/wine-10.0/LICENSE
+            ~/wine-lexcore/wine-10.0/COPYING.LIB
+            ~/wine-lexcore/wine-10.0/AUTHORS
+          key: wine-trixie-${{ hashFiles('wine/construire.sh') }}
+
+      - name: Construire LexCore (sans avertissement)
+        run: |
+          make 2>&1 | tee build-make.txt
+          if grep -iE 'warning|avertissement' build-make.txt; then echo "ECHEC : avertissement du compilateur"; exit 1; fi
+
+      - name: make test (essais, pilote PIO, e2fsck)
+        run: make test ATTENTE=240 DUREE=600
+
+      - name: Dossier de Wine prepare, en cache
+        id: prefixe
+        uses: actions/cache/restore@v4
+        with:
+          path: build/prefixe-wine
+          key: prefixe-wine-${{ hashFiles('wine/construire.sh') }}
+
+      - name: make test-wine (bonjour.exe et cmd.exe par Wine)
+        run: make test-wine
+
+      # Garde le dossier prepare (20 minutes de wineboot) meme si un essai de Wine a echoue
+      - name: Garder le dossier de Wine en cache
+        if: always() && steps.prefixe.outputs.cache-hit != 'true' && hashFiles('build/prefixe-wine/.pret-wine') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: build/prefixe-wine
+          key: prefixe-wine-${{ hashFiles('wine/construire.sh') }}
+
+      - name: Journaux
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: journaux
+          path: |
+            build/test.txt
+            build/test-pio.txt
+            build/test-wine.txt
+            build-make.txt
+          if-no-files-found: ignore
