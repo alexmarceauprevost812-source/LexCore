@@ -15,8 +15,12 @@ DISQUE := build/disque.img
 # Copie de travail du contenu du disque. Sous WSL, on la met dans le systeme de fichiers
 # Linux : l'antivirus de Windows retire parfois des .exe de Wine (taskmgr.exe) copies sur C:.
 RACINE ?= $(if $(WSL_DISTRO_NAME),$(HOME)/.cache/lexcore/racine,build/racine)
-QEMU   := qemu-system-i386 -m 256 -kernel $(NOYAU) \
-          -drive file=$(DISQUE),format=raw,if=ide,index=0
+# Le disque est branche sur une carte AHCI (SATA, DMA), comme sur un PC moderne.
+# QEMU_IDE : l'ancien branchement (IDE), pour verifier le pilote PIO de secours.
+DISQUE_AHCI := -drive file=$(DISQUE),format=raw,if=none,id=disque \
+               -device ahci,id=ahci -device ide-hd,drive=disque,bus=ahci.0
+QEMU     := qemu-system-i386 -m 256 -kernel $(NOYAU) $(DISQUE_AHCI)
+QEMU_IDE := qemu-system-i386 -m 256 -kernel $(NOYAU) -drive file=$(DISQUE),format=raw,if=ide,index=0
 
 all: $(NOYAU) $(DISQUE)
 
@@ -166,6 +170,17 @@ test: all
 	   "ls /bin | wc -l" "exit" "taches" "mem" | \
 	   timeout 200 $(QEMU) -display none -serial stdio || true
 	@echo "==> Verification du disque par e2fsck (l'outil officiel de Linux)"
+	e2fsck -fn $(DISQUE)
+	$(MAKE) --no-print-directory test-pio
+
+# Le pilote de secours (ATA PIO) : disque branche en IDE, seulement les essais du disque
+test-pio: all
+	@echo "==> Le pilote de secours : disque en IDE, ATA PIO (essais du disque seulement)"
+	timeout 120 $(QEMU_IDE) -append "disque=pio essais=disque sortie=qemu" -device isa-debug-exit,iobase=0xf4,iosize=1 \
+	   -display none -serial stdio \
+	   < /dev/null 2>&1 | tr -d '\r' | tee build/test-pio.txt | grep -aE "Disque|ECHEC|Ko/s|relus|finis" || true
+	@grep -aq "Disque (ATA, PIO)" build/test-pio.txt || { echo "ECHEC : le pilote PIO n'a pas demarre"; exit 1; }
+	@! grep -aq "ECHEC" build/test-pio.txt || { echo "ECHEC : un essai du pilote PIO a echoue"; exit 1; }
 	e2fsck -fn $(DISQUE)
 
 # Essai lent du chemin Wine, a rouler avant chaque version : bonjour.exe tape

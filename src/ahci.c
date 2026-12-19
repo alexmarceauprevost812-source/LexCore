@@ -1,0 +1,246 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* LexCore - pilote AHCI (voir ahci.h). Ecrit d'apres la norme publique
+ * "Serial ATA AHCI 1.3.1" d'Intel ; les numeros de registres viennent de la. */
+#include "ahci.h"
+#include "pci.h"
+#include "io.h"
+#include "memoire.h"
+
+/* Registres de la carte (HBA), a l'adresse du BAR 5 ("ABAR") */
+#define HBA_CAP   0x00
+#define HBA_GHC   0x04          /* bit 31 : mode AHCI */
+#define HBA_IS    0x08
+#define HBA_PI    0x0C          /* ports presents : un bit par port */
+#define HBA_CAP2  0x24
+#define HBA_BOHC  0x28          /* passage du BIOS au systeme */
+#define GHC_AE    0x80000000u
+
+/* Registres d'un port : 0x100 + numero * 0x80 */
+#define P_CLB   0x00            /* liste des commandes (adresse physique) */
+#define P_CLBU  0x04
+#define P_FB    0x08            /* ou la carte depose les reponses du disque (FIS) */
+#define P_FBU   0x0C
+#define P_IS    0x10
+#define P_IE    0x14
+#define P_CMD   0x18
+#define P_TFD   0x20            /* etat du disque : BSY, DRQ, ERR */
+#define P_SIG   0x24            /* 0x00000101 : un disque SATA */
+#define P_SSTS  0x28            /* lien : DET = 3 (appareil la, lien etabli) */
+#define P_SERR  0x30
+#define P_CI    0x38            /* commandes lancees : un bit par case */
+
+#define CMD_ST   0x0001         /* demarrer le traitement des commandes */
+#define CMD_FRE  0x0010         /* recevoir les FIS */
+#define CMD_FR   0x4000
+#define CMD_CR   0x8000
+#define TFD_ERR  0x01
+#define TFD_DRQ  0x08
+#define TFD_BSY  0x80
+#define IS_TFES  (1u << 30)     /* erreur du disque */
+
+#define ATA_IDENTIFIER   0xEC
+#define ATA_LIRE_DMA48   0x25
+#define ATA_ECRIRE_DMA48 0x35
+#define ATA_VIDER48      0xEA
+
+#define LOT_SECTEURS  128                       /* 64 Ko par commande */
+#define PAGES_TAMPON  (LOT_SECTEURS * 512 / TAILLE_PAGE)
+#define ATTENTE_MAX   50000000u
+
+struct entete_commande {                        /* 32 octets, dans la liste des commandes */
+    uint16_t options;                           /* longueur du FIS (en mots de 4 octets), W = ecrire */
+    uint16_t prdtl;                             /* nombre de morceaux de memoire */
+    volatile uint32_t prdbc;                    /* octets transferes (rempli par la carte) */
+    uint32_t ctba, ctbau;                       /* la table de la commande */
+    uint32_t reserve[4];
+};
+
+struct morceau {                                /* PRD : un morceau de memoire physique */
+    uint32_t dba, dbau, reserve;
+    uint32_t dbc;                               /* octets - 1 */
+};
+
+struct table_commande {
+    uint8_t cfis[64];                           /* la commande ATA (FIS "hote vers disque") */
+    uint8_t acmd[16];
+    uint8_t reserve[48];
+    struct morceau prdt[PAGES_TAMPON];
+};
+
+static volatile uint8_t *hba;                   /* registres de la carte */
+static volatile uint8_t *port;                  /* registres du port du disque */
+static struct entete_commande *liste;           /* 32 entetes ; on n'utilise que la case 0 */
+static struct table_commande *table;
+static uint32_t tampon_phys[PAGES_TAMPON];      /* 64 Ko : le disque y copie (DMA) */
+static uint32_t secteurs;
+static char modele[41];
+static int present, sale;
+
+static inline uint32_t lire(volatile uint8_t *base, uint32_t r) { return *(volatile uint32_t *)(base + r); }
+static inline void ecrire(volatile uint8_t *base, uint32_t r, uint32_t v) { *(volatile uint32_t *)(base + r) = v; }
+
+static int attendre_zero(volatile uint8_t *base, uint32_t r, uint32_t masque) {
+    for (uint32_t i = 0; i < ATTENTE_MAX; i++) if (!(lire(base, r) & masque)) return 0;
+    return -1;
+}
+
+static void copier(void *dest, const void *src, uint32_t n) {
+    uint32_t *d = dest; const uint32_t *s = src;
+    for (uint32_t i = 0; i < n / 4; i++) d[i] = s[i];
+}
+
+/* Une commande ATA dans la case 0 ; les donnees passent par le tampon (octets : multiple de 512) */
+static int commande(uint8_t cmd, uint32_t lba, uint32_t nombre, int ecrire_disque) {
+    uint32_t octets = nombre * 512, pages = (octets + TAILLE_PAGE - 1) / TAILLE_PAGE;
+    if (attendre_zero(port, P_TFD, TFD_BSY | TFD_DRQ) < 0) return -1;
+    ecrire(port, P_IS, 0xFFFFFFFFu);
+
+    uint8_t *f = table->cfis;
+    for (int i = 0; i < 64; i++) f[i] = 0;
+    f[0] = 0x27;                                /* FIS "hote vers disque" */
+    f[1] = 0x80;                                /* c'est une commande */
+    f[2] = cmd;
+    f[4] = (uint8_t)lba; f[5] = (uint8_t)(lba >> 8); f[6] = (uint8_t)(lba >> 16);
+    f[7] = 0x40;                                /* adresse LBA */
+    f[8] = (uint8_t)(lba >> 24);
+    f[12] = (uint8_t)nombre; f[13] = (uint8_t)(nombre >> 8);
+
+    uint32_t reste = octets;
+    for (uint32_t i = 0; i < pages; i++) {
+        uint32_t n = reste > TAILLE_PAGE ? TAILLE_PAGE : reste;
+        table->prdt[i].dba = tampon_phys[i];
+        table->prdt[i].dbau = 0;
+        table->prdt[i].reserve = 0;
+        table->prdt[i].dbc = n - 1;
+        reste -= n;
+    }
+    liste[0].options = (uint16_t)(5 | (ecrire_disque ? 0x40 : 0));   /* 5 mots de 4 octets */
+    liste[0].prdtl = (uint16_t)pages;
+    liste[0].prdbc = 0;
+    __asm__ volatile ("" : : : "memory");
+
+    ecrire(port, P_CI, 1);                      /* c'est parti : la carte fait tout le travail */
+    uint32_t i = 0;
+    while ((lire(port, P_CI) & 1) && !(lire(port, P_IS) & IS_TFES) && i < ATTENTE_MAX) i++;
+    if ((lire(port, P_IS) & IS_TFES) || (lire(port, P_TFD) & TFD_ERR) || (lire(port, P_CI) & 1)) return -1;
+    return 0;
+}
+
+static void arreter_port(void) {
+    ecrire(port, P_CMD, lire(port, P_CMD) & ~CMD_ST);
+    attendre_zero(port, P_CMD, CMD_CR);
+    ecrire(port, P_CMD, lire(port, P_CMD) & ~CMD_FRE);
+    attendre_zero(port, P_CMD, CMD_FR);
+}
+
+int ahci_init(void) {
+    const struct pci_appareil *a = pci_chercher(0x01, 0x06, 0x01);
+    if (!a || (a->bar[5] & 1) || !(a->bar[5] & ~0xFu)) return -1;   /* le BAR 5 doit etre en memoire */
+    /* bit 1 : memoire ; bit 2 : bus master (la carte ecrit en RAM) ; bit 10 : pas d'interruption */
+    pci_ecrire16(a, 0x04, (uint16_t)(pci_lire16(a, 0x04) | 0x0006 | 0x0400));
+    hba = (volatile uint8_t *)pages_mmio(a->bar[5] & ~0xFu, 0x1100);
+    if (!hba) return -1;
+
+    if ((lire(hba, HBA_CAP2) & 1) && (lire(hba, HBA_BOHC) & 1)) {     /* le BIOS la tient : la demander */
+        ecrire(hba, HBA_BOHC, lire(hba, HBA_BOHC) | 2);
+        attendre_zero(hba, HBA_BOHC, 1);
+    }
+    ecrire(hba, HBA_GHC, lire(hba, HBA_GHC) | GHC_AE);
+
+    uint32_t pi = lire(hba, HBA_PI);
+    port = 0;
+    for (int n = 0; n < 32 && !port; n++) {
+        if (!(pi & (1u << n))) continue;
+        volatile uint8_t *p = hba + 0x100 + n * 0x80;
+        if ((lire(p, P_SSTS) & 0xF) == 3 && lire(p, P_SIG) == 0x00000101) port = p;
+    }
+    if (!port) return -1;
+
+    arreter_port();
+    uint32_t page_liste = pmm_allouer(), page_table = pmm_allouer();
+    if (!page_liste || !page_table) return -1;
+    for (uint32_t i = 0; i < PAGES_TAMPON; i++) if (!(tampon_phys[i] = pmm_allouer())) return -1;
+    uint32_t *z = PHYS(page_liste), *t = PHYS(page_table);
+    for (int i = 0; i < 1024; i++) z[i] = t[i] = 0;
+    liste = PHYS(page_liste);                   /* 1 Ko de liste, puis les FIS a +0x400 */
+    table = PHYS(page_table);
+    liste[0].ctba = page_table;
+    liste[0].ctbau = 0;
+    ecrire(port, P_CLB, page_liste);
+    ecrire(port, P_CLBU, 0);
+    ecrire(port, P_FB, page_liste + 0x400);
+    ecrire(port, P_FBU, 0);
+    ecrire(port, P_SERR, 0xFFFFFFFFu);
+    ecrire(port, P_IS, 0xFFFFFFFFu);
+    ecrire(port, P_IE, 0);                      /* on attend la fin nous-memes */
+    ecrire(port, P_CMD, lire(port, P_CMD) | CMD_FRE);
+    if (attendre_zero(port, P_TFD, TFD_BSY | TFD_DRQ) < 0) return -1;
+    ecrire(port, P_CMD, lire(port, P_CMD) | CMD_ST);
+
+    if (commande(ATA_IDENTIFIER, 0, 1, 0) < 0) return -1;
+    const uint16_t *id = PHYS(tampon_phys[0]);
+    if (id[83] & (1 << 10)) secteurs = id[100] | ((uint32_t)id[101] << 16);   /* LBA48 */
+    else secteurs = id[60] | ((uint32_t)id[61] << 16);
+    if (id[103] || id[102]) secteurs = 0xFFFFFFFFu;                            /* plus de 2 To : on s'arrete la */
+    for (int i = 0; i < 20; i++) {
+        modele[i * 2] = (char)(id[27 + i] >> 8);
+        modele[i * 2 + 1] = (char)(id[27 + i] & 0xFF);
+    }
+    for (int i = 39; i >= 0 && modele[i] == ' '; i--) modele[i] = 0;
+    present = secteurs > 0;
+    return present ? 0 : -1;
+}
+
+uint32_t ahci_secteurs(void) { return secteurs; }
+const char *ahci_modele(void) { return modele; }
+
+int ahci_lire(uint32_t lba, uint32_t nombre, void *tampon) {
+    if (!present || lba + nombre > secteurs || lba + nombre < lba) return -1;
+    uint8_t *p = tampon;
+    int res = 0;
+    uint32_t f = irq_couper();                  /* une seule commande a la fois */
+    for (uint32_t fait = 0; fait < nombre && res == 0; ) {
+        uint32_t lot = nombre - fait > LOT_SECTEURS ? LOT_SECTEURS : nombre - fait;
+        res = commande(ATA_LIRE_DMA48, lba + fait, lot, 0);
+        for (uint32_t i = 0; res == 0 && i * TAILLE_PAGE < lot * 512; i++) {
+            uint32_t n = lot * 512 - i * TAILLE_PAGE;
+            copier(p + i * TAILLE_PAGE, PHYS(tampon_phys[i]), n > TAILLE_PAGE ? TAILLE_PAGE : n);
+        }
+        p += lot * 512;
+        fait += lot;
+    }
+    irq_restaurer(f);
+    return res;
+}
+
+int ahci_ecrire(uint32_t lba, uint32_t nombre, const void *tampon) {
+    if (!present || lba + nombre > secteurs || lba + nombre < lba) return -1;
+    const uint8_t *p = tampon;
+    int res = 0;
+    uint32_t f = irq_couper();
+    for (uint32_t fait = 0; fait < nombre && res == 0; ) {
+        uint32_t lot = nombre - fait > LOT_SECTEURS ? LOT_SECTEURS : nombre - fait;
+        for (uint32_t i = 0; i * TAILLE_PAGE < lot * 512; i++) {
+            uint32_t n = lot * 512 - i * TAILLE_PAGE;
+            copier(PHYS(tampon_phys[i]), p + i * TAILLE_PAGE, n > TAILLE_PAGE ? TAILLE_PAGE : n);
+        }
+        res = commande(ATA_ECRIRE_DMA48, lba + fait, lot, 1);
+        p += lot * 512;
+        fait += lot;
+    }
+    sale = 1;
+    irq_restaurer(f);
+    return res;
+}
+
+int ahci_vider(void) {
+    if (!present) return -1;
+    uint32_t f = irq_couper();
+    int res = 0;
+    if (sale) {
+        res = commande(ATA_VIDER48, 0, 0, 0);
+        if (res == 0) sale = 0;
+    }
+    irq_restaurer(f);
+    return res;
+}

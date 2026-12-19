@@ -14,6 +14,7 @@
 #include "processus.h"
 #include "terminal.h"
 #include "clavier.h"
+#include "pci.h"
 
 #define LIGNE_MAX 128
 
@@ -82,7 +83,7 @@ static void cmd_mem(void) {
 }
 
 static void cmd_disque(void) {
-    kprintf("  Disque  : %s, %u Mo\n", disque_modele(), disque_secteurs() / 2048);
+    kprintf("  Disque  : %s, %u Mo (%s)\n", disque_modele(), disque_secteurs() / 2048, disque_pilote());
     kprintf("  ext2    : blocs de %u octets, %u libres sur %u\n",
             fs_taille_bloc(), fs_blocs_libres(), fs_blocs_total());
 }
@@ -158,6 +159,7 @@ static void cmd_aide(void) {
           "  taches          taches en cours\n"
           "  mem             memoire utilisee\n"
           "  disque          informations du disque\n"
+          "  pci             les cartes de l'ordinateur (bus PCI)\n"
           "  effacer         effacer l'ecran\n"
           "  clavier [ca|fr|us]  voir ou changer la disposition du clavier\n"
           "  trace [non|manques|tout]  journal des appels systeme (strace maison)\n"
@@ -221,6 +223,7 @@ static void executer(char *ligne) {
     else if (egal(ligne, "taches"))     tache_lister();
     else if (egal(ligne, "mem"))        cmd_mem();
     else if (egal(ligne, "disque"))     cmd_disque();
+    else if (egal(ligne, "pci"))        pci_lister();
     else if (egal(ligne, "effacer"))    console_effacer();
     else if (egal(ligne, "clavier"))    cmd_clavier(arg);
     else if (egal(ligne, "trace"))      cmd_trace(arg);

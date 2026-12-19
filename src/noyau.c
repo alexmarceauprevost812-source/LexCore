@@ -18,8 +18,10 @@
 #include "clavier.h"
 #include "entree.h"
 #include "journal.h"
+#include "pci.h"
+#include "io.h"
 
-#define LEXCORE_VERSION "0.29"
+#define LEXCORE_VERSION "0.30"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -206,13 +208,53 @@ static void essais_ecriture(void) {
              "ext2 : tout l'espace est rendu (blocs et inodes)");
 }
 
+/* PCI : trouver les cartes. Le pont hote (06.00) et une carte de stockage (01.xx)
+ * existent toujours (on demarre depuis un disque) ; un 2e parcours trouve la meme chose. */
+static void essais_pci(void) {
+    int n = pci_init();
+    const struct pci_appareil *hote = pci_chercher(0x06, 0x00, -1);
+    int stockage = 0;
+    for (int i = 0; i < n; i++) if (pci_appareil(i)->classe == 0x01) stockage++;
+    kprintf("[ OK ] PCI : %d appareil(s), dont %d de stockage\n", n, stockage);
+    verifier(n > 0 && n < PCI_MAX && hote && pci_lire16(hote, 0) == hote->vendeur,
+             "PCI : le pont hote est trouve, et sa configuration se relit");
+    verifier(stockage > 0, "PCI : une carte de stockage est trouvee");
+    uint32_t avant = 0, apres = 0;
+    for (int i = 0; i < n; i++) avant += (uint32_t)pci_appareil(i)->vendeur * 31 + pci_appareil(i)->modele + i;
+    int n2 = pci_init();
+    for (int i = 0; i < n2; i++) apres += (uint32_t)pci_appareil(i)->vendeur * 31 + pci_appareil(i)->modele + i;
+    verifier(n2 == n && apres == avant, "PCI : un 2e parcours trouve exactement les memes appareils");
+}
+
+/* La ligne de commande du noyau (Multiboot, ou "-append" de QEMU) : des mots separes par
+ * des espaces. "disque=pio" : garder l'ancien pilote ; "essais=disque" : seulement les
+ * essais du disque (pour verifier vite le pilote de secours). */
+static char ligne_noyau[128];
+
+static int option(const char *mot) {
+    for (const char *p = ligne_noyau; *p; p++) {
+        if (p != ligne_noyau && p[-1] != ' ') continue;
+        uint32_t i = 0;
+        while (mot[i] && p[i] == mot[i]) i++;
+        if (!mot[i] && (p[i] == 0 || p[i] == ' ')) return 1;
+    }
+    return 0;
+}
+
+static uint32_t tsc_haut(void) {                  /* le compteur du processeur / 256 */
+    uint32_t bas, haut;
+    __asm__ volatile ("rdtsc" : "=a"(bas), "=d"(haut));
+    return haut << 24 | bas >> 8;
+}
+
 static int essais_disque(void) {
-    if (disque_init() < 0) {
-        console_couleur(JAUNE, NOIR); kputs("[ -- ] Aucun disque ATA : fichiers indisponibles\n");
-        console_couleur(GRIS_CLAIR, NOIR);
+    if (disque_init() < 0) {                   /* LexCore demarre toujours d'un disque : c'est une erreur */
+        verifier(0, "Disque : un disque repond (AHCI ou ATA) ; fichiers indisponibles");
         return -1;
     }
-    kprintf("[ OK ] Disque ATA : %s, %u Mo\n", disque_modele(), disque_secteurs() / 2048);
+    kprintf("[ OK ] Disque (%s) : %s, %u Mo\n", disque_pilote(), disque_modele(), disque_secteurs() / 2048);
+    if (pci_chercher(0x01, 0x06, 0x01) && !option("disque=pio"))
+        verifier(disque_pilote()[0] == 'A', "Disque : la carte AHCI est utilisee (DMA)");
 
     /* ecriture brute dans le dernier Mo, hors du systeme de fichiers */
     uint32_t lba = disque_secteurs() - 8;
@@ -222,6 +264,23 @@ static int essais_disque(void) {
     for (int i = 0; ok_rw && i < 512; i++) if (relu[i] != ecrit[i]) ok_rw = 0;
     kfree(ecrit); kfree(relu);
     verifier(ok_rw, "Disque : ecrire puis relire un secteur");
+
+    /* Le disque brut, sans ext2 : 4 Mo lus par paquets de 64 Ko (la vitesse du pilote seul).
+     * Le pilote coupe les interruptions : l'horloge perdrait des tops. On compte donc avec
+     * le compteur du processeur (TSC), etalonne sur 20 tops d'horloge (200 ms). */
+    uint32_t d0 = horloge_ticks();
+    while (horloge_ticks() == d0) __asm__ volatile ("hlt");
+    uint32_t c0 = tsc_haut(), d1 = horloge_ticks();
+    while (horloge_ticks() - d1 < 20) __asm__ volatile ("hlt");
+    uint32_t par_ms = (tsc_haut() - c0) / 200;                  /* en unites de 256 cycles */
+    uint8_t *paquet = kmalloc(64 * 1024);
+    uint32_t t0 = tsc_haut();
+    int ok_brut = paquet != 0;
+    for (uint32_t s = 0; ok_brut && s < 8192; s += 128) ok_brut = disque_lire(s, 128, paquet) == 0;
+    uint32_t ms = par_ms ? (tsc_haut() - t0) / par_ms : 0;
+    kfree(paquet);
+    verifier(ok_brut, "Disque : lire 4 Mo bruts par paquets de 64 Ko");
+    kprintf("       disque brut : %u Ko/s (%u ms pour 4 Mo)\n", ms ? 4096 * 1000 / ms : 4096 * 100, ms);
 
     struct fichier_info f_tmp;
     if (fs_monter() < 0) { verifier(0, "ext2 : monter le systeme de fichiers"); return -1; }
@@ -445,6 +504,13 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
         return;
     }
     ok("Demarrage Multiboot");
+    if (mbi->drapeaux & (1 << 2)) {            /* copiee avant que sa page soit reprise */
+        const char *c = PHYS(mbi->ligne_commande);
+        uint32_t i = 0;
+        for (; c[i] && i < sizeof ligne_noyau - 1; i++) ligne_noyau[i] = c[i];
+        ligne_noyau[i] = 0;
+        if (i) kprintf("       ligne de commande : %s\n", ligne_noyau);
+    }
 
     gdt_init();          ok("GDT (segments memoire)");
     idt_init();          ok("IDT (table des interruptions)");
@@ -470,7 +536,17 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
     tache_creer("horloge", tache_horloge, 0);
 
     tache_fpu_init();
-    if (essais_disque() == 0) { essais_programmes(); essais_linux(); }
+    essais_pci();
+    if (option("disque=pio")) disque_forcer_pio();
+    if (essais_disque() == 0) {
+        if (option("essais=disque")) {
+            verifier(lancer_et_attendre("/bin/vitesse") == 0, "Disque : 4 Mo ecrits, relus du disque et du cache, octet par octet");
+            disque_vider();
+            kprintf("\nEssais du disque finis (%d en echec).\n", echecs);
+            if (option("sortie=qemu")) outb(0xF4, echecs ? 1 : 0);   /* QEMU (isa-debug-exit) s'arrete la */
+        }
+        else { essais_programmes(); essais_linux(); }
+    }
     serie_activer_reception();
 
     if (echecs) {

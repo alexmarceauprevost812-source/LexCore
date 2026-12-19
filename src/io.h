@@ -25,3 +25,13 @@ static inline uint32_t irq_couper(void) {
 static inline void irq_restaurer(uint32_t f) {
     if (f & 0x200) __asm__ volatile ("sti" : : : "memory");
 }
+
+static inline void outl(uint16_t port, uint32_t val) {
+    __asm__ volatile ("outl %0, %1" : : "a"(val), "Nd"(port));
+}
+
+static inline uint32_t inl(uint16_t port) {
+    uint32_t v;
+    __asm__ volatile ("inl %1, %0" : "=a"(v) : "Nd"(port));
+    return v;
+}

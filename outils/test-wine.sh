@@ -24,7 +24,8 @@ QEMU_PID=0
 
 demarrer() {   # $1 = disque, $2 = fichier de sortie
     mkfifo "$TRAVAIL/clavier"
-    qemu-system-i386 -m 256 -kernel "$NOYAU" -drive file="$1",format=raw,if=ide,index=0 \
+    qemu-system-i386 -m 256 -kernel "$NOYAU" -drive file="$1",format=raw,if=none,id=disque \
+        -device ahci,id=ahci -device ide-hd,drive=disque,bus=ahci.0 \
         -display none -serial stdio < "$TRAVAIL/clavier" > "$2" 2>&1 &
     QEMU_PID=$!
     exec 3> "$TRAVAIL/clavier"

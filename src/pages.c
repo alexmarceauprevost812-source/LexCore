@@ -108,6 +108,19 @@ uint32_t pages_traduire_dans(uint32_t *rep_phys, uint32_t virt) {
 
 uint32_t pages_traduire(uint32_t virt) { return pages_traduire_dans(noyau_rep, virt); }
 
+#define PAGE_SANS_CACHE 0x18                   /* PWT + PCD */
+static uint32_t mmio_suivant = MMIO_DEBUT;
+
+volatile void *pages_mmio(uint32_t phys, uint32_t taille) {
+    uint32_t debut = phys & ~0xFFFu, fin = (phys + taille + 0xFFF) & ~0xFFFu;
+    if (fin <= debut || mmio_suivant + (fin - debut) > MMIO_FIN) return 0;
+    uint32_t virt = mmio_suivant;
+    for (uint32_t a = debut; a < fin; a += TAILLE_PAGE)
+        if (pages_associer(virt + (a - debut), a, PAGE_ECRITURE | PAGE_SANS_CACHE) < 0) return 0;
+    mmio_suivant += fin - debut;
+    return (volatile void *)(virt + (phys & 0xFFF));
+}
+
 /* Pages d'un programme associees ou promises (pour RLIMIT_AS) : on parcourt
  * seulement les tables qui existent sous 0xC0000000 */
 uint32_t pages_comptees(uint32_t *rep_phys) {
@@ -217,6 +230,8 @@ void pages_init(void) {
      * peut grandir sans mettre a jour tous les repertoires. */
     uint32_t *rep = acces((uint32_t)noyau_rep);
     for (uint32_t a = TAS_DEBUT; a < TAS_FIN; a += 0x400000)
+        rep[a >> 22] = page_vide() | PAGE_PRESENTE | PAGE_ECRITURE;
+    for (uint32_t a = MMIO_DEBUT; a < MMIO_FIN; a += 0x400000)   /* pareil pour les cartes */
         rep[a >> 22] = page_vide() | PAGE_PRESENTE | PAGE_ECRITURE;
 
     __asm__ volatile ("mov %0, %%cr3" : : "r"(noyau_rep) : "memory");   /* adieu le repertoire provisoire */

@@ -32,7 +32,8 @@ uint32_t pmm_limite(void);             /* fin de la RAM utilisable */
  *   0x00010000 - 0xBFFFFFFF  programme : propre a chaque processus
  *   0xC0000000 - 0xEFFFFFFF  carte directe de la RAM (physique + 0xC0000000) ;
  *                            le noyau y tourne, a 0xC0100000 (charge a 1 Mo)
- *   0xF0000000 - 0xF3FFFFFF  tas du noyau */
+ *   0xF0000000 - 0xF3FFFFFF  tas du noyau
+ *   0xF4000000 - 0xF7FFFFFF  registres des cartes (MMIO : AHCI...), sans cache */
 #define ESPACE_UTILISATEUR_DEBUT 0x00010000u    /* comme vm.mmap_min_addr de Linux */
 #define ESPACE_UTILISATEUR_FIN   0xC0000000u
 #define PDE_UTILISATEUR_DEBUT    0u
@@ -41,6 +42,8 @@ uint32_t pmm_limite(void);             /* fin de la RAM utilisable */
 #define RAM_MAX                  0x30000000u   /* 768 Mo utilises pour l'instant */
 #define TAS_DEBUT                0xF0000000u
 #define TAS_FIN                  0xF4000000u   /* 64 Mo de tas au plus */
+#define MMIO_DEBUT               0xF4000000u
+#define MMIO_FIN                 0xF8000000u
 
 /* Acceder a une adresse physique depuis le noyau (pagination active) */
 #define PHYS(adresse) ((void *)((uint32_t)(adresse) + CARTE_DIRECTE))
@@ -48,6 +51,10 @@ uint32_t pmm_limite(void);             /* fin de la RAM utilisable */
 void pages_init(void);
 int  pages_associer(uint32_t virt, uint32_t phys, uint32_t drapeaux);
 uint32_t pages_traduire(uint32_t virt); /* 0 si non associee */
+/* Les registres d'une carte (adresse physique, souvent au-dela de la RAM) : associes
+ * dans la zone MMIO, sans cache (le processeur ne doit pas garder de vieille valeur).
+ * Rend l'adresse virtuelle, ou 0 si la zone est pleine. */
+volatile void *pages_mmio(uint32_t phys, uint32_t taille);
 
 /* Espaces memoire des processus */
 uint32_t *pages_noyau(void);

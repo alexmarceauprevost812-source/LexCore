@@ -37,7 +37,33 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.29 (blindage : l'enclos 3e partie, /proc ne montre plus les autres)
+## État actuel : v0.30 (le disque des PC modernes : PCI et AHCI)
+
+**PCI : trouver les cartes de l'ordinateur.** `src/pci.c` parcourt le bus PCI (les ports 0xCF8/0xCFC, le « mécanisme 1 » de la norme) et note chaque carte : vendeur, modèle, classe (01 = stockage, 03 = écran, 06 = pont...) et ses adresses (BAR). La commande `pci` du shell les liste. Sous QEMU : 7 appareils, dont la carte AHCI. Essais : le pont hôte se trouve et sa configuration se relit, une carte de stockage existe, un 2e parcours trouve exactement la même chose.
+
+**AHCI : le disque SATA, en DMA.** `src/ahci.c`, écrit d'après la norme publique « Serial ATA AHCI 1.3.1 ». Au lieu que le processeur fasse passer chaque mot de 2 octets (PIO), le noyau prépare une commande (quoi lire, où le mettre) et **la carte copie elle-même** jusqu'à 64 Ko d'un coup en mémoire (DMA, « bus master »). Les registres de la carte, à une adresse physique haute (vers 0xFEB00000), sont associés dans une nouvelle zone du noyau, sans cache (0xF4000000). C'est le même pilote qui servira sur un vrai PC (étape 4b).
+
+- `make test` et `make test-wine` tournent maintenant sur un disque **AHCI** (tout passe, Wine compris).
+- **L'ancien pilote PIO reste en secours** : s'il n'y a pas de carte AHCI, ou avec `disque=pio` sur la ligne de commande du noyau. `make test-pio` (lancé à la fin de `make test`) le vérifie : disque en IDE, essais du disque, `/bin/vitesse`, e2fsck.
+- Nouveaux essais : un disque doit répondre (avant, un disque absent sautait les essais sans le dire) ; avec une carte AHCI, c'est bien elle qui sert.
+- Contre-épreuves : AHCI qui écrit sans copier les données, puis AHCI qui ne démarre pas : les essais tombent.
+
+**La vitesse, mesurée honnêtement** (QEMU sans accélération, compteur du processeur étalonné sur l'horloge) :
+
+| | Disque brut (64 Ko à la fois) | Par ext2 (`/bin/vitesse`) |
+|---|---|---|
+| AHCI, DMA | **91 Mo/s** | 6,4 Mo/s |
+| ATA, PIO | 1,9 Mo/s | ~6,5 Mo/s (faux, voir plus bas) |
+
+Le pilote AHCI est **presque 50 fois** plus rapide. Mais ext2 lit et écrit un bloc de 4 Ko à la fois : c'est maintenant lui le frein, et le prochain travail (lire plusieurs blocs d'un coup, lecture en avance).
+
+Limites honnêtes :
+- Le pilote attend la fin de chaque commande en regardant le registre (pas encore d'interruption du disque) ; il coupe les interruptions pendant ce temps, comme le pilote PIO.
+- Les données passent par 16 pages tampons (64 Ko) puis sont copiées : simple et sûr, une copie de plus.
+- Les mesures du PIO faites dans les programmes (`/bin/vitesse`) sont trop belles : le PIO coupe les interruptions longtemps et l'horloge perd des tops. La mesure du disque brut, faite par le noyau avec le compteur du processeur, est la bonne.
+- Un seul disque SATA, le premier trouvé ; adresses sur 32 bits (2 To au plus).
+
+### v0.29 : blindage, l'enclos 3e partie (/proc ne montre plus les autres)
 
 **Le trou :** dans l'enclos de Wine, `/proc` est en lecture (Wine y lit `/proc/self/exe`). Un `.exe` pouvait donc demander `readlink /proc/<pid>/exe` ou `/proc/<pid>/cwd` pour **n'importe quel** pid, et apprendre le programme et le dossier des processus de root et des autres.
 
@@ -386,7 +412,9 @@ code=130
 | `src/pages.c` | Pagination ; plan mémoire de Linux i386 (programmes en bas, noyau à 3 Go) | ✅ |
 | `src/tas.c` | Tas du noyau : `kmalloc` / `kfree` | ✅ |
 | `src/tache.c` | Tâches, ordonnanceur préemptif (tourniquet de 10 ms), sommeil, **threads** (TLS et masque de signaux par thread), `futex` | ✅ |
-| `src/disque.c` | Pilote de disque ATA (IDE), lecture et écriture | ✅ |
+| `src/disque.c` | Le disque : AHCI d'abord, sinon le pilote ATA (IDE) en PIO, gardé en secours | ✅ |
+| `src/ahci.c` | Pilote AHCI (SATA) : la carte copie elle-même (DMA) | ✅ |
+| `src/pci.c` | Le bus PCI : trouver les cartes (disque, écran, réseau) | ✅ |
 | `src/fichiers.c` | Système de fichiers ext2 en lecture et écriture (le format de Linux) : créer, écrire, tronquer, renommer, supprimer, dossiers ; cache de blocs | ✅ |
 | `src/descripteurs.c` | Descripteurs partagés entre processus : console, fichiers et **tubes** (`pipe`) | ✅ |
 | `src/signaux.c` | **Signaux POSIX** : `sigaction`, `kill`, masques, cadre de pile identique à Linux, `sigreturn`, `SA_RESTART` | ✅ |

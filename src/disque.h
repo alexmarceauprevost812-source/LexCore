@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* LexCore - pilote de disque ATA (IDE), mode PIO, adressage LBA28
- * Disque maitre du canal primaire. Secteurs de 512 octets. */
+/* LexCore - le disque. Secteurs de 512 octets.
+ *   AHCI (SATA, DMA : la carte copie elle-meme) s'il y a une carte AHCI (ahci.c) ;
+ *   sinon ATA (IDE) en PIO, adressage LBA28, maitre du canal primaire (le secours). */
 #pragma once
 #include <stdint.h>
 
@@ -12,3 +13,5 @@ const char *disque_modele(void);
 int      disque_lire(uint32_t lba, uint32_t nombre, void *tampon);
 int      disque_ecrire(uint32_t lba, uint32_t nombre, const void *tampon);
 int      disque_vider(void);                              /* sync : vider le cache du disque */
+void     disque_forcer_pio(void);                         /* avant disque_init : "disque=pio" */
+const char *disque_pilote(void);                          /* "AHCI, DMA" ou "ATA, PIO" */

@@ -1,7 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* LexCore - pilote ATA PIO (attente active, sans interruption disque) */
+/* LexCore - le disque : AHCI (DMA) s'il y a une carte AHCI, sinon l'ancien pilote
+ * ATA PIO (attente active, sans interruption disque), garde en secours. */
 #include "disque.h"
 #include "io.h"
+#include "ahci.h"
+
+static int avec_ahci, pio_force;
+void disque_forcer_pio(void) { pio_force = 1; }
+const char *disque_pilote(void) { return avec_ahci ? "AHCI, DMA" : "ATA, PIO"; }
 
 #define BASE      0x1F0
 #define CONTROLE  0x3F6
@@ -56,7 +62,15 @@ static void ecrire_mots(const uint16_t *src, int n) {
     __asm__ volatile ("rep outsw" : "+S"(src), "+c"(n) : "d"(R_DONNEES) : "memory");
 }
 
+static int pio_init(void);
+
 int disque_init(void) {
+    avec_ahci = 0;
+    if (!pio_force && ahci_init() == 0) { avec_ahci = 1; return 0; }
+    return pio_init();
+}
+
+static int pio_init(void) {
     outb(CONTROLE, 0x02);                      /* pas d'interruption : on attend activement */
     outb(R_UNITE, 0xA0);                       /* maitre */
     pause_400ns();
@@ -81,8 +95,8 @@ int disque_init(void) {
     return 0;
 }
 
-uint32_t disque_secteurs(void) { return secteurs; }
-const char *disque_modele(void) { return modele; }
+uint32_t disque_secteurs(void) { return avec_ahci ? ahci_secteurs() : secteurs; }
+const char *disque_modele(void) { return avec_ahci ? ahci_modele() : modele; }
 
 static int sale;                               /* des ecritures pas encore videes du cache du disque */
 
@@ -96,6 +110,7 @@ static void preparer(uint32_t lba, uint32_t nombre, uint8_t cmd) {   /* nombre :
 }
 
 int disque_lire(uint32_t lba, uint32_t nombre, void *tampon) {
+    if (avec_ahci) return ahci_lire(lba, nombre, tampon);
     if (!present || lba + nombre > secteurs) return -1;
     uint16_t *p = tampon;
     int res = 0;
@@ -116,6 +131,7 @@ int disque_lire(uint32_t lba, uint32_t nombre, void *tampon) {
 }
 
 int disque_ecrire(uint32_t lba, uint32_t nombre, const void *tampon) {
+    if (avec_ahci) return ahci_ecrire(lba, nombre, tampon);
     if (!present || lba + nombre > secteurs) return -1;
     const uint16_t *p = tampon;
     int res = 0;
@@ -140,6 +156,7 @@ int disque_ecrire(uint32_t lba, uint32_t nombre, const void *tampon) {
 /* Vider le cache du disque (FLUSH CACHE) : comme Linux, seulement pour sync/fsync
  * et toutes les quelques secondes, pas apres chaque secteur (tres lent). */
 int disque_vider(void) {
+    if (avec_ahci) return ahci_vider();
     if (!present) return -1;
     uint32_t f = irq_couper();
     int res = 0;
