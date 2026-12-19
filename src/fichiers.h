@@ -21,6 +21,7 @@ struct fichier_info {
 typedef void (*rappel_lister)(const char *nom, const struct fichier_info *info, void *contexte);
 
 int  fs_monter(void);                                    /* 0 si ext2 reconnu */
+void fs_cache_vider(void);         /* oublier les blocs en memoire (drop_caches) : rien n'est perdu, tout est deja ecrit */
 int  fs_liberer_orphelins(void);   /* au montage : libere les fichiers effaces restes ouverts ; rend leur nombre */
 int  fs_chercher(const char *chemin, struct fichier_info *info);        /* suit les liens */
 int  fs_chemin_reel(const char *chemin, char *reel, uint32_t taille);   /* liens suivis, "." et ".." enleves */

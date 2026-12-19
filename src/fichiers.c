@@ -94,6 +94,12 @@ static void cache_oublier(uint32_t bloc) {
     if (cache[i].bloc == bloc) cache[i].valide = 0;
 }
 
+void fs_cache_vider(void) {
+    uint32_t f = irq_couper();
+    for (uint32_t i = 0; i < CACHE_MAX; i++) cache[i].valide = 0;
+    irq_restaurer(f);
+}
+
 static int lire_bloc(uint32_t bloc, void *tampon) {
     if (cache_donnees) {
         uint32_t i = bloc % cache_blocs;

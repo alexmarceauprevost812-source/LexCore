@@ -18,6 +18,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
+#include <grp.h>
 
 #define SYS_ENCLOS 1000
 static const char LISTE[] = "w /tmp/enc-dedans\nr /tmp/enc-lu\nr /bin\nr /lib\nr /lib32\nr /dev\n";
@@ -170,6 +171,67 @@ static int copier(const char *de, const char *vers) {
     return n;
 }
 
+/* readlink /proc/<pid>/<quoi> : 1 si on le voit, 0 si ENOENT, -1 autre */
+static int voit(pid_t pid, const char *quoi) {
+    char c[64], t[256];
+    snprintf(c, sizeof c, "/proc/%d/%s", (int)pid, quoi);
+    ssize_t n = readlink(c, t, sizeof t);
+    return n > 0 ? 1 : (errno == ENOENT ? 0 : -1);
+}
+
+/* Un enfant qui prend son utilisateur et son enclos, le dit sur "pret" ('.' ou 'x'),
+ * puis attend la fin du tube "t" et s'en va */
+static pid_t attendre_tube(int t[2], int pret, int uid, const char *liste) {
+    pid_t p = fork();
+    if (p == 0) {
+        close(t[1]);
+        int ok = !(uid >= 0 && (setgroups(0, 0) || setgid(uid) || setuid(uid))) && !(liste && enclos(liste));
+        if (write(pret, ok ? "." : "x", 1) != 1 || !ok) _exit(90);
+        char c;
+        while (read(t[0], &c, 1) > 0) {}
+        _exit(0);
+    }
+    return p;
+}
+
+static int tous_prets(int pret, int n) {   /* 1 si les n enfants ont dit '.' */
+    int ok = 1;
+    for (int k = 0; k < n; k++) {
+        char c = 0;
+        if (read(pret, &c, 1) != 1 || c != '.') ok = 0;
+    }
+    return ok;
+}
+
+/* L'enclos 3e partie : dans un enclos qui permet /proc, on ne voit que soi-meme et
+ * les processus du meme utilisateur dans un enclos pareil ou plus petit. Code 0 si juste.
+ * Un enclos ne change jamais (pas d'enclos dans l'enclos) : les voisins prennent le
+ * leur AVANT que l'enfant entre dans le sien. */
+static const char LISTE_PROC[] = "r /proc\nr /bin\nr /lib\nr /lib32\n";
+static int proc_filtre(pid_t root) {
+    int t[2], pr[2];
+    if (pipe(t) || pipe(pr)) return 64;
+    pid_t cousin = attendre_tube(t, pr[1], 1000, 0);                       /* sans enclos : plus grand */
+    pid_t autre = attendre_tube(t, pr[1], 1000, "r /proc\nr /etc\n");     /* voit /etc : pas plus petit */
+    pid_t plus_petit = attendre_tube(t, pr[1], 1000, "r /proc\nr /bin\n");
+    if (!tous_prets(pr[0], 3)) return 65;
+    if (setgroups(0, 0) || setgid(1000) || setuid(1000) || enclos(LISTE_PROC)) return 66;
+    pid_t petit = attendre_tube(t, pr[1], -1, 0);                          /* meme enclos (Wine -> wineserver) */
+    if (!tous_prets(pr[0], 1)) return 67;
+    close(t[0]);
+    int code = 0;
+    char c[256];
+    if (!(readlink("/proc/self/exe", c, sizeof c) > 0 && voit(getpid(), "exe") == 1)) code |= 1;
+    if (voit(root, "exe") != 0 || voit(root, "cwd") != 0) code |= 2;   /* root, sans enclos */
+    if (voit(cousin, "exe") != 0 || voit(autre, "exe") != 0) code |= 4;
+    if (voit(petit, "exe") != 1 || voit(plus_petit, "exe") != 1) code |= 8;
+    if (!refuse(open("/proc/1/cmdline", O_RDONLY), ENOENT)) code |= 16;
+    if (open("/proc/meminfo", O_RDONLY) < 0) code |= 32;
+    close(t[1]);
+    while (wait(0) > 0) {}
+    return code;
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--apres-execve")) return apres_execve();
     printf("Enclos : une liste de dossiers permis\n");
@@ -226,6 +288,29 @@ int main(int argc, char **argv) {
     } else {
         printf("  [--] .exe au chemin trop long : Wine absent, essai saute\n");
     }
+
+    /* 3. /proc filtre (enclos 3e partie) */
+    fflush(stdout);
+    pid_t moi = getpid();
+    p = fork();
+    if (p == 0) _exit(proc_filtre(moi));
+    waitpid(p, &s, 0);
+    int r = WIFEXITED(s) ? WEXITSTATUS(s) : 99;
+    verifier(!(r & ~(1 | 8 | 32)) && r < 64,
+             "/proc dans l'enclos : root, et wine sans enclos ou dans un autre enclos, sont invisibles (ENOENT)");
+    verifier(!(r & 16), "/proc/1/cmdline dans l'enclos : ENOENT");
+    verifier(!(r & 1), "/proc/self/exe et /proc/<son pid>/exe marchent encore");
+    verifier(!(r & 8), "un processus du meme utilisateur dans un enclos pareil ou plus petit se voit (Wine voit wineserver)");
+    verifier(!(r & 32), "/proc/meminfo reste lisible dans l'enclos");
+    if (r) printf("       (code %d)\n", r);
+    int t[2], pr[2];
+    pipe(t); pipe(pr);
+    p = attendre_tube(t, pr[1], 1000, LISTE_PROC);
+    close(t[0]);
+    verifier(tous_prets(pr[0], 1) && voit(p, "exe") == 1 && voit(p, "cwd") == 1,
+             "root sans enclos voit tous les processus, comme avant (meme ceux de wine dans un enclos)");
+    close(t[1]); close(pr[0]); close(pr[1]);
+    waitpid(p, &s, 0);
 
     unlink("/tmp/enc-dedans/vers-secret"); unlink("/tmp/enc-dedans/relatif"); unlink("/tmp/enc-dedans/vers-racine");
     unlink("/tmp/enc-dehors/secret"); unlink("/tmp/enc-lu/lisible");

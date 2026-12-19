@@ -39,6 +39,11 @@ int enclos_wine(struct enclos *e, const char *exe);
 
 const struct enclos *enclos_courant(void);   /* celui de l'appelant (0 si aucun) */
 
+/* 1 si "petit" est un enclos qui ne laisse rien voir que "grand" ne laisse deja voir
+ * (avec les memes droits ou moins). Pas d'enclos (nb = 0) : "grand" contient tout,
+ * "petit" n'est contenu dans aucun enclos. Sert a /proc (voir appels.c, proc_visible). */
+int enclos_contient(const struct enclos *grand, const struct enclos *petit);
+
 /* Les descripteurs deja ouverts quand on entre dans un enclos (appel 1000) RESTENT
  * valides tant que le programme ne fait pas execve (comme Landlock). Au execve, les
  * fichiers que l'enclos ne laisse pas voir sont fermes (descripteurs_fermer_hors_enclos) ;

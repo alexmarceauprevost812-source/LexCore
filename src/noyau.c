@@ -19,7 +19,7 @@
 #include "entree.h"
 #include "journal.h"
 
-#define LEXCORE_VERSION "0.28"
+#define LEXCORE_VERSION "0.29"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -371,6 +371,8 @@ static void essais_linux(void) {
     verifier(lancer_et_attendre("/bin/limites") == 0, "Blindage : limites par processus (fichiers, memoire, tas, processeur)");
     verifier(lancer_et_attendre("/bin/utilisateurs") == 0, "Blindage : vrais utilisateurs (wine ne touche pas aux fichiers ni aux processus de root)");
     verifier(lancer_et_attendre("/bin/enclos") == 0, "Blindage : l'enclos (hors des dossiers permis, rien n'existe ; ni lien ni .. n'en sortent)");
+
+    verifier(lancer_et_attendre("/bin/vitesse") == 0, "Disque : 4 Mo ecrits, relus du disque et du cache, octet par octet");
 
     /* Le chaos : des milliers d'appels au hasard. Le journal se tait le temps de
      * l'essai (sinon des milliers de "appel inconnu" sur la console), puis toute la

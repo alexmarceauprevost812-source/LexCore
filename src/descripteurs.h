@@ -13,8 +13,8 @@ enum { OBJ_CONSOLE = 1, OBJ_FICHIER, OBJ_TUBE, OBJ_PERIPH, OBJ_PRISE, OBJ_VEILLE
 
 /* Peripheriques faits par le noyau : /dev/null, /dev/zero, /dev/urandom,
  * et les fichiers de /proc dont le texte est fabrique a la lecture */
-enum { PERIPH_NUL = 1, PERIPH_ZERO, PERIPH_HASARD, PERIPH_MEMINFO, PERIPH_STAT };
-#define PERIPH_EST_PROC(g) ((g) >= PERIPH_MEMINFO)
+enum { PERIPH_NUL = 1, PERIPH_ZERO, PERIPH_HASARD, PERIPH_MEMINFO, PERIPH_STAT, PERIPH_VIDER_CACHE };
+#define PERIPH_EST_PROC(g) ((g) >= PERIPH_MEMINFO && (g) <= PERIPH_STAT)   /* /proc en lecture seule */
 
 struct tube {
     uint8_t  donnees[TUBE_TAILLE];

@@ -37,7 +37,25 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.28 (blindage : l'essai chaos, et l'enclos 2e partie)
+## État actuel : v0.29 (blindage : l'enclos 3e partie, /proc ne montre plus les autres)
+
+**Le trou :** dans l'enclos de Wine, `/proc` est en lecture (Wine y lit `/proc/self/exe`). Un `.exe` pouvait donc demander `readlink /proc/<pid>/exe` ou `/proc/<pid>/cwd` pour **n'importe quel** pid, et apprendre le programme et le dossier des processus de root et des autres.
+
+**La correction, même idée que `hidepid=2` dans Linux :** un processus enfermé dans un enclos ne voit dans `/proc` que :
+- lui-même (`/proc/self`, `/proc/<son pid>`) ;
+- les processus **du même utilisateur** enfermés dans un enclos **identique ou plus petit** (Wine voit encore `wineserver` et ses propres enfants).
+
+Les autres pids n'existent pas : `ENOENT`. Sans enclos (root, le shell), rien ne change. « Plus petit » se vérifie entrée par entrée : tout ce que l'autre enclos laisse voir, le mien le laisse déjà voir, avec les mêmes droits ou moins (`enclos_contient`). Un processus du même utilisateur **sans** enclos est donc invisible : il voit plus que moi.
+
+Vérifié dans `/bin/enclos` : root, un processus de wine sans enclos et un autre dans un enclos **différent** (il voit `/etc`) sont invisibles depuis l'enclos ; `/proc/1/cmdline` donne `ENOENT` ; `/proc/self/exe` marche ; un enfant dans le même enclos, et un autre dans un enclos plus petit, se voient ; `/proc/meminfo` reste lisible ; root sans enclos voit tout, comme avant. Contre-épreuve faite (filtre coupé : l'essai tombe). Chaque voisin dit qu'il est prêt par un tube avant les essais : pas de course (une première version de l'essai en avait une, attrapée par la contre-épreuve). Le test Wine complet passe encore (bonjour.exe, `cmd /c set /a 6*7`).
+
+Ce que `/proc` montre d'autre, vérifié : LexCore n'a ni liste de `/proc`, ni `cmdline`, ni `environ` ; `/proc/meminfo` et `/proc/stat` ne parlent que du système entier (mémoire, temps processeur, nombre de processus), comme sous Linux.
+
+**Aussi dans cette version, pour préparer AHCI :** `/proc/sys/vm/drop_caches` (root, comme Linux : vider le cache des blocs) et `/bin/vitesse`, qui écrit 4 Mo, vide le cache, relit et vérifie chaque octet. Mesure de départ, pilote PIO sous QEMU sans accélération : environ 6,5 Mo/s en écriture et en lecture, 110 Mo/s depuis le cache.
+
+Limites honnêtes : `kill(pid, 0)` dit encore si un pid existe (`EPERM` au lieu de `ESRCH`), comme avec `hidepid` dans Linux, qui ne le cache pas non plus. Il ne donne ni le nom ni le programme. Le test Wine n'a pas d'essai à lui pour `/proc` : Wine ne peut pas lancer un programme Linux d'essai dans son enclos ; les essais sont dans `/bin/enclos`, avec le même genre d'enclos.
+
+### v0.28 : blindage, l'essai chaos et l'enclos 2e partie
 
 **L'essai chaos : des milliers d'appels système au hasard, et le noyau doit tenir.** `/bin/chaos` lance 60 lots de 100 appels (6 000 en tout) tirés au hasard parmi les 460 numéros de Linux, plus l'appel 1000 de l'enclos. Chaque lot tourne dans un enfant qui a tout perdu : utilisateur `wine`, enclos réduit à `/tmp/chaos`, 32 Mo de mémoire, 2 secondes de processeur, 64 fichiers. Les arguments sont piégés : pointeurs vers le noyau, adresses tout près de zéro, à cheval sur une page, chemins de 700 caractères, nombres géants, numéros de fichiers au hasard. `sigreturn` et `set_thread_area` sont dans le tirage (une pile ou une table piégée, en plein cœur du noyau).
 
@@ -54,7 +72,7 @@ Résultat : 6 000 appels au hasard, **aucune PANIQUE**. Environ la moitié des l
 2. **Un `.exe` au chemin trop long** (plus de 127 caractères) : refusé avec `ENAMETOOLONG`, au lieu d'être coupé en silence. Wine ne démarre jamais si son enclos ne se construit pas au complet.
 3. **`/dev` et `/proc`** (fabriqués par le noyau, pas sur le disque) passent maintenant par l'enclos : hors de la liste, ils n'existent pas. Exception voulue : écrire dans `/dev/null` (et lire `/dev/zero`, `/dev/urandom`) marche même si `/dev` est en lecture seule. Wine reçoit `/proc` en lecture : il y lit `/proc/self/exe` pour trouver ses bibliothèques.
 
-Limites honnêtes : le chaos de `make test` reste court (6 000 appels, sous QEMU sans accélération) ; il tire les numéros au hasard, sans connaître la forme de chaque appel (un « fuzzer » plus fin, comme syzkaller pour Linux, trouverait plus). `fork`, `clone`, `exit` et les attentes sans fin sont écartés du tirage. Dans l'enclos de Wine, `/proc` montre aussi les autres processus (leur nom et leur programme).
+Limites honnêtes : le chaos de `make test` reste court (6 000 appels, sous QEMU sans accélération) ; il tire les numéros au hasard, sans connaître la forme de chaque appel (un « fuzzer » plus fin, comme syzkaller pour Linux, trouverait plus). `fork`, `clone`, `exit` et les attentes sans fin sont écartés du tirage. (Dans l'enclos de Wine, `/proc` montrait encore le programme des autres processus : bouché en v0.29.)
 
 ### v0.27 : blindage, l'enclos (Wine ne voit plus tout le disque)
 

@@ -157,6 +157,12 @@ static int32_t sys_write(int fd, uint32_t tampon, uint32_t taille) {
         if (fd == 2) console_couleur(GRIS_CLAIR, NOIR);
         return (int32_t)taille;
     }
+    if (o->type == OBJ_PERIPH && o->peripherique == PERIPH_VIDER_CACHE) {   /* "1", "2" ou "3" */
+        char c = taille ? *(const char *)tampon : 0;
+        if (c < '1' || c > '3') return -EINVAL;
+        fs_cache_vider();
+        return (int32_t)taille;
+    }
     if (o->type == OBJ_PERIPH) return (int32_t)taille;        /* tout est jete */
     if (o->type == OBJ_COMPTEUR) {
         if (taille < 8) return -EINVAL;
@@ -285,6 +291,7 @@ static const struct { const char *chemin; int genre; uint32_t numero; } peripher
     { "/dev/urandom", PERIPH_HASARD, 0x0109 },
     { "/proc/meminfo", PERIPH_MEMINFO, 0 },     /* fichiers ordinaires de taille 0, comme sous Linux */
     { "/proc/stat",    PERIPH_STAT,    0 },
+    { "/proc/sys/vm/drop_caches", PERIPH_VIDER_CACHE, 0 },   /* echo 3 > ... : vider le cache (root) */
 };
 
 /* Les fichiers fabriques par le noyau (/dev/null, /proc/...) ne sont pas sur le disque :
@@ -382,6 +389,8 @@ static int32_t ouvrir(int dossier_fd, uint32_t chemin_u, int drapeaux, uint32_t 
     int genre = peripherique_de(chemin, 0);
     if (genre && virtuel_cache(chemin)) return -ENOENT;                       /* hors de l'enclos */
     if (genre && PERIPH_EST_PROC(genre) && (drapeaux & 3)) return -EACCES;   /* /proc : lecture seule */
+    if (genre == PERIPH_VIDER_CACHE && ((drapeaux & 3) != O_WRONLY || identite_courante()->euid != 0))
+        return -EACCES;                                                       /* comme Linux : 0200, root */
     if (genre) {
         struct objet *o = objet_nouveau(OBJ_PERIPH, drapeaux & ~(O_CREAT | O_EXCL | O_TRUNC | O_CLOEXEC));
         if (!o) return -ENOMEM;
@@ -783,6 +792,17 @@ static int proc_pid(const char *p, const char **reste) {
     return n;
 }
 
+/* /proc filtre (meme idee que hidepid=2 dans Linux) : un processus dans un enclos ne
+ * voit que lui-meme, et les processus du meme utilisateur enfermes dans un enclos
+ * identique ou plus petit (Wine voit wineserver et ses enfants, pas les autres).
+ * Les autres pids n'existent pas (ENOENT). Sans enclos (root, le shell), tout se voit. */
+static int proc_visible(const struct processus_info *cible) {
+    const struct processus_info *moi = tache_processus();
+    if (!moi->enclos.nb || cible == moi) return 1;
+    if (cible->id.uid != moi->id.uid || cible->id.euid != moi->id.euid) return 0;
+    return enclos_contient(&moi->enclos, &cible->enclos);
+}
+
 static int32_t sys_readlink(int dossier_fd, uint32_t chemin_u, uint32_t tampon, uint32_t taille) {
     char chemin[256];
     int e = chemin_utilisateur(dossier_fd, chemin_u, chemin);
@@ -798,7 +818,7 @@ static int32_t sys_readlink(int dossier_fd, uint32_t chemin_u, uint32_t tampon, 
         const char *reste;
         int pid = proc_pid(c + 6, &reste);
         struct processus_info *p = pid > 0 ? tache_processus_de((uint32_t)pid) : 0;
-        if (!p) return -ENOENT;
+        if (!p || !proc_visible(p)) return -ENOENT;              /* les autres : invisibles */
         if (!reste[0] || (reste[0] == '/' && !reste[1])) {
             if (c[6] != 's') return -EINVAL;                    /* /proc/<pid> : un dossier */
             int n = 0, v = pid, chiffres[10];

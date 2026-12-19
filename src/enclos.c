@@ -28,6 +28,16 @@ int enclos_juger(const struct enclos *e, const char *reel) {
     return vu;
 }
 
+int enclos_contient(const struct enclos *grand, const struct enclos *petit) {
+    if (!grand->nb) return 1;
+    if (!petit->nb) return 0;
+    for (uint32_t k = 0; k < petit->nb && k < ENCLOS_MAX; k++) {
+        int voulu = petit->e[k].ecrire ? ENCLOS_ECRITURE : ENCLOS_LECTURE;
+        if (enclos_juger(grand, petit->e[k].chemin) < voulu) return 0;
+    }
+    return 1;
+}
+
 /* Un chemin d'entree : absolu, pas de "//", ni "." ni "..", pas de / final */
 static int bien_forme(const char *c) {
     if (c[0] != '/' || !c[1]) return 0;
