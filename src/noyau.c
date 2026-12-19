@@ -21,7 +21,7 @@
 #include "pci.h"
 #include "io.h"
 
-#define LEXCORE_VERSION "0.31"
+#define LEXCORE_VERSION "0.32"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -226,6 +226,27 @@ static void essais_pci(void) {
     verifier(n2 == n && apres == avant, "PCI : un 2e parcours trouve exactement les memes appareils");
 }
 
+/* L'horloge ne perd plus de tics quand les interruptions sont coupees longtemps
+ * (le disque, les appels systeme). Temoin independant : l'horloge CMOS, qui change
+ * de seconde toute seule. On coupe les interruptions pendant 2 secondes CMOS. */
+static void essais_horloge(void) {
+    if (!horloge_tsc_par_tic()) return;
+    uint8_t s = temps_cmos_seconde();
+    while (temps_cmos_seconde() == s) { }      /* juste apres un changement de seconde */
+    uint32_t t0 = horloge_ticks();
+    uint32_t f = irq_couper();
+    for (int k = 0; k < 2; k++) {
+        s = temps_cmos_seconde();
+        while (temps_cmos_seconde() == s) { }
+    }
+    irq_restaurer(f);
+    while (horloge_ticks() == t0) __asm__ volatile ("hlt");   /* l'interruption en attente rattrape */
+    uint32_t ecart = horloge_ticks() - t0;
+    verifier(ecart >= 190 && ecart <= 215,
+             "Horloge : 2 s interruptions coupees (temoin : l'horloge CMOS), aucun tic perdu");
+    kprintf("       %u tics comptes pour 2 secondes (200 attendus)\n", ecart);
+}
+
 /* La ligne de commande du noyau (Multiboot, ou "-append" de QEMU) : des mots separes par
  * des espaces. "disque=pio" : garder l'ancien pilote ; "essais=disque" : seulement les
  * essais du disque (pour verifier vite le pilote de secours). */
@@ -332,13 +353,8 @@ static int essais_disque(void) {
     verifier(ok_rw, "Disque : ecrire puis relire un secteur");
 
     /* Le disque brut, sans ext2 : 4 Mo lus par paquets de 64 Ko (la vitesse du pilote seul).
-     * Le pilote coupe les interruptions : l'horloge perdrait des tops. On compte donc avec
-     * le compteur du processeur (TSC), etalonne sur 20 tops d'horloge (200 ms). */
-    uint32_t d0 = horloge_ticks();
-    while (horloge_ticks() == d0) __asm__ volatile ("hlt");
-    uint32_t c0 = tsc_haut(), d1 = horloge_ticks();
-    while (horloge_ticks() - d1 < 20) __asm__ volatile ("hlt");
-    uint32_t par_ms = (tsc_haut() - c0) / 200;                  /* en unites de 256 cycles */
+     * Compte avec le compteur du processeur (TSC), etalonne au demarrage. */
+    uint32_t par_ms = horloge_tsc_par_tic() / 2560;               /* en unites de 256 cycles */
     tsc_par_ms = par_ms;
     uint8_t *paquet = kmalloc(64 * 1024);
     uint32_t t0 = tsc_haut();
@@ -595,9 +611,14 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
     clavier_init();      ok("Clavier");
     __asm__ volatile ("sti");
 
-    uint32_t depart = horloge_ticks();
-    while (horloge_ticks() - depart < 50) __asm__ volatile ("hlt");
-    ok("Interruptions actives (horloge verifiee)");
+    if (horloge_etalonner())
+        kprintf("[ OK ] Interruptions actives ; horloge etalonnee (%u Mhz)\n", horloge_tsc_par_tic() / 10000);
+    else {                                     /* pas de TSC : l'ancienne verification, 50 tics */
+        uint32_t depart = horloge_ticks();
+        while (horloge_ticks() - depart < 50) __asm__ volatile ("hlt");
+        ok("Interruptions actives (pas de compteur TSC : un tic par interruption)");
+    }
+    essais_horloge();
 
     tache_init();        ok("Multitache (ordonnanceur tourniquet, 10 ms)");
     essais_multitache();

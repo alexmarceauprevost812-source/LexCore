@@ -13,6 +13,11 @@ static uint8_t cmos(uint8_t registre) {
     return inb(0x71);
 }
 
+uint8_t temps_cmos_seconde(void) {
+    while (cmos(0x0A) & 0x80) { }              /* mise a jour en cours : attendre */
+    return cmos(0x00);
+}
+
 static uint32_t jours_depuis_1970(uint32_t an, uint32_t mois, uint32_t jour) {
     static const uint16_t avant_mois[12] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
     uint32_t jours = (an - 1970) * 365;

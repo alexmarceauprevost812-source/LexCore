@@ -222,9 +222,63 @@ static volatile uint32_t ticks;
 
 static uint32_t diviseur_pit;
 
+/* Le compteur du processeur (TSC) avance toujours, meme interruptions coupees.
+ * Une fois etalonne, chaque interruption compte autant de tics que le temps
+ * vraiment ecoule : si le noyau a garde les interruptions coupees 1 seconde
+ * (le disque), les 100 tics sont rattrapes d'un coup, au lieu d'un seul. */
+static uint32_t tsc_par_tic;
+static uint64_t tsc_dernier;                   /* le TSC au dernier tic compte */
+
+uint64_t horloge_tsc(void) {
+    uint32_t bas, haut;
+    __asm__ volatile ("rdtsc" : "=a"(bas), "=d"(haut));
+    return (uint64_t)haut << 32 | bas;
+}
+
+uint32_t horloge_tsc_par_tic(void) { return tsc_par_tic; }
+
+#define RATTRAPAGE_MAX 100000u                 /* 1000 secondes : au-dela, le TSC a fait n'importe quoi */
+
 static void horloge_tic(struct registres *r) {
-    ticks++;
-    tache_tic(r);                              /* alarm, setitimer */
+    if (!tsc_par_tic) {
+        ticks++;
+        tache_tic(r);                          /* alarm, setitimer */
+        return;
+    }
+    uint64_t maintenant = horloge_tsc();
+    uint32_t n = 0;
+    while (maintenant - tsc_dernier >= tsc_par_tic && n < RATTRAPAGE_MAX) { tsc_dernier += tsc_par_tic; n++; }
+    if (n == RATTRAPAGE_MAX) tsc_dernier = maintenant;
+    for (uint32_t i = 0; i < n; i++) {         /* un tic a la fois : temps processeur, minuteries */
+        ticks++;
+        tache_tic(r);
+    }
+}
+
+int horloge_etalonner(void) {
+    uint32_t a, b, c, d;
+    __asm__ volatile ("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1));
+    if (!(d & (1u << 4))) return 0;            /* pas de TSC : on garde un tic par interruption */
+    uint32_t t0 = ticks;
+    while (ticks == t0) __asm__ volatile ("hlt");          /* juste apres un tic */
+    uint64_t debut = horloge_tsc();
+    uint32_t t1 = ticks;
+    while (ticks - t1 < 50) __asm__ volatile ("hlt");
+    uint64_t fin = horloge_tsc();
+    uint64_t ecart = fin - debut;
+    uint32_t par_tic;
+    uint64_t q = 0, reste = 0;                 /* ecart / 50, division posee (pas de division 64 bits) */
+    for (int i = 63; i >= 0; i--) {
+        reste = (reste << 1) | ((ecart >> i) & 1);
+        if (reste >= 50) { reste -= 50; q |= 1ull << i; }
+    }
+    if (q == 0 || q > 0xFFFFFFFFu) return 0;
+    par_tic = (uint32_t)q;
+    uint32_t f = irq_couper();
+    tsc_dernier = horloge_tsc();               /* on repart de maintenant */
+    tsc_par_tic = par_tic;
+    irq_restaurer(f);
+    return 1;
 }
 
 void horloge_init(uint32_t frequence) {
@@ -244,6 +298,21 @@ uint32_t horloge_ticks(void) { return ticks; }
 void horloge_precise(uint32_t *tic, uint32_t *ns) {
     static uint32_t dernier_tic, dernier_ns;
     uint32_t f = irq_couper();
+    if (tsc_par_tic) {                         /* le TSC : juste meme si des tics attendent d'etre comptes */
+        uint64_t ecart = horloge_tsc() - tsc_dernier;
+        uint32_t t = ticks;
+        while (ecart >= tsc_par_tic) { ecart -= tsc_par_tic; t++; }
+        uint32_t par_us = tsc_par_tic / 10000 ? tsc_par_tic / 10000 : 1;   /* un tic = 10 000 us */
+        uint32_t e = (uint32_t)ecart;
+        uint32_t n = (e / par_us) * 1000 + (e % par_us) * 1000 / par_us;
+        if (n > 9999999) n = 9999999;
+        if (t < dernier_tic || (t == dernier_tic && n < dernier_ns)) { t = dernier_tic; n = dernier_ns; }
+        dernier_tic = t; dernier_ns = n;
+        irq_restaurer(f);
+        *tic = t;
+        *ns = n;
+        return;
+    }
     outb(0x43, 0x00);                          /* figer le compteur 0 */
     uint32_t bas = inb(0x40), haut = inb(0x40);
     uint32_t t = ticks;

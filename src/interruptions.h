@@ -31,5 +31,11 @@ void irq_installer(int irq, gestionnaire_irq g);
 void horloge_init(uint32_t frequence);
 uint32_t horloge_ticks(void);
 void     horloge_precise(uint32_t *tic, uint32_t *ns);   /* tic + nanosecondes dedans */
+/* Etalonne le compteur du processeur (TSC) sur le minuteur : interruptions actives,
+ * 50 tics (500 ms). Ensuite, aucun tic n'est plus perdu quand les interruptions sont
+ * coupees longtemps : chaque interruption rattrape ceux qui manquent. 0 si pas de TSC. */
+int      horloge_etalonner(void);
+uint32_t horloge_tsc_par_tic(void);                      /* cycles par tic (0 : pas etalonne) */
+uint64_t horloge_tsc(void);
 
 void clavier_init(void);

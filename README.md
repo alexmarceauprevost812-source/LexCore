@@ -37,7 +37,22 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.31 (ext2 accéléré : 13 fois plus vite sur AHCI)
+## État actuel : v0.32 (l'horloge ne perd plus de temps)
+
+**Le défaut :** l'horloge comptait un tic par interruption du minuteur (100 par seconde). Quand le noyau gardait les interruptions coupées longtemps (un gros appel système, le disque), les tics de ce temps-là étaient perdus : un seul était compté à la fin. L'heure des programmes prenait du retard, et leurs mesures de vitesse mentaient (voir v0.31).
+
+**La correction :** au démarrage, le noyau étalonne le compteur du processeur (TSC) sur 50 tics du minuteur. Le TSC avance toujours, même interruptions coupées. À chaque interruption, le noyau compte autant de tics que le temps vraiment écoulé : si 1 seconde a passé, les 100 tics sont rattrapés d'un coup, un à la fois, pour que le temps processeur, `alarm` et `setitimer` voient chacun passer. L'heure fine (`clock_gettime`) se lit aussi dans le TSC, jamais en arrière. Sans TSC (très vieux processeurs), l'ancienne façon reste.
+
+**L'essai, avec un témoin indépendant :** l'horloge CMOS du PC change de seconde toute seule. Le noyau coupe les interruptions pendant 2 secondes CMOS, puis compte les tics : 202 sur 200 attendus (l'essai accepte 190 à 215). Contre-épreuve : avec un seul tic par interruption (l'ancienne façon), il en compte 1, et l'essai tombe.
+
+**`/bin/vitesse` retrouve ses vitesses**, et elles concordent maintenant avec la mesure du noyau. Sur AHCI : environ 4 300 Ko/s en écriture avec fsync et 40 000 Ko/s en lecture du disque, contre environ 4 650 et 44 000 Ko/s mesurés par le noyau. Avec l'ancienne horloge, le même programme affichait 5 979 Ko/s en écriture : trop haut.
+
+Limites honnêtes :
+- Le TSC est étalonné une fois au démarrage, sur 500 ms : précis à environ 1 %. Un processeur qui change de fréquence en marche (vrais PC sans « TSC invariant ») ferait dériver l'horloge ; QEMU n'a pas ce problème. À revoir pour le vrai PC (étape 4b).
+- L'heure réelle vient toujours de l'horloge CMOS lue une fois au démarrage : pas de réseau, donc pas de mise à l'heure.
+- Un seul processeur.
+
+### v0.31 : ext2 accéléré (13 fois plus vite sur AHCI)
 
 Avec AHCI, une commande au disque coûte presque le même temps qu'elle porte 4 Ko ou 64 Ko. ext2 en envoyait beaucoup trop, et des petites :
 - **en lecture**, un bloc de 4 Ko par commande ;
@@ -68,7 +83,7 @@ Nouveaux essais : le fichier de 6 Mo touche les blocs directs, les tables simple
 **Une erreur corrigée : les vitesses de `/bin/vitesse` étaient fausses** (v0.29 et v0.30 : « environ 6,5 Mo/s »). L'horloge de LexCore perd des tops pendant que le noyau travaille les interruptions coupées (lire le disque, par exemple), donc un programme croit que le temps passe moins vite qu'en vrai. Le vrai ext2 d'avant écrivait à 364 Ko/s, pas à 6 Mo/s. `/bin/vitesse` ne montre plus de vitesse : il vérifie seulement les données. La mesure fiable est celle du noyau, au démarrage.
 
 Limites honnêtes :
-- **L'horloge perd des tops** quand les interruptions sont coupées longtemps (voir plus haut) : l'heure des programmes prend du retard pendant les gros travaux de disque. À réparer (compter avec le compteur du processeur).
+- **L'horloge perdait des tops** quand les interruptions étaient coupées longtemps (voir plus haut) : réparé en v0.32.
 - Les écritures restent « write-through » : chaque opération écrit ses données tout de suite (pas de cache d'écriture différée comme Linux). Plus sûr à une coupure de courant, mais plus lent.
 - Si une écriture groupée échoue (erreur du disque), les blocs déjà pris restent au fichier avec leur ancien contenu, au-delà de sa taille.
 
