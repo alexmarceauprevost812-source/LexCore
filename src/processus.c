@@ -181,8 +181,13 @@ void processus_entrer_monde_windows(struct processus_info *p, const struct charg
     id->uid = id->euid = id->suid = WINE_UID;
     id->gid = id->egid = id->sgid = WINE_GID;
     id->nb_groupes = 0;
-    /* Un enclos deja la (pose par un parent) reste tel quel : il ne s'elargit jamais */
-    if (!p->enclos.nb) enclos_wine(&p->enclos, c->exe_windows);
+    /* Un enclos deja la (pose par un parent) reste tel quel : il ne s'elargit jamais.
+     * Verifie avant le chargement (par_wine) ; si malgre tout il ne se construit pas,
+     * un enclos qui ne montre rien, plutot qu'un Wine sans enclos. */
+    if (!p->enclos.nb && enclos_wine(&p->enclos, c->exe_windows) < 0) {
+        p->enclos.nb = 0;
+        enclos_ajouter(&p->enclos, "/enclos-vide", 0);
+    }
 }
 
 static int par_wine(const char *chemin, char *const argv[], char *const envp[], struct chargement *res) {
@@ -213,10 +218,23 @@ static int par_wine(const char *chemin, char *const argv[], char *const envp[], 
     /* Le vrai chemin du .exe (liens suivis) : la seule chose de son dossier que Wine verra */
     char reel[512];
     if (vers_wine && fs_chemin_reel(chemin, reel, sizeof reel) < 0) return -1;
+    if (vers_wine) {
+        /* Le chemin entier du .exe doit tenir dans une entree de l'enclos : sinon on refuse,
+         * plutot que de le couper (Wine ne trouverait pas son .exe) */
+        uint32_t lg = 0;
+        while (reel[lg]) lg++;
+        if (lg > ENCLOS_CHEMIN - 1) return -10;
+        /* et jamais de Wine si son enclos ne se construit pas au complet */
+        struct enclos *essai = kmalloc(sizeof *essai);
+        if (!essai) return -4;
+        int ok = enclos_wine(essai, reel) == 0;
+        kfree(essai);
+        if (!ok) return -10;
+    }
     int r = processus_charger(WINE_LANCEUR, nouveaux, vers_wine ? env : envp, res);
     if (r == 0 && vers_wine) {                 /* l'identite change seulement si le chargement reussit */
         uint32_t i = 0;
-        for (; reel[i] && i < ENCLOS_CHEMIN - 1; i++) res->exe_windows[i] = reel[i];
+        for (; reel[i]; i++) res->exe_windows[i] = reel[i];   /* tient : verifie plus haut */
         res->exe_windows[i] = 0;
         res->vers_wine = 1;
     }
@@ -441,6 +459,7 @@ const char *processus_erreur(int code) {
     case -7: return "programme trop gros (64 Mo au plus)";
     case -8: return "c'est un dossier";
     case -9: return "permission refusee (il faut le droit d'execution, x)";
+    case -10: return "chemin du .exe trop long pour l'enclos de Wine (127 caracteres au plus)";
     default: return "erreur inconnue";
     }
 }

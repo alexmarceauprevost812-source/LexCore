@@ -164,7 +164,7 @@ test: all
 	   "cd /essais && ls -l && cat /etc/hostname" \
 	   "vi vi.txt" PAUSE=1 "iBonjour depuis vi sur LexCore" "\033" ":wq" PAUSE=1 "cat vi.txt && rm vi.txt" \
 	   "ls /bin | wc -l" "exit" "taches" "mem" | \
-	   timeout 140 $(QEMU) -display none -serial stdio || true
+	   timeout 200 $(QEMU) -display none -serial stdio || true
 	@echo "==> Verification du disque par e2fsck (l'outil officiel de Linux)"
 	e2fsck -fn $(DISQUE)
 

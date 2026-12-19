@@ -74,11 +74,14 @@ int enclos_lire_liste(struct enclos *e, const char *texte, uint32_t longueur) {
     return e->nb ? 0 : -22;                    /* une liste vide ne veut rien dire */
 }
 
-int enclos_wine(struct enclos *e, const char *exe) {
-    static const char *const lecture[] = { "/opt/wine", "/lib", "/lib32", "/etc", "/dev", "/sys" };
+int enclos_wine(struct enclos *e, const char *exe) {   /* 0, ou < 0 si incomplet */
+    /* /proc : Wine y lit /proc/self/exe pour trouver ses bibliotheques */
+    static const char *const lecture[] = { "/opt/wine", "/lib", "/lib32", "/etc", "/dev", "/sys", "/proc" };
     static const char *const ecriture[] = { "/home/wine", "/tmp", "/dev/shm" };
+    int r = 0;
     e->nb = 0;
-    for (uint32_t k = 0; k < sizeof lecture / sizeof *lecture; k++) enclos_ajouter(e, lecture[k], 0);
-    for (uint32_t k = 0; k < sizeof ecriture / sizeof *ecriture; k++) enclos_ajouter(e, ecriture[k], 1);
-    return enclos_ajouter(e, exe, 0);          /* le .exe lui-meme, en lecture (pas tout son dossier) */
+    for (uint32_t k = 0; k < sizeof lecture / sizeof *lecture; k++) r |= enclos_ajouter(e, lecture[k], 0);
+    for (uint32_t k = 0; k < sizeof ecriture / sizeof *ecriture; k++) r |= enclos_ajouter(e, ecriture[k], 1);
+    r |= enclos_ajouter(e, exe, 0);            /* le .exe lui-meme, en lecture (pas tout son dossier) */
+    return r ? -22 : 0;
 }

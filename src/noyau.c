@@ -17,8 +17,9 @@
 #include "signaux.h"
 #include "clavier.h"
 #include "entree.h"
+#include "journal.h"
 
-#define LEXCORE_VERSION "0.27"
+#define LEXCORE_VERSION "0.28"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -370,6 +371,21 @@ static void essais_linux(void) {
     verifier(lancer_et_attendre("/bin/limites") == 0, "Blindage : limites par processus (fichiers, memoire, tas, processeur)");
     verifier(lancer_et_attendre("/bin/utilisateurs") == 0, "Blindage : vrais utilisateurs (wine ne touche pas aux fichiers ni aux processus de root)");
     verifier(lancer_et_attendre("/bin/enclos") == 0, "Blindage : l'enclos (hors des dossiers permis, rien n'existe ; ni lien ni .. n'en sortent)");
+
+    /* Le chaos : des milliers d'appels au hasard. Le journal se tait le temps de
+     * l'essai (sinon des milliers de "appel inconnu" sur la console), puis toute la
+     * memoire doit etre revenue, a la page et a l'octet pres. */
+    tache_dormir(30);
+    uint32_t pages_chaos = pmm_pages_libres();
+    size_t tas_chaos = tas_utilise();
+    int niveau = journal_niveau;
+    journal_niveau = JOURNAL_NON;
+    int chaos = lancer_et_attendre("/bin/chaos");
+    journal_niveau = niveau;
+    tache_dormir(30);
+    verifier(chaos == 0, "Blindage : le chaos (des milliers d'appels au hasard), le noyau tient");
+    verifier(pmm_pages_libres() == pages_chaos && tas_utilise() == tas_chaos,
+             "Blindage : apres le chaos, toute la memoire est rendue");
     verifier(lancer_et_attendre("/bin/attente") == 0, "Linux : poll, select, epoll (EPOLLET), eventfd");
     verifier(lancer_et_attendre("/bin/prises") == 0, "Linux : sockets Unix (connect/accept, SCM_RIGHTS)");
     verifier(lancer_et_attendre("/bin/partage") == 0, "Linux : memoire partagee (MAP_SHARED, fork, fichier, msync)");

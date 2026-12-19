@@ -287,6 +287,16 @@ static const struct { const char *chemin; int genre; uint32_t numero; } peripher
     { "/proc/stat",    PERIPH_STAT,    0 },
 };
 
+/* Les fichiers fabriques par le noyau (/dev/null, /proc/...) ne sont pas sur le disque :
+ * l'enclos les juge sur leur chemin (il n'y a pas de lien a suivre). Hors de l'enclos,
+ * ils n'existent pas. Exception voulue : un peripherique caractere (/dev/null, /dev/zero,
+ * /dev/random, /dev/urandom) visible s'ecrit meme si /dev est en lecture seule dans
+ * l'enclos : ecrire dans /dev/null ne touche aucun fichier. /proc reste en lecture seule. */
+static int virtuel_cache(const char *chemin) {
+    const struct enclos *e = enclos_courant();
+    return e && enclos_juger(e, chemin) == ENCLOS_INVISIBLE;
+}
+
 static int peripherique_de(const char *chemin, uint32_t *numero) {
     for (uint32_t i = 0; i < sizeof peripheriques / sizeof peripheriques[0]; i++) {
         const char *a = chemin, *b = peripheriques[i].chemin;
@@ -370,6 +380,7 @@ static int32_t ouvrir(int dossier_fd, uint32_t chemin_u, int drapeaux, uint32_t 
     if (e < 0) return e;
 
     int genre = peripherique_de(chemin, 0);
+    if (genre && virtuel_cache(chemin)) return -ENOENT;                       /* hors de l'enclos */
     if (genre && PERIPH_EST_PROC(genre) && (drapeaux & 3)) return -EACCES;   /* /proc : lecture seule */
     if (genre) {
         struct objet *o = objet_nouveau(OBJ_PERIPH, drapeaux & ~(O_CREAT | O_EXCL | O_TRUNC | O_CLOEXEC));
@@ -564,7 +575,7 @@ static int32_t sys_statfs(uint32_t chemin_u, uint32_t tampon, int en_64, uint32_
     int e = chemin_utilisateur(AT_FDCWD, chemin_u, chemin);
     if (e < 0) return e;
     struct fichier_info f;
-    if (fs_chercher(chemin, &f) < 0 && !peripherique_de(chemin, 0)) return -ENOENT;
+    if (fs_chercher(chemin, &f) < 0 && (!peripherique_de(chemin, 0) || virtuel_cache(chemin))) return -ENOENT;
     return remplir_statfs(tampon, en_64, taille);
 }
 
@@ -782,6 +793,7 @@ static int32_t sys_readlink(int dossier_fd, uint32_t chemin_u, uint32_t tampon, 
     cible[0] = 0;
     const char *c = chemin;
     if (c[0] == '/' && c[1] == 'p' && c[2] == 'r' && c[3] == 'o' && c[4] == 'c' && (c[5] == '/' || !c[5])) {
+        if (virtuel_cache(c)) return -ENOENT;                    /* /proc hors de l'enclos */
         if (!c[5] || !c[6]) return -EINVAL;                      /* /proc : un dossier */
         const char *reste;
         int pid = proc_pid(c + 6, &reste);
@@ -957,7 +969,11 @@ static int32_t sys_stat64(int dossier_fd, uint32_t chemin_u, uint32_t tampon, in
     if (!memoire_ok(tampon, 96)) return -EFAULT;
     struct fichier_info f;
     uint32_t numero;
-    if (peripherique_de(chemin, &numero)) { remplir_stat(tampon, OBJ_PERIPH, &f, numero); return 0; }
+    if (peripherique_de(chemin, &numero)) {
+        if (virtuel_cache(chemin)) return -ENOENT;
+        remplir_stat(tampon, OBJ_PERIPH, &f, numero);
+        return 0;
+    }
     if ((drapeaux & AT_SYMLINK_NOFOLLOW) ? fs_chercher_lien(chemin, &f) < 0 : fs_chercher(chemin, &f) < 0) return -ENOENT;
     remplir_stat(tampon, OBJ_FICHIER, &f, 0);
     return 0;
@@ -977,7 +993,7 @@ static int32_t sys_utimensat(int dossier_fd, uint32_t chemin_u, uint32_t temps, 
         char chemin[256];
         int e = chemin_utilisateur(dossier_fd, chemin_u, chemin);
         if (e < 0) return e;
-        if (peripherique_de(chemin, 0)) return 0;
+        if (peripherique_de(chemin, 0)) return virtuel_cache(chemin) ? -ENOENT : 0;
         if (fs_chercher(chemin, &f) < 0) return -ENOENT;
     }
     uint32_t pas = en_64bits ? 16 : 8;
@@ -1006,7 +1022,7 @@ static int32_t sys_access(int dossier_fd, uint32_t chemin_u, uint32_t mode) {
     struct fichier_info f;
     int e = chemin_utilisateur(dossier_fd, chemin_u, chemin);
     if (e < 0) return e;
-    if (peripherique_de(chemin, 0)) return 0;
+    if (peripherique_de(chemin, 0)) return virtuel_cache(chemin) ? -ENOENT : 0;
     /* access verifie avec l'identite REELLE (un programme setuid demande "et lui, pourrait-il ?") */
     struct identite *id = &tache_processus()->id, garde = *id;
     id->euid = id->uid; id->egid = id->gid;
@@ -2210,13 +2226,16 @@ static int32_t sys_execve(struct registres *r, uint32_t chemin_u, uint32_t argv_
     e = processus_charger(chemin, argv, envp, &c);
     if (e < 0) {
         kfree(zone);
-        return e == -1 || e == -6 ? -ENOENT : e == -4 ? -ENOMEM : e == -7 ? -ENOMEM : e == -8 || e == -9 ? -EACCES : -ENOEXEC;
+        return e == -1 || e == -6 ? -ENOENT : e == -4 ? -ENOMEM : e == -7 ? -ENOMEM : e == -8 || e == -9 ? -EACCES
+             : e == -10 ? -ENAMETOOLONG : -ENOEXEC;
     }
     struct processus_info *moi = tache_processus();
     int i = 0;
     for (; i < 255 && c.exe[i]; i++) moi->exe[i] = c.exe[i];
     moi->exe[i] = 0;
     if (c.vers_wine) processus_entrer_monde_windows(moi, &c);   /* le Portail : Wine en wine, dans son enclos */
+    if (c.vers_wine || moi->enclos.nb)          /* rien d'ouvert avant l'enclos ne passe le execve */
+        descripteurs_fermer_hors_enclos(moi, c.vers_wine);
     tache_remplacer(chemin, &c, r);            /* plus de retour vers l'ancien programme */
     partage_ramasser();                        /* l'ancienne memoire partagee n'est peut-etre plus a personne */
     tache_processus()->monde = c.monde;        /* le Portail a peut-etre change de monde */

@@ -56,6 +56,7 @@ int tube_ecrire(struct tube *t, const uint8_t *src, uint32_t taille, int sans_at
 /* Copie de tous les descripteurs (fork) et fermeture (exit, ou execve : seulement FD_CLOEXEC) */
 void descripteurs_dupliquer(struct processus_info *p);
 void descripteurs_fermer(struct processus_info *p, int seulement_exec);
+void descripteurs_fermer_hors_enclos(struct processus_info *p, int tout);   /* execve dans un enclos */
 
 /* Chemin complet et sans "." ni ".." : base = dossier de depart. 0 ou -36 (ENAMETOOLONG). */
 int chemin_resoudre(const char *base, const char *chemin, char *sortie);

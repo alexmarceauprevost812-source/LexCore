@@ -182,6 +182,31 @@ void descripteurs_fermer(struct processus_info *p, int seulement_exec) {
     }
 }
 
+/* execve dans un enclos : les fichiers ouverts AVANT l'enclos (ou hors de lui) ne
+ * passent pas au nouveau programme. tout = 1 (le Portail fait entrer un programme dans
+ * le monde Windows) : on ferme tout sauf 0, 1 et 2. Sinon, on ferme seulement les
+ * FICHIERS (et /dev, /proc) que l'enclos ne laisse pas voir ; les tubes et les prises
+ * restent, ce sont des liens entre processus (wine passe sa prise a wineserver).
+ * Un fichier efface (sans nom) est juge sur le chemin qu'il avait a l'ouverture. */
+void descripteurs_fermer_hors_enclos(struct processus_info *p, int tout) {
+    char *reel = kmalloc(512);
+    for (int fd = 3; fd < FD_MAX; fd++) {
+        struct objet *o = p->fds[fd];
+        if (!o) continue;
+        int fermer = tout;
+        if (!fermer && (o->type == OBJ_FICHIER || o->type == OBJ_PERIPH)) {
+            int vu = o->type == OBJ_FICHIER && reel && fs_chemin_reel(o->chemin, reel, 512) == 0;
+            fermer = !vu && enclos_juger(&p->enclos, o->chemin) == ENCLOS_INVISIBLE;
+        }
+        if (!fermer) continue;
+        p->fds[fd] = 0;
+        p->fermer_exec[fd] = 0;
+        if (o->type == OBJ_FICHIER) verrous_lacher(o->fichier.inode, tache_tgid());
+        objet_lacher(o);
+    }
+    kfree(reel);
+}
+
 /* Ajoute les composants de "chemin" a "sortie" (qui commence par "/") */
 static int ajouter(char *sortie, uint32_t *longueur, const char *chemin) {
     while (*chemin) {

@@ -37,7 +37,26 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.27 (blindage : l'enclos, Wine ne voit plus tout le disque)
+## État actuel : v0.28 (blindage : l'essai chaos, et l'enclos 2e partie)
+
+**L'essai chaos : des milliers d'appels système au hasard, et le noyau doit tenir.** `/bin/chaos` lance 60 lots de 100 appels (6 000 en tout) tirés au hasard parmi les 460 numéros de Linux, plus l'appel 1000 de l'enclos. Chaque lot tourne dans un enfant qui a tout perdu : utilisateur `wine`, enclos réduit à `/tmp/chaos`, 32 Mo de mémoire, 2 secondes de processeur, 64 fichiers. Les arguments sont piégés : pointeurs vers le noyau, adresses tout près de zéro, à cheval sur une page, chemins de 700 caractères, nombres géants, numéros de fichiers au hasard. `sigreturn` et `set_thread_area` sont dans le tirage (une pile ou une table piégée, en plein cœur du noyau).
+
+- Un enfant a le droit de mourir (il s'est peut-être démappé son propre code) ; **le noyau, lui, doit survivre**.
+- Après : **toute la mémoire est rendue**, à la page et à l'octet près (vérifié par le noyau) ; `/etc/passwd` n'a pas bougé ; aucun enfant oublié ; `/tmp/chaos` se vide ; e2fsck trouve le disque propre.
+- Un lot qui bloque (lire un tube vide...) est tué après 1,5 s. Le journal des appels inconnus se tait le temps de l'essai.
+- **Même graine = même chaos** : `chaos <graine> <lots>` refait exactement le même tirage, pour reproduire un plantage ou rouler plus longtemps à la main.
+
+Résultat : 6 000 appels au hasard, **aucune PANIQUE**. Environ la moitié des lots se terminent normalement, l'autre moitié sont arrêtés par un signal (ils se coupent la branche), quelques-uns bloquent et sont tués.
+
+**L'enclos, 2e partie : trois trous bouchés** (trouvés à la relecture), chacun avec son essai et sa contre-épreuve :
+
+1. **Les fichiers ouverts avant l'enclos.** Au `execve` dans un enclos, les fichiers que l'enclos ne laisse pas voir sont fermés : le nouveau programme reçoit `EBADF`. Les tubes et les prises restent (Wine passe sa prise à `wineserver`). Quand le Portail fait entrer un programme dans le monde Windows, tout est fermé sauf 0, 1 et 2. Avant le `execve`, un fichier déjà ouvert reste lisible, comme avec Landlock (écrit dans `enclos.h`).
+2. **Un `.exe` au chemin trop long** (plus de 127 caractères) : refusé avec `ENAMETOOLONG`, au lieu d'être coupé en silence. Wine ne démarre jamais si son enclos ne se construit pas au complet.
+3. **`/dev` et `/proc`** (fabriqués par le noyau, pas sur le disque) passent maintenant par l'enclos : hors de la liste, ils n'existent pas. Exception voulue : écrire dans `/dev/null` (et lire `/dev/zero`, `/dev/urandom`) marche même si `/dev` est en lecture seule. Wine reçoit `/proc` en lecture : il y lit `/proc/self/exe` pour trouver ses bibliothèques.
+
+Limites honnêtes : le chaos de `make test` reste court (6 000 appels, sous QEMU sans accélération) ; il tire les numéros au hasard, sans connaître la forme de chaque appel (un « fuzzer » plus fin, comme syzkaller pour Linux, trouverait plus). `fork`, `clone`, `exit` et les attentes sans fin sont écartés du tirage. Dans l'enclos de Wine, `/proc` montre aussi les autres processus (leur nom et leur programme).
+
+### v0.27 : blindage, l'enclos (Wine ne voit plus tout le disque)
 
 **Wine et ses `.exe` vivent maintenant dans un enclos.** Avant, Wine voyait tout le disque par `Z:\` (lisible par tous). Maintenant, le noyau lui donne une **liste de dossiers permis**. Hors de la liste, un fichier **n'existe pas** (`ENOENT`). C'est la même idée que Landlock dans Linux.
 
@@ -412,8 +431,9 @@ Depuis Windows (PowerShell) :
    - étape 1 ✅ premier `.exe` natif (chargeur PE, kernel32 minimal : 4 fonctions) ;
    - étape 2 : un côté Linux assez fort pour Wine — a. bibliothèques dynamiques ✅ ; b. threads (`clone`, `futex`, TLS) ✅ ; c. mémoire partagée ✅, journal `trace` ✅, sockets Unix avec `SCM_RIGHTS` ✅, `poll`/`select`/`epoll`/`eventfd` ✅, minuteries et `MAP_FIXED` bas ✅ ; d. ce que Wine demande : verrous, permissions, `/proc/self/exe` ✅, `wine --version` et `wineserver` ✅ ;
    - étape 3 ✅ Wine en mode console, branché au Portail : `wineboot -i` ✅, `bonjour.exe` et `cmd /c echo` par Wine ✅, le Portail confie les `.exe` à Wine ✅ (le chargeur maison reste en secours) ;
-   - étape 3b, blindage (en cours : Portail strict ✅, audit des pointeurs ✅, copie qui rend `EFAULT` ✅, orphelins libérés au démarrage ✅, limites par processus ✅, vrais utilisateurs et Wine sous l'utilisateur `wine` ✅, l'enclos ✅) : que les deux mondes ne puissent pas se nuire. Limites par processus (mémoire, processeur, fichiers ouverts) que LexCore fait respecter ; permissions de fichiers appliquées et un utilisateur à part pour Wine ; un Portail qui refuse proprement tout fichier douteux (ELF ou `.exe` tronqué, invalide, piégé), avec un essai pour chaque cas; au démarrage, libérer les fichiers « orphelins » (effacés mais encore ouverts quand la machine a été coupée), comme Linux ;
+   - étape 3b, blindage (en cours : Portail strict ✅, audit des pointeurs ✅, copie qui rend `EFAULT` ✅, orphelins libérés au démarrage ✅, limites par processus ✅, vrais utilisateurs et Wine sous l'utilisateur `wine` ✅, l'enclos ✅, l'essai chaos ✅) : que les deux mondes ne puissent pas se nuire. Limites par processus (mémoire, processeur, fichiers ouverts) que LexCore fait respecter ; permissions de fichiers appliquées et un utilisateur à part pour Wine ; un Portail qui refuse proprement tout fichier douteux (ELF ou `.exe` tronqué, invalide, piégé), avec un essai pour chaque cas; au démarrage, libérer les fichiers « orphelins » (effacés mais encore ouverts quand la machine a été coupée), comme Linux ;
    - étape 4 : graphisme (framebuffer, serveur d'affichage), le Bloc-notes de Wine ;
+   - les **gros essais d'endurance** (idée d'Alex), une fois le graphisme là : fond d'écran animé, interface lourde, plein d'applications et un film ouverts, puis des allers-retours par le Portail sous cette charge ; QEMU prend une photo de l'écran à chaque retour et l'essai vérifie qu'il n'est **pas noir**. À refaire sur un vrai PC (étape 4b) : un écran noir vient souvent du pilote graphique de la vraie carte, que QEMU ne simule pas ;
    - étape 4b, vrai PC : démarrer LexCore depuis une **clé USB**, sans toucher au disque de l'ordinateur. Il faut le démarrage UEFI (GRUB), un pilote de disque moderne (AHCI, puis NVMe) et le clavier USB. Une partition sur le disque, seulement quand tout marche sur la clé ;
    - étape 5 : vers les jeux (64 bits, souris, son, réseau, Vulkan, DXVK), à discuter avant de commencer.
 8. ⬜ Habillage LexOS-pro

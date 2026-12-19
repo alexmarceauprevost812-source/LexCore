@@ -39,4 +39,10 @@ int enclos_wine(struct enclos *e, const char *exe);
 
 const struct enclos *enclos_courant(void);   /* celui de l'appelant (0 si aucun) */
 
+/* Les descripteurs deja ouverts quand on entre dans un enclos (appel 1000) RESTENT
+ * valides tant que le programme ne fait pas execve (comme Landlock). Au execve, les
+ * fichiers que l'enclos ne laisse pas voir sont fermes (descripteurs_fermer_hors_enclos) ;
+ * les tubes et les prises restent. Le Portail, lui, ferme tout sauf 0, 1 et 2.
+ * Les fichiers fabriques par le noyau (/dev/null, /proc/...) sont juges sur leur chemin. */
+
 #endif

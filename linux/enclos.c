@@ -13,13 +13,14 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <dirent.h>
+#include <signal.h>
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 
 #define SYS_ENCLOS 1000
-static const char LISTE[] = "w /tmp/enc-dedans\nr /tmp/enc-lu\nr /bin\nr /lib\nr /lib32\n";
+static const char LISTE[] = "w /tmp/enc-dedans\nr /tmp/enc-lu\nr /bin\nr /lib\nr /lib32\nr /dev\n";
 
 static int echecs;
 static void verifier(int ok, const char *quoi) {
@@ -95,6 +96,18 @@ static int dans_enclos(void) {
     verifier(montre("/tmp/enc-dedans/vers-racine", "etc") == 0 && montre("/tmp/enc-dedans/vers-racine", "tmp") == 1,
              "lister / par le lien (Z:) : meme vue filtree");
 
+    /* Les fichiers fabriques par le noyau passent aussi par l'enclos (ici, pas de /proc) */
+    verifier(introuvable("/proc/meminfo") && introuvable("/proc/stat"), "/proc/meminfo et /proc/stat hors de l'enclos : introuvables");
+    char lien[64];
+    verifier(refuse((int)readlink("/proc/self/exe", lien, sizeof lien), ENOENT), "readlink /proc/self/exe hors de l'enclos : ENOENT");
+    fd = open("/dev/null", O_WRONLY);
+    verifier(fd >= 0 && write(fd, "rien", 4) == 4, "ecrire dans /dev/null marche, meme avec /dev en lecture seule");
+    if (fd >= 0) close(fd);
+    fd = open("/dev/zero", O_RDONLY);
+    char z[4] = { 1, 1, 1, 1 };
+    verifier(fd >= 0 && read(fd, z, 4) == 4 && !z[0] && !z[3], "lire /dev/zero marche");
+    if (fd >= 0) close(fd);
+
     /* Un enclos ne s'enleve pas et suit les enfants */
     verifier(refuse(enclos("w /etc\n"), EPERM), "un deuxieme enclos (pour s'elargir) : EPERM");
     fflush(stdout);
@@ -115,7 +128,50 @@ static int dans_enclos(void) {
     return echecs;
 }
 
-int main(void) {
+/* Lance par execve depuis l'enclos : fd 3 (ouvert avant l'enclos, dehors) doit etre ferme,
+ * fd 4 (un fichier de l'enclos) et le tube (fd 5 et 6) doivent etre restes. Code 0 si oui. */
+static int apres_execve(void) {
+    char b[8];
+    int ok = refuse((int)read(3, b, sizeof b), EBADF);
+    ok = ok && read(4, b, 1) == 1;
+    ok = ok && write(6, "t", 1) == 1;
+    return ok ? 0 : 1;
+}
+
+/* Enfant : fd 3 = /bienvenue.txt (hors de l'enclos), fd 4 = un fichier permis, 5 et 6 = un tube */
+static int descripteurs_herites(void) {
+    for (int fd = 3; fd < 64; fd++) close(fd);  /* des numeros surs : 3, 4, 5, 6 */
+    int f = open("/bienvenue.txt", O_RDONLY), g = open("/tmp/enc-lu/lisible", O_RDONLY), t[2];
+    if (f < 0 || g < 0 || pipe(t) < 0) return 10;
+    if (f != 3 || g != 4 || t[0] != 5 || t[1] != 6) return 11;   /* les plus petits numeros libres */
+    if (enclos(LISTE) != 0) return 12;
+    char b[4];
+    if (read(3, b, 1) != 1) return 13;          /* avant execve : encore lisible (comme Landlock) */
+    execl("/bin/enclos", "enclos", "--apres-execve", (char *)0);
+    return 14;
+}
+
+/* Enfant : un .exe dont le vrai chemin depasse 127 caracteres. Le resultat passe par un
+ * tube ferme au execve : si le Portail avait lance Wine, rien n'y serait ecrit. */
+static int exe_trop_long(const char *chemin, int tube) {
+    execl(chemin, "bonjour.exe", (char *)0);
+    int e = errno;
+    write(tube, &e, sizeof e);
+    return 0;
+}
+
+static int copier(const char *de, const char *vers) {
+    int a = open(de, O_RDONLY), b = open(vers, O_WRONLY | O_CREAT | O_TRUNC, 0755), n = 0;
+    char t[4096];
+    ssize_t k;
+    while (a >= 0 && b >= 0 && (k = read(a, t, sizeof t)) > 0) n += (int)write(b, t, (size_t)k);
+    if (a >= 0) close(a);
+    if (b >= 0) close(b);
+    return n;
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "--apres-execve")) return apres_execve();
     printf("Enclos : une liste de dossiers permis\n");
     mkdir("/tmp/enc-dedans", 0755);
     mkdir("/tmp/enc-lu", 0755);
@@ -137,6 +193,39 @@ int main(void) {
     waitpid(p, &s, 0);
     verifier(WIFEXITED(s) && WEXITSTATUS(s) == 0, "l'enfant dans l'enclos : toutes les portes etaient fermees");
     verifier(open("/etc/passwd", O_RDONLY) >= 0, "le parent, lui, voit encore tout le disque");
+
+    /* 1. Les descripteurs ouverts avant l'enclos */
+    fflush(stdout);
+    p = fork();
+    if (p == 0) _exit(descripteurs_herites());
+    waitpid(p, &s, 0);
+    verifier(WIFEXITED(s) && WEXITSTATUS(s) == 0,
+             "execve dans l'enclos : un fichier ouvert avant (dehors) est ferme (EBADF) ; un fichier permis et un tube restent");
+
+    /* 2. Un .exe au chemin trop long : refuse, jamais coupe en silence */
+    struct stat st;
+    if (stat("/opt/wine/bin/wine", &st) == 0) {
+        char d1[80], d2[160], exe[200];
+        snprintf(d1, sizeof d1, "/tmp/%070d", 1);
+        snprintf(d2, sizeof d2, "%s/%060d", d1, 2);
+        snprintf(exe, sizeof exe, "%s/bonjour.exe", d2);   /* 5 + 70 + 1 + 60 + 12 = 148 caracteres */
+        mkdir(d1, 0755); mkdir(d2, 0755);
+        int t[2] = { -1, -1 }, e = 0;
+        int ok = copier("/bin/bonjour.exe", exe) > 0 && pipe2(t, O_CLOEXEC) == 0;
+        fflush(stdout);
+        p = ok ? fork() : -1;
+        if (p == 0) { close(t[0]); _exit(exe_trop_long(exe, t[1])); }
+        if (t[1] >= 0) close(t[1]);
+        int lu = p > 0 ? (int)read(t[0], &e, sizeof e) : -1;
+        ok = ok && lu == sizeof e && e == ENAMETOOLONG;
+        if (p > 0 && lu != sizeof e) kill(p, SIGKILL);   /* Wine a demarre : on ne l'attend pas */
+        if (p > 0) waitpid(p, &s, 0);
+        if (t[0] >= 0) close(t[0]);
+        verifier(ok, "un .exe au chemin de plus de 127 caracteres : refuse (ENAMETOOLONG), Wine ne demarre pas");
+        unlink(exe); rmdir(d2); rmdir(d1);
+    } else {
+        printf("  [--] .exe au chemin trop long : Wine absent, essai saute\n");
+    }
 
     unlink("/tmp/enc-dedans/vers-secret"); unlink("/tmp/enc-dedans/relatif"); unlink("/tmp/enc-dedans/vers-racine");
     unlink("/tmp/enc-dehors/secret"); unlink("/tmp/enc-lu/lisible");
