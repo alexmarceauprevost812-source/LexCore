@@ -326,6 +326,7 @@ uint32_t portail_appel(struct registres *r) {
     /* arguments stdcall : juste au-dessus de l'adresse de retour */
     uint32_t args = r->esp_utilisateur + 4;
     if (!appels_memoire_ok(args, fonctions[f].nb_arguments * 4u)) {
+        appels_lacher_tenus();
         tache_terminer_courante(TUE_PAR(SIGSEGV));
         return ordonnanceur((uint32_t)r);
     }
@@ -347,6 +348,7 @@ uint32_t portail_appel(struct registres *r) {
         break;
     }
     case F_EXITPROCESS:
+        appels_lacher_tenus();
         tache_terminer_courante((int)(a[0] & 0xFF));
         return ordonnanceur((uint32_t)r);           /* ne revient jamais */
     case F_GETCOMMANDLINEA:

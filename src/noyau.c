@@ -10,6 +10,7 @@
 #include "partage.h"
 #include "disque.h"
 #include "fichiers.h"
+#include "descripteurs.h"
 #include "entree.h"
 #include "shell.h"
 #include "processus.h"
@@ -19,9 +20,11 @@
 #include "entree.h"
 #include "journal.h"
 #include "pci.h"
+#include "ahci.h"
 #include "io.h"
 
-#define LEXCORE_VERSION "0.32"
+static size_t tas_net(void);
+#define LEXCORE_VERSION "0.33"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -95,7 +98,7 @@ static void essais_memoire(void) {
     verifier(gros && gros[256 * 1024 - 1] == 0xFF, "Tas : agrandissement a 256 Ko");
 
     kfree(p2); kfree(p3); kfree(gros);
-    verifier(tas_utilise() == 0, "Tas : tout est libere, rien ne fuit");
+    verifier(tas_net() == 0, "Tas : tout est libere, rien ne fuit");
 }
 
 /* ---------- Essais du multitache ---------- */
@@ -119,7 +122,7 @@ static void attendre_ticks(uint32_t n) {
 }
 
 static void essais_multitache(void) {
-    size_t tas_avant = tas_utilise();
+    size_t tas_avant = tas_net();
     uint32_t nb_avant = tache_nombre();
 
     for (int i = 0; i < 3; i++) tache_creer("travailleur", travailleur, (void *)i);
@@ -138,7 +141,7 @@ static void essais_multitache(void) {
 
     tache_dormir(50);                          /* laisser l'ordonnanceur ramasser les taches finies */
     verifier(tache_nombre() == nb_avant, "Taches terminees : retirees de la liste");
-    verifier(tas_utilise() == tas_avant, "Taches terminees : piles liberees, rien ne fuit");
+    verifier(tas_net() == tas_avant, "Taches terminees : piles liberees, rien ne fuit");
 }
 
 /* ---------- Essais du disque et des fichiers ---------- */
@@ -262,6 +265,12 @@ static int option(const char *mot) {
     return 0;
 }
 
+/* Le tas, sans les objets fermes encore en quarantaine (descripteurs.c) */
+static size_t tas_net(void) {
+    objets_quarantaine_vider();
+    return tas_utilise();
+}
+
 static uint32_t tsc_par_ms;                       /* etalonne dans essais_disque */
 static uint32_t tsc_haut(void);
 static uint32_t ms_depuis(uint32_t t0);
@@ -269,6 +278,91 @@ static uint32_t ms_depuis(uint32_t t0);
 /* ext2, justesse et vitesse : 6 Mo (blocs directs, indirects et doublement indirects)
  * ecrits par morceaux de 64 Ko, le cache vide, relus et compares ; puis des morceaux
  * qui ne tombent pas sur des blocs (un bloc neuf a moitie ecrit doit montrer des zeros). */
+/* ---------- Pendant que le disque travaille, les autres tournent ----------
+ * Une tache "compteur" compte sans arret. On lit 4 Mo d'ext2 (cache vide) d'un seul
+ * appel, interruptions coupees comme dans un vrai appel systeme. Avec l'interruption
+ * AHCI, la tache qui lit s'endort a chaque commande et le compteur avance ; en boucle,
+ * personne d'autre ne tourne et il reste a zero. */
+static volatile uint32_t compteur_valeur, compteur_fin;
+static void compteur_tache(void *arg) {
+    (void)arg;
+    while (!compteur_fin) compteur_valeur++;
+}
+
+/* Deux taches travaillent dans ext2 en meme temps : chacune ecrit, relit et efface ses
+ * fichiers dans le meme dossier. Le verrou du disque les fait passer une a la fois. */
+static volatile int course_justes[2], course_finies[2];
+static void course_tache(void *arg) {
+    int moi = (int)(uint32_t)arg, juste = 1;
+    uint8_t *t = kmalloc(65536), *l = kmalloc(65536);
+    char chemin[40] = "/essais/course-0-00";
+    chemin[15] = (char)('0' + moi);
+    for (int tour = 0; t && l && tour < 6 && juste; tour++) {
+        chemin[17] = (char)('0' + tour / 10); chemin[18] = (char)('0' + tour % 10);
+        struct fichier_info f;
+        if (fs_creer(chemin, 0, &f) < 0) { juste = 0; break; }
+        for (uint32_t p = 0; juste && p < 256 * 1024; p += 65536) {
+            for (uint32_t i = 0; i < 65536; i += 4) *(uint32_t *)(t + i) = (p + i) ^ (uint32_t)(moi * 0x9E3779B9u + tour);
+            juste = fs_ecrire(&f, p, t, 65536) == 65536;
+        }
+        fs_cache_vider();                          /* relire vraiment le disque, en se croisant */
+        for (uint32_t p = 0; juste && p < 256 * 1024; p += 65536) {
+            if (fs_lire(&f, p, l, 65536) != 65536) { juste = 0; break; }
+            for (uint32_t i = 0; i < 65536; i += 4)
+                if (*(uint32_t *)(l + i) != ((p + i) ^ (uint32_t)(moi * 0x9E3779B9u + tour))) { juste = 0; break; }
+        }
+        if (fs_supprimer(chemin, 0) < 0) juste = 0;
+    }
+    kfree(t); kfree(l);
+    course_justes[moi] = juste;
+    course_finies[moi] = 1;
+}
+
+static void essais_disque_partage(void) {
+    if (!disque_rapide()) return;
+    /* 1. le compteur tourne-t-il pendant une lecture ? */
+    compteur_valeur = compteur_fin = 0;
+    int id = tache_creer("compteur", compteur_tache, 0);
+    struct fichier_info f;
+    uint8_t *t = kmalloc(65536);
+    int ok = t && id > 0 && fs_creer("/essais/partage.bin", 0, &f) == 0;
+    for (uint32_t p = 0; ok && p < 4 * 1024 * 1024; p += 65536) ok = fs_ecrire(&f, p, t, 65536) == 65536;
+    uint8_t *gros = ok ? kmalloc(4 * 1024 * 1024) : 0;
+    fs_cache_vider();
+    uint32_t sommes0 = ahci_sommes(), irq0 = ahci_interruptions();
+    uint32_t c0 = compteur_valeur;
+    uint32_t fl = irq_couper();                    /* comme un appel systeme */
+    int lu = gros ? fs_lire(&f, 0, gros, 4 * 1024 * 1024) : -1;
+    irq_restaurer(fl);
+    uint32_t c1 = compteur_valeur;
+    compteur_fin = 1;
+    if (id > 0) tache_attendre((uint32_t)id);
+    kfree(gros); kfree(t);
+    fs_supprimer("/essais/partage.bin", 0);
+    if (option("ahci=boucle")) {
+        verifier(lu == 4 * 1024 * 1024, "Disque (en boucle) : 4 Mo lus d'un seul appel");
+        kprintf("       en boucle : le compteur a avance de %u pendant la lecture\n", c1 - c0);
+    } else {
+        verifier(lu == 4 * 1024 * 1024 && c1 != c0,
+                 "Disque : pendant une lecture de 4 Mo, une autre tache a tourne");
+        kprintf("       compteur +%u ; %u sommes sur une commande, %u interruptions AHCI\n",
+                c1 - c0, ahci_sommes() - sommes0, ahci_interruptions() - irq0);
+    }
+
+    /* 2. deux taches dans ext2 en meme temps */
+    uint32_t blocs = fs_blocs_libres(), cont0 = disque_contentions();
+    course_justes[0] = course_justes[1] = course_finies[0] = course_finies[1] = 0;
+    int a = tache_creer("course-0", course_tache, (void *)0);
+    int b = tache_creer("course-1", course_tache, (void *)1);
+    if (a > 0) tache_attendre((uint32_t)a);
+    if (b > 0) tache_attendre((uint32_t)b);
+    verifier(course_finies[0] && course_finies[1] && course_justes[0] && course_justes[1] && fs_blocs_libres() == blocs,
+             "ext2 : deux taches ecrivent, relisent et effacent en meme temps ; tout est juste et rendu");
+    if (!option("ahci=boucle"))
+        kprintf("       elles se sont croisees : %u fois, l'une a attendu le verrou du disque\n",
+                disque_contentions() - cont0);
+}
+
 static void essais_ext2_vitesse(void) {
     const uint32_t morceau = 64 * 1024, total = 6 * 1024 * 1024;
     fs_supprimer("/essais/vitesse.bin", 0);
@@ -341,7 +435,9 @@ static int essais_disque(void) {
     }
     kprintf("[ OK ] Disque (%s) : %s, %u Mo\n", disque_pilote(), disque_modele(), disque_secteurs() / 2048);
     if (pci_chercher(0x01, 0x06, 0x01) && !option("disque=pio"))
-        verifier(disque_pilote()[0] == 'A', "Disque : la carte AHCI est utilisee (DMA)");
+        verifier(disque_rapide(), "Disque : la carte AHCI est utilisee (DMA)");
+    if (disque_rapide() && !option("ahci=boucle"))
+        verifier(ahci_irq() >= 0, "Disque : la carte AHCI previent par interruption");
 
     /* ecriture brute dans le dernier Mo, hors du systeme de fichiers */
     uint32_t lba = disque_secteurs() - 8;
@@ -395,6 +491,7 @@ static int essais_disque(void) {
     verifier(ok_grand, "ext2 : gros fichier (blocs indirects)");
     essais_ecriture();
     essais_ext2_vitesse();
+    essais_disque_partage();
     return 0;
 }
 
@@ -408,11 +505,11 @@ static void essais_programmes(void) {
 
     tache_dormir(30);                          /* laisser ramasser le processus */
     uint32_t pages = pmm_pages_libres();
-    size_t tas = tas_utilise();
+    size_t tas = tas_net();
     id = processus_lancer("/bin/bonjour", 0);
     tache_attendre((uint32_t)id);
     tache_dormir(30);
-    verifier(pmm_pages_libres() == pages && tas_utilise() == tas,
+    verifier(pmm_pages_libres() == pages && tas_net() == tas,
              "Programme : sa memoire est entierement rendue");
 
     id = processus_lancer("/bin/crash", 0);
@@ -495,11 +592,11 @@ static void essais_linux(void) {
      * a partir de maintenant, relancer ne doit plus rien couter. */
     tache_dormir(30);
     uint32_t pages = pmm_pages_libres();
-    size_t tas = tas_utilise();
+    size_t tas = tas_net();
     lancer_et_attendre("/bin/salut");
     lancer_et_attendre("/bin/lire");
     tache_dormir(30);
-    verifier(pmm_pages_libres() == pages && tas_utilise() == tas,
+    verifier(pmm_pages_libres() == pages && tas_net() == tas,
              "Linux : memoire des programmes entierement rendue");
 
     verifier(lancer_et_attendre("/bin/famille") == 0, "Linux : fork, execve, waitpid (programme glibc)");
@@ -516,20 +613,22 @@ static void essais_linux(void) {
     verifier(lancer_et_attendre("/bin/enclos") == 0, "Blindage : l'enclos (hors des dossiers permis, rien n'existe ; ni lien ni .. n'en sortent)");
 
     verifier(lancer_et_attendre("/bin/vitesse") == 0, "Disque : 4 Mo ecrits, relus du disque et du cache, octet par octet");
+    verifier(lancer_et_attendre("/bin/course") == 0, "Disque : close et munmap pendant une lecture, 3 processus en meme temps");
+    verifier(objets_morts_touches() == 0, "Blindage : aucun fichier ouvert touche apres sa fermeture (quarantaine)");
 
     /* Le chaos : des milliers d'appels au hasard. Le journal se tait le temps de
      * l'essai (sinon des milliers de "appel inconnu" sur la console), puis toute la
      * memoire doit etre revenue, a la page et a l'octet pres. */
     tache_dormir(30);
     uint32_t pages_chaos = pmm_pages_libres();
-    size_t tas_chaos = tas_utilise();
+    size_t tas_chaos = tas_net();
     int niveau = journal_niveau;
     journal_niveau = JOURNAL_NON;
     int chaos = lancer_et_attendre("/bin/chaos");
     journal_niveau = niveau;
     tache_dormir(30);
     verifier(chaos == 0, "Blindage : le chaos (des milliers d'appels au hasard), le noyau tient");
-    verifier(pmm_pages_libres() == pages_chaos && tas_utilise() == tas_chaos,
+    verifier(pmm_pages_libres() == pages_chaos && tas_net() == tas_chaos,
              "Blindage : apres le chaos, toute la memoire est rendue");
     verifier(lancer_et_attendre("/bin/attente") == 0, "Linux : poll, select, epoll (EPOLLET), eventfd");
     verifier(lancer_et_attendre("/bin/prises") == 0, "Linux : sockets Unix (connect/accept, SCM_RIGHTS)");
@@ -546,10 +645,10 @@ static void essais_linux(void) {
     lancer_et_attendre("/bin/famille");          /* deuxieme passage : rien ne doit fuir */
     tache_dormir(30);
     pages = pmm_pages_libres();
-    tas = tas_utilise();
+    tas = tas_net();
     lancer_et_attendre("/bin/famille");
     tache_dormir(30);
-    verifier(pmm_pages_libres() == pages && tas_utilise() == tas,
+    verifier(pmm_pages_libres() == pages && tas_net() == tas,
              "Linux : fork / execve rendent toute leur memoire");
 }
 
@@ -627,9 +726,12 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
     tache_fpu_init();
     essais_pci();
     if (option("disque=pio")) disque_forcer_pio();
+    if (option("ahci=boucle")) ahci_sans_interruption();
     if (essais_disque() == 0) {
         if (option("essais=disque")) {
             verifier(lancer_et_attendre("/bin/vitesse") == 0, "Disque : 4 Mo ecrits, relus du disque et du cache, octet par octet");
+            verifier(lancer_et_attendre("/bin/course") == 0, "Disque : close et munmap pendant une lecture, 3 processus en meme temps");
+            verifier(objets_morts_touches() == 0, "Blindage : aucun fichier ouvert touche apres sa fermeture (quarantaine)");
             disque_vider();
             kprintf("\nEssais du disque finis (%d en echec).\n", echecs);
             if (option("sortie=qemu")) outb(0xF4, echecs ? 1 : 0);   /* QEMU (isa-debug-exit) s'arrete la */

@@ -55,6 +55,56 @@ uint32_t objet_evenements(struct objet *o, int sortie) {
     }
 }
 
+/* ---------- La quarantaine des objets fermes ----------
+ * Un objet ferme n'est pas rendu au tas tout de suite : il est marque mort, sa position
+ * piegee, et il attend parmi les QUARANTAINE derniers. Si quelqu'un le modifie encore
+ * (un appel qui s'en servait sans le tenir, voir appels.c), le piege le montre quand il
+ * sort de quarantaine. Un filet de securite : le noyau compte ces fautes, un essai verifie 0. */
+#define QUARANTAINE 32
+#define OBJ_MORT    0x4D4F5254          /* "MORT" */
+#define PIEGE       0xDEADBEEFu
+static struct objet *quarantaine[QUARANTAINE];
+static int quarantaine_pos;
+static uint32_t morts_touches;
+
+static void juger_mort(struct objet *o) {
+    if (o->type != OBJ_MORT || o->refs != -1 || o->position != PIEGE) morts_touches++;
+}
+
+static void quarantaine_mettre(struct objet *o) {
+    o->type = OBJ_MORT;
+    o->refs = -1;
+    o->position = PIEGE;
+    uint32_t f = irq_couper();
+    struct objet *vieux = quarantaine[quarantaine_pos];
+    quarantaine[quarantaine_pos] = o;
+    quarantaine_pos = (quarantaine_pos + 1) % QUARANTAINE;
+    if (vieux) juger_mort(vieux);
+    irq_restaurer(f);
+    kfree(vieux);
+}
+
+void objets_quarantaine_vider(void) {
+    for (int i = 0; i < QUARANTAINE; i++) {
+        uint32_t f = irq_couper();
+        struct objet *o = quarantaine[i];
+        quarantaine[i] = 0;
+        if (o) juger_mort(o);
+        irq_restaurer(f);
+        kfree(o);
+    }
+}
+
+uint32_t objets_morts_touches(void) {
+    uint32_t f = irq_couper();
+    uint32_t n = morts_touches;
+    for (int i = 0; i < QUARANTAINE; i++)
+        if (quarantaine[i] && (quarantaine[i]->type != OBJ_MORT || quarantaine[i]->refs != -1 ||
+                               quarantaine[i]->position != PIEGE)) n++;
+    irq_restaurer(f);
+    return n;
+}
+
 struct objet *objet_nouveau(int type, int drapeaux) {
     struct objet *o = kmalloc(sizeof *o);
     if (!o) return 0;
@@ -91,7 +141,7 @@ void objet_lacher(struct objet *o) {
     if (o->type == OBJ_VEILLE) veille_detruire(o->veille);
     if (o->type == OBJ_COMPTEUR) kfree(o->compteur);
     if (o->type == OBJ_FICHIER) fs_ouvert_lacher(o->fichier.inode);
-    kfree(o);
+    quarantaine_mettre(o);
 }
 
 int tube_creer(struct objet **lecture, struct objet **ecriture) {

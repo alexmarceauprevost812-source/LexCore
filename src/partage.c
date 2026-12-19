@@ -14,6 +14,7 @@
  * Limite : read()/write() sur le fichier passent par le disque et ne voient
  * les changements faits par la memoire qu'apres msync() ou la fin du partage. */
 #include "partage.h"
+#include "disque.h"
 #include "memoire.h"
 #include "fichiers.h"
 
@@ -81,7 +82,7 @@ static int agrandir(struct objet_partage *o, uint32_t nb) {
     return 0;
 }
 
-int partage_fichier(uint32_t *rep, uint32_t debut, uint32_t taille, const struct fichier_info *f,
+static int partage_fichier_seul(uint32_t *rep, uint32_t debut, uint32_t taille, const struct fichier_info *f,
                     uint32_t page_fichier, int ecriture) {
     struct objet_partage *o = trouver(f->inode);
     if (!o) {
@@ -116,11 +117,11 @@ static void reecrire(struct objet_partage *o) {
     }
 }
 
-void partage_synchroniser(void) {
+static void partage_synchroniser_seul(void) {
     for (struct objet_partage *o = objets; o; o = o->suivant) reecrire(o);
 }
 
-void partage_ramasser(void) {
+static void partage_ramasser_seul(void) {
     for (struct objet_partage **p = &objets; *p; ) {
         struct objet_partage *o = *p;
         int utilise = 0;
@@ -135,7 +136,7 @@ void partage_ramasser(void) {
     }
 }
 
-void partage_oublier(uint32_t inode) {
+static void partage_oublier_seul(uint32_t inode) {
     for (struct objet_partage *o = objets; o; o = o->suivant)
         if (o->fichier.inode == inode) o->orphelin = 1;
 }
@@ -149,4 +150,32 @@ uint32_t partage_nombre(void) {
     uint32_t n = 0;
     for (struct objet_partage *o = objets; o; o = o->suivant) n++;
     return n;
+}
+
+/* Les objets partages relisent et reecrivent leur fichier en parcourant leur liste :
+ * le verrou du disque les protege aussi (une tache a la fois, voir disque.c). */
+int partage_fichier(uint32_t *rep, uint32_t debut, uint32_t taille, const struct fichier_info *f,
+                    uint32_t page_fichier, int ecriture) {
+    disque_prendre();
+    int r = partage_fichier_seul(rep, debut, taille, f, page_fichier, ecriture);
+    disque_rendre();
+    return r;
+}
+
+void partage_synchroniser(void) {
+    disque_prendre();
+    partage_synchroniser_seul();
+    disque_rendre();
+}
+
+void partage_ramasser(void) {
+    disque_prendre();
+    partage_ramasser_seul();
+    disque_rendre();
+}
+
+void partage_oublier(uint32_t inode) {
+    disque_prendre();
+    partage_oublier_seul(inode);
+    disque_rendre();
 }

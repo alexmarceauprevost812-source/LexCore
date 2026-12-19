@@ -60,3 +60,6 @@ void descripteurs_fermer_hors_enclos(struct processus_info *p, int tout);   /* e
 
 /* Chemin complet et sans "." ni ".." : base = dossier de depart. 0 ou -36 (ENAMETOOLONG). */
 int chemin_resoudre(const char *base, const char *chemin, char *sortie);
+/* Quarantaine des objets fermes (filet contre "utilise apres liberation") */
+void     objets_quarantaine_vider(void);   /* rendre au tas (avant de compter la memoire) */
+uint32_t objets_morts_touches(void);       /* objets modifies apres leur fermeture : doit rester 0 */

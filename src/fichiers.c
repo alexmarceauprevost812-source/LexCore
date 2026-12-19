@@ -21,7 +21,7 @@
 #define TYPE_LIEN       7
 #define TYPE_PRISE      6
 #define MODE_PRISE      0xC000
-enum { E_PERM = 1, E_ACCES = 13, E_IO = 5, E_NOENT = 2, E_EXIST = 17, E_NOTDIR = 20, E_ISDIR = 21, E_INVAL = 22,
+enum { E_FAULT = 14, E_PERM = 1, E_ACCES = 13, E_IO = 5, E_NOENT = 2, E_EXIST = 17, E_NOTDIR = 20, E_ISDIR = 21, E_INVAL = 22,
        E_NOSPC = 28, E_NAMETOOLONG = 36, E_NOTEMPTY = 39, E_BUSY = 16, E_LOOP = 40 };
 
 struct superbloc {
@@ -94,7 +94,7 @@ static void cache_oublier(uint32_t bloc) {
     if (cache[i].bloc == bloc) cache[i].valide = 0;
 }
 
-void fs_cache_vider(void) {
+static void fs_cache_vider_seul(void) {
     uint32_t f = irq_couper();
     for (uint32_t i = 0; i < CACHE_MAX; i++) cache[i].valide = 0;
     irq_restaurer(f);
@@ -136,7 +136,7 @@ static int lire_bloc(uint32_t bloc, void *tampon) {
     return 0;
 }
 
-int fs_monter(void) {
+static int fs_monter_seul(void) {
     uint8_t tampon[1024];
     if (disque_lire(2, 2, tampon) < 0) return -1;              /* superbloc : octet 1024 */
     sb = *(struct superbloc *)tampon;
@@ -209,11 +209,11 @@ static int lire_contenu(const struct inode *ino, uint32_t decalage, void *tampon
         uint32_t dans = pos % taille_bloc, morceau = taille_bloc - dans;
         if (morceau > taille - lu) morceau = taille - lu;
         if (numero == 0) {
-            for (uint32_t i = 0; i < morceau; i++) dest[lu + i] = 0;   /* trou */
-        } else {
-            if (lire_bloc(numero, bloc) < 0) { kfree(bloc); return -1; }
-            for (uint32_t i = 0; i < morceau; i++) dest[lu + i] = bloc[dans + i];
-        }
+            for (uint32_t i = 0; i < morceau; i++) bloc[dans + i] = 0;   /* trou */
+        } else if (lire_bloc(numero, bloc) < 0) { kfree(bloc); return lu ? (int)lu : -1; }
+        /* Le tampon peut etre celui d'un programme : pendant que nous attendions le disque, un
+         * autre de ses threads a pu le retirer (munmap). copie_sure ne plante pas, elle refuse. */
+        if (copie_sure(dest + lu, bloc + dans, morceau) < 0) { kfree(bloc); return lu ? (int)lu : -1; }
         lu += morceau;
     }
     kfree(bloc);
@@ -398,7 +398,7 @@ static int resoudre(const char *depart, int suivre, struct fichier_info *info) {
     return resoudre_reel(depart, suivre, info, 0);
 }
 
-int fs_chemin_reel(const char *chemin, char *reel, uint32_t taille) {
+static int fs_chemin_reel_seul(const char *chemin, char *reel, uint32_t taille) {
     if (taille < CHEMIN_MAX) return -E_INVAL;
     struct fichier_info f;
     int r = resoudre_reel(chemin, 1, &f, reel);
@@ -406,7 +406,7 @@ int fs_chemin_reel(const char *chemin, char *reel, uint32_t taille) {
 }
 
 /* Dans un dossier "passage" de l'enclos, seuls les noms qui menent a une entree se voient */
-int fs_enclos_montre(const char *dossier_reel, const char *nom) {
+static int fs_enclos_montre_seul(const char *dossier_reel, const char *nom) {
     const struct enclos *e = enclos_courant();
     if (!e) return 1;
     if (nom[0] == '.' && (!nom[1] || (nom[1] == '.' && !nom[2]))) return 1;   /* "." et ".." */
@@ -422,17 +422,17 @@ int fs_enclos_montre(const char *dossier_reel, const char *nom) {
 
 /* -1 : introuvable ; -13 (EACCES) : un dossier du chemin ne se laisse pas traverser */
 static int resultat(int r) { return r == -E_ACCES ? -E_ACCES : r < 0 ? -1 : 0; }
-int fs_chercher(const char *chemin, struct fichier_info *info)      { return resultat(resoudre(chemin, 1, info)); }
-int fs_chercher_lien(const char *chemin, struct fichier_info *info) { return resultat(resoudre(chemin, 0, info)); }
+static int fs_chercher_seul(const char *chemin, struct fichier_info *info)      { return resultat(resoudre(chemin, 1, info)); }
+static int fs_chercher_lien_seul(const char *chemin, struct fichier_info *info) { return resultat(resoudre(chemin, 0, info)); }
 
-int fs_lien_lire(const struct fichier_info *f, char *cible, uint32_t taille) {
+static int fs_lien_lire_seul(const struct fichier_info *f, char *cible, uint32_t taille) {
     struct inode ino;
     if (!monte || lire_inode(f->inode, &ino) < 0) return -E_IO;
     if ((ino.mode & MODE_TYPE) != MODE_LIEN) return -E_INVAL;
     return lire_lien(&ino, cible, taille);
 }
 
-int fs_lire(const struct fichier_info *f, uint32_t decalage, void *tampon, uint32_t taille) {
+static int fs_lire_seul(const struct fichier_info *f, uint32_t decalage, void *tampon, uint32_t taille) {
     struct inode ino;
     if (!monte || lire_inode(f->inode, &ino) < 0) return -1;
     return lire_contenu(&ino, decalage, tampon, taille);
@@ -452,7 +452,7 @@ static int lister_entree(struct entree_dossier *e, void *ctx) {
     return 0;
 }
 
-int fs_lister(const char *chemin, rappel_lister rappel, void *contexte) {
+static int fs_lister_seul(const char *chemin, rappel_lister rappel, void *contexte) {
     struct fichier_info d;
     struct inode ino;
     if (fs_chercher(chemin, &d) < 0 || !d.dossier) return -1;
@@ -738,7 +738,7 @@ static void liberer_depuis(struct inode *ino, uint32_t n) {
     liberer_table(&ino->blocs[13], n > base2 ? n - base2 : 0, 2, ino);
 }
 
-int fs_ecrire(struct fichier_info *f, uint32_t pos, const void *tampon, uint32_t taille) {
+static int fs_ecrire_seul(struct fichier_info *f, uint32_t pos, const void *tampon, uint32_t taille) {
     struct inode ino;
     if (!monte || lire_inode(f->inode, &ino) < 0) return -E_IO;
     if ((ino.mode & MODE_TYPE) == MODE_DOSSIER) return -E_ISDIR;
@@ -764,8 +764,13 @@ int fs_ecrire(struct fichier_info *f, uint32_t pos, const void *tampon, uint32_t
         }
         if (lot && morceau == taille_bloc) {    /* un bloc plein : dans le lot */
             if (!lot_n) lot_debut = numero;
-            for (uint32_t i = 0; i < morceau; i++) lot[lot_n * taille_bloc + i] = src[ecrit + i];
+            uint8_t *case_lot = lot + lot_n * taille_bloc;
             lot_n++;
+            if (copie_sure(case_lot, src + ecrit, morceau) < 0) {   /* tampon retire : des zeros, pas de vieux restes */
+                for (uint32_t i = 0; i < morceau; i++) case_lot[i] = 0;
+                erreur = -E_FAULT;
+                break;
+            }
             ecrit += morceau;
             continue;
         }
@@ -773,8 +778,10 @@ int fs_ecrire(struct fichier_info *f, uint32_t pos, const void *tampon, uint32_t
             if (neuf) for (uint32_t i = 0; i < taille_bloc; i++) bloc[i] = 0;   /* jamais ecrit : des zeros */
             else if (lire_bloc(numero, bloc) < 0) { erreur = -E_IO; break; }
         }
-        for (uint32_t i = 0; i < morceau; i++) bloc[dans + i] = src[ecrit + i];
+        int faute = copie_sure(bloc + dans, src + ecrit, morceau) < 0;
+        if (faute) for (uint32_t i = 0; i < morceau; i++) bloc[dans + i] = 0;
         if (ecrire_bloc(numero, bloc) < 0) { erreur = -E_IO; break; }
+        if (faute) { erreur = -E_FAULT; break; }
         ecrit += morceau;
     }
     if (lot_n && ecrire_lot(lot_debut, lot_n, lot) < 0) { ecrit -= lot_n * taille_bloc; erreur = -E_IO; }
@@ -789,7 +796,7 @@ int fs_ecrire(struct fichier_info *f, uint32_t pos, const void *tampon, uint32_t
     return ecrit ? (int)ecrit : erreur;
 }
 
-int fs_tronquer(struct fichier_info *f, uint32_t taille) {
+static int fs_tronquer_seul(struct fichier_info *f, uint32_t taille) {
     struct inode ino;
     if (!monte || lire_inode(f->inode, &ino) < 0) return -E_IO;
     if ((ino.mode & MODE_TYPE) == MODE_DOSSIER) return -E_ISDIR;
@@ -1006,11 +1013,11 @@ static int creer(const char *chemin, int genre, struct fichier_info *info) {
     return 0;
 }
 
-int fs_creer(const char *chemin, int dossier, struct fichier_info *info) {
+static int fs_creer_seul(const char *chemin, int dossier, struct fichier_info *info) {
     return creer(chemin, dossier ? 1 : 0, info);
 }
 
-int fs_prise_creer(const char *chemin, uint16_t permissions) {
+static int fs_prise_creer_seul(const char *chemin, uint16_t permissions) {
     struct fichier_info f;
     int e = creer(chemin, 3, &f);
     if (e < 0) return e;
@@ -1018,7 +1025,7 @@ int fs_prise_creer(const char *chemin, uint16_t permissions) {
 }
 
 /* symlink : un texte court reste dans l'inode, un long va dans un bloc */
-int fs_lien_creer(const char *cible, const char *chemin) {
+static int fs_lien_creer_seul(const char *cible, const char *chemin) {
     uint32_t n = 0;
     while (cible[n]) n++;
     if (n == 0) return -E_NOENT;
@@ -1051,7 +1058,7 @@ static int ouvert_trouver(uint32_t inode) {
     return -1;
 }
 
-void fs_ouvert_prendre(uint32_t inode) {
+static void fs_ouvert_prendre_seul(uint32_t inode) {
     uint32_t f = irq_couper();
     int i = ouvert_trouver(inode);
     if (i < 0) for (i = 0; i < OUVERTS_MAX && ouverts[i].ouverts; i++) { }
@@ -1076,7 +1083,7 @@ static void liberer_fichier(uint32_t numero, struct inode *ino, int lien, int do
  * leur inode et leurs blocs restent pris pour rien, et e2fsck s'en plaint.
  * Au montage, personne n'a rien d'ouvert : on les libere, comme Linux.
  * On ne lit que les inodes marques pris dans les cartes (quelques milliers). */
-int fs_liberer_orphelins(void) {
+static int fs_liberer_orphelins_seul(void) {
     if (!monte) return -E_IO;
     uint8_t *carte = kmalloc(taille_bloc);
     if (!carte) return -E_IO;
@@ -1102,7 +1109,7 @@ int fs_liberer_orphelins(void) {
     return liberes;
 }
 
-void fs_ouvert_lacher(uint32_t inode) {
+static void fs_ouvert_lacher_seul(uint32_t inode) {
     uint32_t f = irq_couper();
     int i = ouvert_trouver(inode);
     int liberer = i >= 0 && --ouverts[i].ouverts == 0 && ouverts[i].orphelin;
@@ -1116,7 +1123,7 @@ void fs_ouvert_lacher(uint32_t inode) {
     ecrire_meta();
 }
 
-int fs_supprimer(const char *chemin, int dossier) {
+static int fs_supprimer_seul(const char *chemin, int dossier) {
     if (!monte) return -E_IO;
     char parent[256];
     const char *nom;
@@ -1159,7 +1166,7 @@ int fs_supprimer(const char *chemin, int dossier) {
     return 0;
 }
 
-int fs_renommer(const char *ancien, const char *nouveau) {
+static int fs_renommer_seul(const char *ancien, const char *nouveau) {
     if (!monte) return -E_IO;
     char pa[256], pn[256];
     const char *na, *nn;
@@ -1203,7 +1210,7 @@ int fs_renommer(const char *ancien, const char *nouveau) {
 }
 
 /* Lecture des entrees d'un dossier une a une (pour getdents64) */
-int fs_entree_suivante(const struct fichier_info *dossier, uint32_t *pos, char *nom,
+static int fs_entree_suivante_seul(const struct fichier_info *dossier, uint32_t *pos, char *nom,
                        uint32_t *inode, uint8_t *type) {
     struct inode d;
     if (lire_inode(dossier->inode, &d) < 0) return -E_IO;
@@ -1230,7 +1237,7 @@ int fs_entree_suivante(const struct fichier_info *dossier, uint32_t *pos, char *
 
 uint32_t fs_inodes_libres(void) { return sb.inodes_libres; }
 
-int fs_dater(struct fichier_info *f, uint32_t acces, uint32_t modification) {
+static int fs_dater_seul(struct fichier_info *f, uint32_t acces, uint32_t modification) {
     struct inode ino;
     if (!monte || lire_inode(f->inode, &ino) < 0) return -E_IO;
     ino.acces = acces;
@@ -1240,7 +1247,7 @@ int fs_dater(struct fichier_info *f, uint32_t acces, uint32_t modification) {
     return 0;
 }
 
-int fs_permissions(struct fichier_info *f, uint16_t permissions) {
+static int fs_permissions_seul(struct fichier_info *f, uint16_t permissions) {
     struct inode ino;
     if (!monte || lire_inode(f->inode, &ino) < 0) return -E_IO;
     ino.mode = (uint16_t)((ino.mode & ~07777) | (permissions & 07777));
@@ -1249,7 +1256,7 @@ int fs_permissions(struct fichier_info *f, uint16_t permissions) {
     return 0;
 }
 
-int fs_proprietaire(struct fichier_info *f, uint32_t uid, uint32_t gid) {
+static int fs_proprietaire_seul(struct fichier_info *f, uint32_t uid, uint32_t gid) {
     struct inode ino;
     if (!monte || lire_inode(f->inode, &ino) < 0) return -E_IO;
     if (uid != 0xFFFFFFFFu) ino.uid = (uint16_t)uid;
@@ -1259,9 +1266,177 @@ int fs_proprietaire(struct fichier_info *f, uint32_t uid, uint32_t gid) {
     return 0;
 }
 
-int fs_actualiser(struct fichier_info *f) {
+static int fs_actualiser_seul(struct fichier_info *f) {
     struct inode ino;
     if (!monte || lire_inode(f->inode, &ino) < 0) return -1;
     remplir_info(f->inode, &ino, f);
     return 0;
+}
+
+/* ---------- Les portes d'ext2 : le verrou du disque (voir disque.c) ----------
+ * Pendant qu'une tache attend le disque, les autres tournent ; mais une seule a la fois
+ * travaille dans ext2 (cache, blocs retenus, superbloc, cartes de bits). */
+void fs_cache_vider(void) {
+    disque_prendre();
+    fs_cache_vider_seul();
+    disque_rendre();
+}
+
+int fs_monter(void) {
+    disque_prendre();
+    int r = fs_monter_seul();
+    disque_rendre();
+    return r;
+}
+
+int fs_chemin_reel(const char *chemin, char *reel, uint32_t taille) {
+    disque_prendre();
+    int r = fs_chemin_reel_seul(chemin, reel, taille);
+    disque_rendre();
+    return r;
+}
+
+int fs_enclos_montre(const char *dossier_reel, const char *nom) {
+    disque_prendre();
+    int r = fs_enclos_montre_seul(dossier_reel, nom);
+    disque_rendre();
+    return r;
+}
+
+int fs_chercher(const char *chemin, struct fichier_info *info) {
+    disque_prendre();
+    int r = fs_chercher_seul(chemin, info);
+    disque_rendre();
+    return r;
+}
+
+int fs_chercher_lien(const char *chemin, struct fichier_info *info) {
+    disque_prendre();
+    int r = fs_chercher_lien_seul(chemin, info);
+    disque_rendre();
+    return r;
+}
+
+int fs_lien_lire(const struct fichier_info *f, char *cible, uint32_t taille) {
+    disque_prendre();
+    int r = fs_lien_lire_seul(f, cible, taille);
+    disque_rendre();
+    return r;
+}
+
+int fs_lire(const struct fichier_info *f, uint32_t decalage, void *tampon, uint32_t taille) {
+    disque_prendre();
+    int r = fs_lire_seul(f, decalage, tampon, taille);
+    disque_rendre();
+    return r;
+}
+
+int fs_lister(const char *chemin, rappel_lister rappel, void *contexte) {
+    disque_prendre();
+    int r = fs_lister_seul(chemin, rappel, contexte);
+    disque_rendre();
+    return r;
+}
+
+int fs_ecrire(struct fichier_info *f, uint32_t decalage, const void *tampon, uint32_t taille) {
+    disque_prendre();
+    int r = fs_ecrire_seul(f, decalage, tampon, taille);
+    disque_rendre();
+    return r;
+}
+
+int fs_tronquer(struct fichier_info *f, uint32_t taille) {
+    disque_prendre();
+    int r = fs_tronquer_seul(f, taille);
+    disque_rendre();
+    return r;
+}
+
+int fs_creer(const char *chemin, int dossier, struct fichier_info *info) {
+    disque_prendre();
+    int r = fs_creer_seul(chemin, dossier, info);
+    disque_rendre();
+    return r;
+}
+
+int fs_prise_creer(const char *chemin, uint16_t permissions) {
+    disque_prendre();
+    int r = fs_prise_creer_seul(chemin, permissions);
+    disque_rendre();
+    return r;
+}
+
+int fs_lien_creer(const char *cible, const char *chemin) {
+    disque_prendre();
+    int r = fs_lien_creer_seul(cible, chemin);
+    disque_rendre();
+    return r;
+}
+
+void fs_ouvert_prendre(uint32_t inode) {
+    disque_prendre();
+    fs_ouvert_prendre_seul(inode);
+    disque_rendre();
+}
+
+int fs_liberer_orphelins(void) {
+    disque_prendre();
+    int r = fs_liberer_orphelins_seul();
+    disque_rendre();
+    return r;
+}
+
+void fs_ouvert_lacher(uint32_t inode) {
+    disque_prendre();
+    fs_ouvert_lacher_seul(inode);
+    disque_rendre();
+}
+
+int fs_supprimer(const char *chemin, int dossier) {
+    disque_prendre();
+    int r = fs_supprimer_seul(chemin, dossier);
+    disque_rendre();
+    return r;
+}
+
+int fs_renommer(const char *ancien, const char *nouveau) {
+    disque_prendre();
+    int r = fs_renommer_seul(ancien, nouveau);
+    disque_rendre();
+    return r;
+}
+
+int fs_entree_suivante(const struct fichier_info *dossier, uint32_t *pos, char *nom, uint32_t *inode, uint8_t *type) {
+    disque_prendre();
+    int r = fs_entree_suivante_seul(dossier, pos, nom, inode, type);
+    disque_rendre();
+    return r;
+}
+
+int fs_dater(struct fichier_info *f, uint32_t acces, uint32_t modification) {
+    disque_prendre();
+    int r = fs_dater_seul(f, acces, modification);
+    disque_rendre();
+    return r;
+}
+
+int fs_permissions(struct fichier_info *f, uint16_t permissions) {
+    disque_prendre();
+    int r = fs_permissions_seul(f, permissions);
+    disque_rendre();
+    return r;
+}
+
+int fs_proprietaire(struct fichier_info *f, uint32_t uid, uint32_t gid) {
+    disque_prendre();
+    int r = fs_proprietaire_seul(f, uid, gid);
+    disque_rendre();
+    return r;
+}
+
+int fs_actualiser(struct fichier_info *f) {
+    disque_prendre();
+    int r = fs_actualiser_seul(f);
+    disque_rendre();
+    return r;
 }

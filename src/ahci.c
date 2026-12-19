@@ -5,6 +5,8 @@
 #include "pci.h"
 #include "io.h"
 #include "memoire.h"
+#include "interruptions.h"
+#include "tache.h"
 
 /* Registres de la carte (HBA), a l'adresse du BAR 5 ("ABAR") */
 #define HBA_CAP   0x00
@@ -76,6 +78,15 @@ static uint32_t secteurs;
 static char modele[41];
 static int present, sale;
 
+/* L'interruption : la carte previent quand une commande est finie. La tache qui attend
+ * s'endort au lieu de faire tourner le processeur en rond, et les autres travaillent. */
+static uint32_t masque_port;                    /* le bit de notre port dans HBA_IS */
+static int irq_ahci = -1;                       /* ligne d'interruption utilisee (-1 : on boucle) */
+static int sans_irq;                            /* "ahci=boucle" sur la ligne du noyau */
+static volatile uint32_t is_vu;                 /* P_IS lu et efface par l'interruption */
+static volatile uint32_t qui_attend;            /* la tache endormie, + 1 (0 : personne ; kmain porte le numero 0) */
+static volatile uint32_t nb_interruptions, nb_sommes;
+
 static inline uint32_t lire(volatile uint8_t *base, uint32_t r) { return *(volatile uint32_t *)(base + r); }
 static inline void ecrire(volatile uint8_t *base, uint32_t r, uint32_t v) { *(volatile uint32_t *)(base + r) = v; }
 
@@ -84,16 +95,30 @@ static int attendre_zero(volatile uint8_t *base, uint32_t r, uint32_t masque) {
     return -1;
 }
 
+static void attendre_commande(void);
+
 static void copier(void *dest, const void *src, uint32_t n) {
     uint32_t *d = dest; const uint32_t *s = src;
     for (uint32_t i = 0; i < n / 4; i++) d[i] = s[i];
 }
 
 /* Une commande ATA dans la case 0 ; les donnees passent par le tampon (octets : multiple de 512) */
+static int commande_seule(uint8_t cmd, uint32_t lba, uint32_t nombre, int ecrire_disque);
+
+/* Lancer et attendre d'un seul bloc, interruptions coupees : l'interruption de fin ne
+ * peut pas arriver entre le depart et le moment ou la tache s'endort. */
 static int commande(uint8_t cmd, uint32_t lba, uint32_t nombre, int ecrire_disque) {
+    uint32_t f = irq_couper();
+    int r = commande_seule(cmd, lba, nombre, ecrire_disque);
+    irq_restaurer(f);
+    return r;
+}
+
+static int commande_seule(uint8_t cmd, uint32_t lba, uint32_t nombre, int ecrire_disque) {
     uint32_t octets = nombre * 512, pages = (octets + TAILLE_PAGE - 1) / TAILLE_PAGE;
     if (attendre_zero(port, P_TFD, TFD_BSY | TFD_DRQ) < 0) return -1;
     ecrire(port, P_IS, 0xFFFFFFFFu);
+    is_vu = 0;
 
     uint8_t *f = table->cfis;
     for (int i = 0; i < 64; i++) f[i] = 0;
@@ -120,11 +145,46 @@ static int commande(uint8_t cmd, uint32_t lba, uint32_t nombre, int ecrire_disqu
     __asm__ volatile ("" : : : "memory");
 
     ecrire(port, P_CI, 1);                      /* c'est parti : la carte fait tout le travail */
-    uint32_t i = 0;
-    while ((lire(port, P_CI) & 1) && !(lire(port, P_IS) & IS_TFES) && i < ATTENTE_MAX) i++;
-    if ((lire(port, P_IS) & IS_TFES) || (lire(port, P_TFD) & TFD_ERR) || (lire(port, P_CI) & 1)) return -1;
+    attendre_commande();
+    if (((is_vu | lire(port, P_IS)) & IS_TFES) || (lire(port, P_TFD) & TFD_ERR) || (lire(port, P_CI) & 1)) return -1;
     return 0;
 }
+
+static void ahci_interruption(struct registres *r) {
+    (void)r;
+    if (!(lire(hba, HBA_IS) & masque_port)) return;   /* la ligne est peut-etre partagee */
+    uint32_t is = lire(port, P_IS);
+    ecrire(port, P_IS, is);                     /* effacer d'abord le port, puis la carte */
+    ecrire(hba, HBA_IS, masque_port);
+    is_vu |= is;
+    nb_interruptions++;
+    if (qui_attend) tache_reveiller_vite(qui_attend - 1);
+}
+
+/* Attendre la fin de la commande de la case 0. Endormi si on peut (l'interruption nous
+ * reveille ; au plus 20 ms par somme au cas ou elle se perdrait), sinon en boucle. */
+static void attendre_commande(void) {
+    uint32_t f = irq_couper();
+    if (irq_ahci >= 0 && tache_peut_dormir()) {
+        uint32_t debut = horloge_ticks();
+        while ((lire(port, P_CI) & 1) && !((is_vu | lire(port, P_IS)) & IS_TFES) &&
+               horloge_ticks() - debut < 500) {          /* 5 secondes : la carte ne repond plus */
+            qui_attend = tache_id() + 1;
+            nb_sommes++;
+            tache_dormir(20);
+            qui_attend = 0;
+        }
+    } else {
+        uint32_t i = 0;
+        while ((lire(port, P_CI) & 1) && !(lire(port, P_IS) & IS_TFES) && i < ATTENTE_MAX) i++;
+    }
+    irq_restaurer(f);
+}
+
+void ahci_sans_interruption(void) { sans_irq = 1; }
+int  ahci_irq(void) { return irq_ahci; }
+uint32_t ahci_interruptions(void) { return nb_interruptions; }
+uint32_t ahci_sommes(void) { return nb_sommes; }
 
 static void arreter_port(void) {
     ecrire(port, P_CMD, lire(port, P_CMD) & ~CMD_ST);
@@ -136,7 +196,8 @@ static void arreter_port(void) {
 int ahci_init(void) {
     const struct pci_appareil *a = pci_chercher(0x01, 0x06, 0x01);
     if (!a || (a->bar[5] & 1) || !(a->bar[5] & ~0xFu)) return -1;   /* le BAR 5 doit etre en memoire */
-    /* bit 1 : memoire ; bit 2 : bus master (la carte ecrit en RAM) ; bit 10 : pas d'interruption */
+    /* bit 1 : memoire ; bit 2 : bus master (la carte ecrit en RAM) ; bit 10 : pas d'interruption
+     * (on l'enleve plus bas si la ligne d'interruption est utilisable) */
     pci_ecrire16(a, 0x04, (uint16_t)(pci_lire16(a, 0x04) | 0x0006 | 0x0400));
     hba = (volatile uint8_t *)pages_mmio(a->bar[5] & ~0xFu, 0x1100);
     if (!hba) return -1;
@@ -152,7 +213,7 @@ int ahci_init(void) {
     for (int n = 0; n < 32 && !port; n++) {
         if (!(pi & (1u << n))) continue;
         volatile uint8_t *p = hba + 0x100 + n * 0x80;
-        if ((lire(p, P_SSTS) & 0xF) == 3 && lire(p, P_SIG) == 0x00000101) port = p;
+        if ((lire(p, P_SSTS) & 0xF) == 3 && lire(p, P_SIG) == 0x00000101) { port = p; masque_port = 1u << n; }
     }
     if (!port) return -1;
 
@@ -188,6 +249,17 @@ int ahci_init(void) {
     }
     for (int i = 39; i >= 0 && modele[i] == ' '; i--) modele[i] = 0;
     present = secteurs > 0;
+
+    /* L'interruption, si la ligne est libre (3 a 15, pas deja prise par un autre pilote) */
+    if (present && !sans_irq && a->irq >= 3 && a->irq <= 15 && !irq_occupee(a->irq)) {
+        ecrire(port, P_IS, 0xFFFFFFFFu);
+        ecrire(hba, HBA_IS, 0xFFFFFFFFu);
+        ecrire(port, P_IE, 0x7DC000FFu & ~0x80u);   /* fin de commande (DHRS) et toutes les erreurs */
+        irq_installer(a->irq, ahci_interruption);
+        ecrire(hba, HBA_GHC, lire(hba, HBA_GHC) | 2);          /* GHC.IE : la carte peut interrompre */
+        pci_ecrire16(a, 0x04, (uint16_t)(pci_lire16(a, 0x04) & ~0x0400));
+        irq_ahci = a->irq;
+    }
     return present ? 0 : -1;
 }
 

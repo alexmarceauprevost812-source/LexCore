@@ -2,6 +2,8 @@
 /* LexCore - le disque : AHCI (DMA) s'il y a une carte AHCI, sinon l'ancien pilote
  * ATA PIO (attente active, sans interruption disque), garde en secours. */
 #include "disque.h"
+#include "tache.h"
+#include "interruptions.h"
 #include "io.h"
 #include "ahci.h"
 
@@ -110,7 +112,7 @@ static void preparer(uint32_t lba, uint32_t nombre, uint8_t cmd) {   /* nombre :
     outb(R_COMMANDE, cmd);
 }
 
-int disque_lire(uint32_t lba, uint32_t nombre, void *tampon) {
+static int disque_lire_seul(uint32_t lba, uint32_t nombre, void *tampon) {
     if (avec_ahci) return ahci_lire(lba, nombre, tampon);
     if (!present || lba + nombre > secteurs) return -1;
     uint16_t *p = tampon;
@@ -131,7 +133,7 @@ int disque_lire(uint32_t lba, uint32_t nombre, void *tampon) {
     return res;
 }
 
-int disque_ecrire(uint32_t lba, uint32_t nombre, const void *tampon) {
+static int disque_ecrire_seul(uint32_t lba, uint32_t nombre, const void *tampon) {
     if (avec_ahci) return ahci_ecrire(lba, nombre, tampon);
     if (!present || lba + nombre > secteurs) return -1;
     const uint16_t *p = tampon;
@@ -156,7 +158,7 @@ int disque_ecrire(uint32_t lba, uint32_t nombre, const void *tampon) {
 
 /* Vider le cache du disque (FLUSH CACHE) : comme Linux, seulement pour sync/fsync
  * et toutes les quelques secondes, pas apres chaque secteur (tres lent). */
-int disque_vider(void) {
+static int disque_vider_seul(void) {
     if (avec_ahci) return ahci_vider();
     if (!present) return -1;
     uint32_t f = irq_couper();
@@ -168,4 +170,49 @@ int disque_vider(void) {
     }
     irq_restaurer(f);
     return res;
+}
+
+/* ---------- Le verrou du disque ----------
+ * Une tache qui attend la fin d'une commande AHCI s'endort, et les autres tournent.
+ * ext2 (son cache, ses blocs retenus, le superbloc) et les tampons du pilote ne
+ * supportent pas deux taches a la fois : un seul entre, les autres attendent leur tour.
+ * Le verrou se reprend par la meme tache (ext2 s'appelle lui-meme). */
+static uint32_t verrou_tache;           /* qui le tient (numero de tache) */
+static uint32_t verrou_profondeur;      /* combien de fois il l'a pris */
+static uint32_t verrou_attente;         /* combien attendent */
+static uint32_t verrou_contentions;     /* combien de fois quelqu'un a du attendre (essais) */
+
+void disque_prendre(void) {
+    uint32_t f = irq_couper();
+    uint32_t moi = tache_id();
+    while (verrou_profondeur && verrou_tache != moi) {
+        verrou_contentions++;
+        verrou_attente++;
+        tache_attendre_es(tache_es_generation(), &verrou_tache, 20);
+        verrou_attente--;
+    }
+    verrou_tache = moi;
+    verrou_profondeur++;
+    irq_restaurer(f);
+}
+
+void disque_rendre(void) {
+    uint32_t f = irq_couper();
+    if (verrou_profondeur && verrou_tache == tache_id() && --verrou_profondeur == 0) {
+        verrou_tache = 0;
+        if (verrou_attente) tache_es_signaler(&verrou_tache);
+    }
+    irq_restaurer(f);
+}
+
+uint32_t disque_contentions(void) { return verrou_contentions; }
+
+int disque_lire(uint32_t lba, uint32_t nombre, void *tampon) {
+    disque_prendre(); int r = disque_lire_seul(lba, nombre, tampon); disque_rendre(); return r;
+}
+int disque_ecrire(uint32_t lba, uint32_t nombre, const void *tampon) {
+    disque_prendre(); int r = disque_ecrire_seul(lba, nombre, tampon); disque_rendre(); return r;
+}
+int disque_vider(void) {
+    disque_prendre(); int r = disque_vider_seul(); disque_rendre(); return r;
 }

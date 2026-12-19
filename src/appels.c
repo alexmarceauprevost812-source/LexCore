@@ -120,10 +120,27 @@ static void copier_chaine(char *dest, const char *src) { while ((*dest++ = *src+
 
 /* ---------- Descripteurs : console, fichiers, tubes ---------- */
 
+/* Un appel peut s'endormir (attendre le disque) : un autre thread du meme processus
+ * pourrait alors fermer le descripteur et liberer l'objet sous nos pieds. Chaque objet
+ * trouve ici est donc tenu (une reference de plus) jusqu'a la fin de l'appel. */
+static void tenir(struct objet *o) {
+    void **t = tache_tenus();
+    for (int i = 0; i < TACHE_TENUS; i++) if (t[i] == o) return;
+    for (int i = 0; i < TACHE_TENUS; i++) if (!t[i]) { t[i] = objet_prendre(o); return; }
+}
+
+void appels_lacher_tenus(void) {
+    void **t = tache_tenus();
+    for (int i = 0; i < TACHE_TENUS; i++)
+        if (t[i]) { struct objet *o = t[i]; t[i] = 0; objet_lacher(o); }
+}
+
 static struct objet *descripteur(int fd) {
     struct processus_info *p = tache_processus();
     if (!p || fd < 0 || fd >= FD_MAX) return 0;
-    return p->fds[fd];
+    struct objet *o = p->fds[fd];
+    if (o) tenir(o);
+    return o;
 }
 
 /* Range l'objet dans le plus petit descripteur libre >= min */
@@ -2302,9 +2319,11 @@ uint32_t appel_systeme(struct registres *r) {
     tache_noter_appel(r->eax);
     switch (r->eax) {
     case SYS_EXIT:                             /* ce thread seulement */
+        appels_lacher_tenus();
         tache_terminer_thread((int)(b & 0xFF));
         return ordonnanceur((uint32_t)r);      /* ne revient jamais a ce thread */
     case SYS_EXIT_GROUP:                       /* tout le processus */
+        appels_lacher_tenus();
         tache_terminer_courante((int)(b & 0xFF));
         return ordonnanceur((uint32_t)r);      /* ne revient jamais a ce programme */
     case SYS_SCHED_YIELD:

@@ -37,7 +37,56 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.32 (l'horloge ne perd plus de temps)
+## État actuel : v0.33 (le disque prévient par interruption ; les autres tournent pendant qu'il travaille)
+
+**Avant :** quand un programme lisait le disque, le processeur tournait en rond en attendant la fin de chaque commande AHCI, interruptions coupées. Personne d'autre ne pouvait travailler pendant ce temps.
+
+**Maintenant :** la carte AHCI envoie une interruption quand une commande est finie. La tâche qui attend s'endort, les autres tournent, et l'interruption la réveille. Elle passe alors devant les autres, pour ne pas attendre le prochain tic d'horloge (10 ms).
+
+Ce changement en ouvre d'autres : un appel système peut maintenant s'endormir au milieu d'ext2. Quatre protections :
+1. **Le verrou du disque :** ext2 (cache, blocs retenus, superbloc, cartes de bits), les tampons du pilote et les objets partagés de `mmap` passent une tâche à la fois. Les autres attendent leur tour en dormant. Une même tâche peut le reprendre (ext2 s'appelle lui-même).
+2. **Les objets tenus :** chaque fichier ouvert qu'un appel utilise est gardé en vie jusqu'à la fin de l'appel, même si un autre thread fait `close` (comme Linux). Ça bouche aussi un trou plus ancien : un `read` bloqué sur un tube pendant qu'un autre thread fermait le descripteur.
+3. **Les copies sûres :** ext2 copie vers et depuis les programmes avec `copie_sure`. Si un autre thread a fait `munmap` pendant l'attente, l'appel rend une erreur au lieu de planter le noyau.
+4. **Un processus qui se termine** ferme ses fichiers avant d'être marqué terminé : il peut encore attendre le disque. Sans ça, il ne pourrait pas attendre son tour au verrou.
+
+Et un filet de sécurité : **la quarantaine**. Un objet fermé n'est pas rendu au tas tout de suite : il est marqué mort, avec une position piégée, et il attend parmi les 32 derniers fermés. S'il est modifié après sa fermeture, le noyau le compte, et un essai vérifie que ça reste à 0.
+
+**Mesuré** (QEMU, AHCI) :
+
+| | En boucle (`ahci=boucle`) | Avec l'interruption |
+|---|---|---|
+| Disque brut (noyau) | ~85 Mo/s | ~80 Mo/s |
+| ext2 lecture du disque (noyau) | ~46 Mo/s | ~44 Mo/s |
+| Une autre tâche pendant une lecture de 4 Mo | compteur à **0** | compteur **+12 millions** |
+
+Nouveaux essais :
+- **Dans le noyau :** une tâche « compteur » tourne pendant une lecture de 4 Mo, faite d'un seul appel, interruptions coupées. Deux tâches écrivent, relisent (cache vidé) et effacent dans ext2 en même temps : elles se croisent environ 200 fois au verrou, et tout est juste et rendu.
+- **`/bin/course`, un vrai programme :**
+  - `close` pendant un gros `read` : 4 sur 4 arrivent pendant la lecture, et les octets lus sont justes ;
+  - `close` pendant un `read` bloqué sur un tube : le `read` reçoit les données ;
+  - `munmap` du tampon pendant un `read` : 4 lectures sur 4 sont coupées, sans plantage ;
+  - 3 processus écrivent, relisent et effacent leurs fichiers en même temps.
+
+Les contre-épreuves faites :
+- **sans verrou :** 9 essais tombent et e2fsck trouve le disque abîmé ;
+- **sans objets tenus :** l'essai du tube tombe ;
+- **sans copie sûre :** PANIQUE du noyau ;
+- **une écriture exprès dans un objet fermé :** la quarantaine la voit.
+
+`ahci=boucle` sur la ligne du noyau garde l'ancienne attente en boucle.
+
+**Une erreur trouvée en route :** la tâche du noyau porte le numéro 0, qui voulait aussi dire « personne n'attend ». Le réveil rapide ne la trouvait jamais, et le disque tombait à 3 Mo/s pour elle seule. Corrigé (le numéro est rangé + 1).
+
+**Une deuxième erreur, de la v0.30 :** l'essai « la carte AHCI est utilisée » regardait si le nom du pilote commençait par un A. Or « ATA, PIO » commence aussi par un A : l'essai aurait passé même sur le vieux pilote. Il demande maintenant au pilote s'il fait du DMA. Le pilote PIO l'a montré en faisant tomber les nouveaux essais AHCI.
+
+Limites honnêtes :
+- **Un seul verrou pour tout le disque**, comme le « grand verrou » des débuts de Linux. Deux programmes qui lisent deux fichiers différents passent quand même l'un après l'autre. Ce qui change, c'est que le processeur sert aux autres pendant ce temps.
+- **Une commande à la fois** (case 0 sur 32 ; NCQ pas utilisé).
+- **L'interruption est partagée à l'ancienne** (ligne PCI par le PIC, pas de MSI ni d'APIC). Si un autre pilote a déjà pris la ligne, on revient à l'attente en boucle.
+- Le PIO (le pilote de secours) attend toujours en boucle.
+- La quarantaine attrape une écriture dans un objet fermé, pas une simple lecture.
+
+### v0.32 : l'horloge ne perd plus de temps
 
 **Le défaut :** l'horloge comptait un tic par interruption du minuteur (100 par seconde). Quand le noyau gardait les interruptions coupées longtemps (un gros appel système, le disque), les tics de ce temps-là étaient perdus : un seul était compté à la fin. L'heure des programmes prenait du retard, et leurs mesures de vitesse mentaient (voir v0.31).
 
@@ -462,8 +511,8 @@ code=130
 | `src/pages.c` | Pagination ; plan mémoire de Linux i386 (programmes en bas, noyau à 3 Go) | ✅ |
 | `src/tas.c` | Tas du noyau : `kmalloc` / `kfree` | ✅ |
 | `src/tache.c` | Tâches, ordonnanceur préemptif (tourniquet de 10 ms), sommeil, **threads** (TLS et masque de signaux par thread), `futex` | ✅ |
-| `src/disque.c` | Le disque : AHCI d'abord, sinon le pilote ATA (IDE) en PIO, gardé en secours | ✅ |
-| `src/ahci.c` | Pilote AHCI (SATA) : la carte copie elle-même (DMA) | ✅ |
+| `src/disque.c` | Le disque : AHCI d'abord, sinon le pilote ATA (IDE) en PIO, gardé en secours ; le verrou du disque | ✅ |
+| `src/ahci.c` | Pilote AHCI (SATA) : la carte copie elle-même (DMA) et prévient par interruption | ✅ |
 | `src/pci.c` | Le bus PCI : trouver les cartes (disque, écran, réseau) | ✅ |
 | `src/fichiers.c` | Système de fichiers ext2 en lecture et écriture (le format de Linux) : créer, écrire, tronquer, renommer, supprimer, dossiers ; cache de blocs | ✅ |
 | `src/descripteurs.c` | Descripteurs partagés entre processus : console, fichiers et **tubes** (`pipe`) | ✅ |

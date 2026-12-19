@@ -121,6 +121,8 @@ void idt_init(void) {
     pic_remapper();
 }
 
+int irq_occupee(int irq) { return irq >= 0 && irq < 16 && irqs[irq] != 0; }
+
 void irq_installer(int irq, gestionnaire_irq g) {
     irqs[irq] = g;
     pic_demasquer(irq);
@@ -155,8 +157,13 @@ static int signal_de_faute(uint32_t numero) {
 }
 
 static uint32_t isr_traiter(struct registres *r) {
-    if (r->numero == 0x80) return appel_systeme(r);
-    if (r->numero == 0x81) return portail_appel(r);
+    if (r->numero == 0x80 || r->numero == 0x81) {
+        uint32_t moi = tache_id();
+        appels_lacher_tenus();                 /* restes d'un appel qui a cede la main (sched_yield) */
+        uint32_t esp = r->numero == 0x80 ? appel_systeme(r) : portail_appel(r);
+        if (tache_id() == moi) appels_lacher_tenus();
+        return esp;
+    }
 
     if (r->numero == 14 && !(r->code_erreur & 1)) {   /* page absente : peut-etre promise par mmap */
         uint32_t cr2;
@@ -213,7 +220,7 @@ static uint32_t isr_traiter(struct registres *r) {
     if (irq >= 8) outb(0xA0, 0x20);           /* fin d'interruption (EOI) */
     outb(0x20, 0x20);
 
-    if (irq == 0 && ordonnanceur) return ordonnanceur((uint32_t)r);   /* preemption */
+    if ((tache_reordonner() || irq == 0) && ordonnanceur) return ordonnanceur((uint32_t)r);   /* preemption */
     return (uint32_t)r;
 }
 

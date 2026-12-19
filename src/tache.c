@@ -33,6 +33,7 @@ struct tache {
     uint32_t effacer_tid;      /* CLONE_CHILD_CLEARTID / set_tid_address : 0 ici a la fin + futex */
     uint32_t dernier_appel;    /* numero de l'appel systeme en cours (SA_RESTART) */
     int doit_mourir;           /* exit_group d'un autre thread : partir au retour vers le programme */
+    void *tenus[TACHE_TENUS];  /* objets ouverts gardes en vie pendant l'appel systeme (appels.c) */
     int futex_attente;         /* endormie dans futex(FUTEX_WAIT) */
     int attend_es;             /* endormie en attendant une entree/sortie (tube, socket, poll...) */
     const void *attend_cle;    /* l'objet attendu (tube, canal...) ; 0 = n'importe lequel (poll, epoll) */
@@ -52,6 +53,8 @@ static struct zombie *zombies;
 static void zero(void *p, uint32_t n) { uint8_t *o = p; while (n--) *o++ = 0; }
 
 static struct tache *courante, *inactive;
+static struct tache *favorite;              /* reveillee par une interruption : elle passe devant */
+static volatile int reordonner;             /* l'interruption demande de changer de tache tout de suite */
 static uint32_t prochain_id, nombre;
 static int dernier_code;
 
@@ -60,6 +63,7 @@ static void ramasser(void) {
     struct tache *prec = courante, *t = courante->suivante;
     while (t != courante) {
         if (t->etat == TERMINEE) {
+            if (t == favorite) favorite = 0;
             prec->suivante = t->suivante;
             /* les threads partagent memoire et processus : le dernier les libere */
             if (t->proc) {
@@ -93,6 +97,8 @@ static uint32_t ordonnancer(uint32_t esp) {
         if (t->etat == PRETE && t != inactive) { choix = t; break; }
     }
     if (!choix) choix = inactive;              /* personne a faire tourner */
+    if (favorite && favorite->etat == PRETE) choix = favorite;   /* le disque vient de la reveiller */
+    favorite = 0;
 
     /* Registres FPU/SSE : seuls les programmes s'en servent */
     if (choix != courante) {
@@ -151,6 +157,7 @@ static struct tache *nouvelle(const char *nom, uint32_t *rep, int utilisateur) {
     t->effacer_tid = t->dernier_appel = t->nb_appels = t->tics_prog = t->tics_noyau = 0;
     for (int i = 0; i < TLS_ENTREES; i++) t->tls[i].base = t->tls[i].limite = t->tls[i].utilise = 0;
     t->doit_mourir = t->futex_attente = 0;
+    for (int i = 0; i < TACHE_TENUS; i++) t->tenus[i] = 0;
     t->futex_phys = t->futex_bitset = 0;
     zero(&t->masque, sizeof t->masque);
     return t;
@@ -234,6 +241,7 @@ void tache_init(void) {
     t->effacer_tid = t->dernier_appel = t->nb_appels = t->tics_prog = t->tics_noyau = 0;
     for (int i = 0; i < TLS_ENTREES; i++) t->tls[i].base = t->tls[i].limite = t->tls[i].utilise = 0;
     t->doit_mourir = t->futex_attente = 0;
+    for (int i = 0; i < TACHE_TENUS; i++) t->tenus[i] = 0;
     t->etat = PRETE;
     t->pile = 0;
     t->repertoire = pages_noyau();
@@ -321,7 +329,6 @@ static struct tache *trouver(uint32_t id) {
  * fichiers et laisse son code de sortie a son parent. (interruptions coupees) */
 static void finir_thread(int code) {
     tache_es_signaler(0);                       /* waitpid, pthread_join, tubes fermes : reverifier */
-    courante->etat = TERMINEE;
     struct processus_info *p = courante->proc;
     if (p) {
         /* CLONE_CHILD_CLEARTID : pthread_join attend que ce mot passe a 0 */
@@ -329,15 +336,18 @@ static void finir_thread(int code) {
             *(volatile uint32_t *)courante->effacer_tid = 0;
             tache_futex_reveiller(courante->effacer_tid, 1, 0xFFFFFFFFu);
         }
-        if (--p->vivants > 0) return;          /* d'autres threads continuent */
+        if (--p->vivants > 0) { courante->etat = TERMINEE; return; }   /* d'autres threads continuent */
         if (p->en_sortie) code = p->code_sortie;
     }
     dernier_code = code;
+    /* Fermer les fichiers et rendre la memoire partagee peut ecrire sur le disque, donc
+     * attendre (le verrou du disque, la fin d'une commande) : on n'est pas encore TERMINEE. */
     if (p) descripteurs_fermer(p, 0);          /* les tubes voient la fin */
     if (courante->repertoire) {                /* sa memoire partagee : les autres la gardent */
         pages_retirer_partagees(courante->repertoire);
         partage_ramasser();
     }
+    courante->etat = TERMINEE;
     /* ses propres zombies ne seront jamais lus : on les oublie */
     for (struct zombie **z = &zombies; *z; ) {
         if ((*z)->ppid == courante->tgid) { struct zombie *x = *z; *z = x->suivant; kfree(x); }
@@ -387,6 +397,13 @@ void tache_terminer_thread(int code) {
 }
 
 int tache_doit_mourir(void) { return courante->doit_mourir; }
+void **tache_tenus(void) { return courante->tenus; }
+
+/* Peut-on s'endormir ici (attendre le disque) ? Pas avant l'ordonnanceur, pas la tache
+ * inactive (elle doit toujours pouvoir tourner), pas un thread deja termine. */
+int tache_peut_dormir(void) {
+    return ordonnanceur && courante && courante != inactive && courante->etat != TERMINEE;
+}
 
 /* waitpid : pid = -1 pour n'importe quel enfant. Renvoie le pid de l'enfant
  * termine, 0 si aucun n'est fini (sans_attente), ou -10 (ECHILD) sans enfant. */
@@ -514,6 +531,24 @@ void tache_reveiller(uint32_t id) {
 struct masque_thread *tache_masque_de(uint32_t id) {
     struct tache *t = trouver(id);
     return t && t->proc ? &t->masque : 0;
+}
+
+/* Depuis une interruption (fin d'une commande du disque) : la tache reprend tout de
+ * suite, au lieu d'attendre le prochain tic (10 ms) pendant que les autres finissent leur tour. */
+void tache_reveiller_vite(uint32_t id) {
+    struct tache *t = trouver(id);
+    if (t && t->etat == ENDORMIE) {
+        t->etat = PRETE;
+        t->futex_attente = 0;
+        favorite = t;
+        reordonner = 1;
+    }
+}
+
+int tache_reordonner(void) {
+    int r = reordonner;
+    reordonner = 0;
+    return r;
 }
 
 void tache_reveiller_thread(uint32_t id) {

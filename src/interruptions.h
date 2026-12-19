@@ -27,6 +27,7 @@ void gdt_tls(int i, uint32_t base, uint32_t limite_pages);
 #define TLS_ENTREES    3
 void idt_init(void);
 void irq_installer(int irq, gestionnaire_irq g);
+int  irq_occupee(int irq);                  /* un pilote a deja pris cette ligne ? */
 
 void horloge_init(uint32_t frequence);
 uint32_t horloge_ticks(void);
