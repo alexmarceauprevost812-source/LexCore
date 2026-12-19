@@ -37,7 +37,30 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.26 (blindage : de vrais utilisateurs, et Wine ne tourne plus en root)
+## État actuel : v0.27 (blindage : l'enclos, Wine ne voit plus tout le disque)
+
+**Wine et ses `.exe` vivent maintenant dans un enclos.** Avant, Wine voyait tout le disque par `Z:\` (lisible par tous). Maintenant, le noyau lui donne une **liste de dossiers permis**. Hors de la liste, un fichier **n'existe pas** (`ENOENT`). C'est la même idée que Landlock dans Linux.
+
+| Dans l'enclos de Wine | Droit |
+|---|---|
+| `/home/wine`, `/tmp`, `/dev/shm` | lecture et écriture |
+| `/opt/wine`, `/lib`, `/lib32`, `/etc`, `/dev`, `/sys` | lecture seule (écrire, effacer, `chmod` : `EACCES`) |
+| le `.exe` lancé lui-même | lecture seule (pas le reste de son dossier) |
+| tout le reste (`/root`, `/bin`, `/bienvenue.txt`...) | n'existe pas |
+
+- **Le noyau juge le vrai chemin**, une fois les liens symboliques suivis et les `.` et `..` enlevés. Un lien vers `/` (le `Z:` de Wine), un lien relatif ou des `..` ne font pas sortir de l'enclos.
+- **Les dossiers de passage** (`/`, `/home`...) se laissent traverser et lister, mais n'y montrent que le chemin vers l'enclos. On n'y crée rien.
+- **L'enclos ne s'enlève jamais et ne s'élargit jamais** : il passe aux enfants (`fork`) et reste après `execve`.
+- **Le Portail** y fait entrer Wine quand root lance un `.exe` (avec l'utilisateur `wine` de la v0.26).
+- **Un appel propre à LexCore** (numéro 1000) permet à un programme d'entrer lui-même dans un enclos : lignes `r /chemin` (lecture) ou `w /chemin` (lecture et écriture).
+
+**Nouvel essai `/bin/enclos`** (25 vérifications) : un enfant entre dans un enclos et essaie toutes les portes vers un secret (chemin direct, lien absolu, lien relatif, lien vers `/`, `..`, `rename` vers le dehors, lister `/`, s'élargir, `fork`, `execve`). **`make test-wine`** demande à `cmd.exe` si `Z:\bienvenue.txt` existe : il doit être caché. **Contre-épreuve** : quand le jugement de l'enclos est coupé dans le noyau, les deux essais tombent en échec.
+
+L'enclos a aussi fait trouver un piège en route : les marques de l'enclos d'un fichier tout juste créé n'étaient pas initialisées. Le vieil essai de mémoire partagée l'a attrapé ; c'est corrigé, avec un essai de plus (`lseek` puis `fchmod` dans l'enclos).
+
+Limites honnêtes : l'enclos ne s'applique que par le Portail (root qui lance un `.exe`) ou par l'appel 1000 ; lancer `/opt/wine/bin/wine` à la main en root ne l'enferme pas. Le « portail natif » de LexCore (sans Wine) n'est pas encore enfermé. `/proc` reste visible (il est fabriqué par le noyau, pas sur le disque). Les chemins de plus de 127 caractères ne peuvent pas être une entrée de la liste. L'appel 1000 n'existe que dans LexCore (Linux a Landlock, avec trois appels plus complexes).
+
+### v0.26 : blindage, de vrais utilisateurs et Wine ne tourne plus en root
 
 **Chaque processus a maintenant une identité, comme sous Linux.** Il y a deux utilisateurs : `root` (0), le système, et `wine` (1000), le monde Windows. Avant, tout tournait en root et les permissions des fichiers étaient gardées sans être respectées. Maintenant, LexCore les fait respecter.
 
@@ -55,7 +78,7 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 
 Cet essai a aussi trouvé un vieux bogue : `kill(-1)` envoyait le signal à l'appelant lui-même. Sous Linux, il l'épargne ; c'est corrigé.
 
-Limites honnêtes : les bits setuid et setgid des fichiers sont gardés mais **pas appliqués** (lancer un programme setuid ne change pas d'identité). Il n'y a pas d'identité « système de fichiers » à part (`setfsuid` rend l'effective). Les ACL et les « capabilities » de Linux n'existent pas : root a tout ou rien. Wine voit encore tout le disque en lecture par `Z:\` (l'« enclos » serait une étape à part).
+Limites honnêtes : les bits setuid et setgid des fichiers sont gardés mais **pas appliqués** (lancer un programme setuid ne change pas d'identité). Il n'y a pas d'identité « système de fichiers » à part (`setfsuid` rend l'effective). Les ACL et les « capabilities » de Linux n'existent pas : root a tout ou rien. Wine voit encore tout le disque en lecture par `Z:\` (corrigé en v0.27 par l'enclos).
 
 ### v0.25 : blindage, les limites par processus
 
@@ -389,7 +412,7 @@ Depuis Windows (PowerShell) :
    - étape 1 ✅ premier `.exe` natif (chargeur PE, kernel32 minimal : 4 fonctions) ;
    - étape 2 : un côté Linux assez fort pour Wine — a. bibliothèques dynamiques ✅ ; b. threads (`clone`, `futex`, TLS) ✅ ; c. mémoire partagée ✅, journal `trace` ✅, sockets Unix avec `SCM_RIGHTS` ✅, `poll`/`select`/`epoll`/`eventfd` ✅, minuteries et `MAP_FIXED` bas ✅ ; d. ce que Wine demande : verrous, permissions, `/proc/self/exe` ✅, `wine --version` et `wineserver` ✅ ;
    - étape 3 ✅ Wine en mode console, branché au Portail : `wineboot -i` ✅, `bonjour.exe` et `cmd /c echo` par Wine ✅, le Portail confie les `.exe` à Wine ✅ (le chargeur maison reste en secours) ;
-   - étape 3b, blindage (en cours : Portail strict ✅, audit des pointeurs ✅, copie qui rend `EFAULT` ✅, orphelins libérés au démarrage ✅, limites par processus ✅, vrais utilisateurs et Wine sous l'utilisateur `wine` ✅) : que les deux mondes ne puissent pas se nuire. Limites par processus (mémoire, processeur, fichiers ouverts) que LexCore fait respecter ; permissions de fichiers appliquées et un utilisateur à part pour Wine ; un Portail qui refuse proprement tout fichier douteux (ELF ou `.exe` tronqué, invalide, piégé), avec un essai pour chaque cas; au démarrage, libérer les fichiers « orphelins » (effacés mais encore ouverts quand la machine a été coupée), comme Linux ;
+   - étape 3b, blindage (en cours : Portail strict ✅, audit des pointeurs ✅, copie qui rend `EFAULT` ✅, orphelins libérés au démarrage ✅, limites par processus ✅, vrais utilisateurs et Wine sous l'utilisateur `wine` ✅, l'enclos ✅) : que les deux mondes ne puissent pas se nuire. Limites par processus (mémoire, processeur, fichiers ouverts) que LexCore fait respecter ; permissions de fichiers appliquées et un utilisateur à part pour Wine ; un Portail qui refuse proprement tout fichier douteux (ELF ou `.exe` tronqué, invalide, piégé), avec un essai pour chaque cas; au démarrage, libérer les fichiers « orphelins » (effacés mais encore ouverts quand la machine a été coupée), comme Linux ;
    - étape 4 : graphisme (framebuffer, serveur d'affichage), le Bloc-notes de Wine ;
    - étape 4b, vrai PC : démarrer LexCore depuis une **clé USB**, sans toucher au disque de l'ordinateur. Il faut le démarrage UEFI (GRUB), un pilote de disque moderne (AHCI, puis NVMe) et le clavier USB. Une partition sur le disque, seulement quand tout marche sur la clé ;
    - étape 5 : vers les jeux (64 bits, souris, son, réseau, Vulkan, DXVK), à discuter avant de commencer.

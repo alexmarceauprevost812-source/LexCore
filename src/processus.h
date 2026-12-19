@@ -6,6 +6,7 @@
 #include "fichiers.h"
 #include "descripteurs.h"
 #include "identite.h"
+#include "enclos.h"
 #include "signaux.h"
 
 /* Ce que le noyau retient pour chaque processus */
@@ -45,6 +46,7 @@ struct processus_info {
     struct limite limites[LIMITES];     /* setrlimit / prlimit */
     uint32_t tics_cpu;                  /* processeur use par tous ses threads (tics de 10 ms) : RLIMIT_CPU */
     struct identite id;                 /* utilisateur et groupes (0 = root au depart) */
+    struct enclos enclos;               /* dossiers permis (nb = 0 : tout le disque) */
 };
 
 /* Valeurs de depart des limites (le premier processus ; les autres en heritent) */
@@ -59,13 +61,15 @@ struct chargement {
     uint32_t ligne_commande;
     const char *exe;                    /* programme vraiment charge (/proc/self/exe) : wine pour un .exe */
     int vers_wine;                      /* root lance un .exe : le processus devient l'utilisateur wine */
+    char exe_windows[ENCLOS_CHEMIN];    /* le vrai chemin du .exe, permis dans l'enclos de Wine */
 };
 
 /* L'utilisateur a part du monde Windows : Wine ne tourne jamais en root */
 #define WINE_UID    1000
 #define WINE_GID    1000
 #define WINE_MAISON "/home/wine"
-void processus_devenir_wine(struct identite *id);
+/* Le Portail confie un .exe a Wine : utilisateur wine, et l'enclos du monde Windows */
+void processus_entrer_monde_windows(struct processus_info *p, const struct chargement *c);
 
 /* Codes d'erreur (negatifs) :
  *   -1 introuvable  -2 format inconnu  -3 adresses interdites  -4 memoire

@@ -90,6 +90,9 @@ taper "bonjour.exe un deux; echo code-portail=\$?"
 attendre 'code-portail=[0-9]' 900
 taper "/opt/wine/lib/wine/i386-windows/cmd.exe /c set /a 6*7; echo; echo code-cmd=\$?"   # 42 : absent de la commande tapee
 attendre 'code-cmd=[0-9]' 900
+# L'enclos : bienvenue.txt est lisible par tous, mais hors des dossiers permis a Wine
+taper "/opt/wine/lib/wine/i386-windows/cmd.exe /c 'if exist Z:\\bienvenue.txt (echo bienvenue-VUE) else (echo bienvenue-CACHEE)'; echo code-enclos=\$?"
+attendre 'code-enclos=[0-9]' 600
 taper "sleep 8; sync; echo fini-wine"      # wineserver s'arrete seul
 attendre '^fini-wine' 120
 sleep 10                       # le temps qu'un plantage a la fermeture se montre
@@ -105,6 +108,14 @@ verifier '"Z:\\bin\\bonjour.exe" un deux' "Wine lui passe ses arguments"
 verifier 'code-portail=0' "bonjour.exe se termine avec le code 0"
 verifier '^(.*[^0-9*])?42([^0-9].*)?$' "wine cmd /c set /a 6*7 repond 42"
 verifier 'code-cmd=0' "cmd.exe se termine avec le code 0"
+# La reponse de cmd.exe, seule sur sa ligne : sans les codes d'ecran (ESC[?25l...), et
+# pas la commande tapee, que la console coupe a 80 colonnes ("bienvenue-VUE) else...")
+reponse=$(tr -d '\r' < "$TRAVAIL/essai.txt" | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' | grep -aE '^bienvenue-(VUE|CACHEE)$')
+if [ "$reponse" = "bienvenue-CACHEE" ]; then
+    echo "  [ok] l'enclos : Wine ne voit pas bienvenue.txt par Z: (hors des dossiers permis)"
+else
+    echo "  [ECHEC] l'enclos : cmd.exe a repondu \"$reponse\" pour bienvenue.txt par Z:"; echecs=$((echecs + 1))
+fi
 # wineserver range ses prises dans /tmp/.wine-<uid> : celui de l'utilisateur wine, jamais celui de root
 tmp=$(debugfs -R "ls /tmp" "$TRAVAIL/essai.img" 2>/dev/null)
 if echo "$tmp" | grep -q '\.wine-1000' && ! echo "$tmp" | grep -q '\.wine-0\b'; then

@@ -176,10 +176,13 @@ static int commence_par(const char *s, const char *prefixe) {
     return 1;
 }
 
-void processus_devenir_wine(struct identite *id) {
+void processus_entrer_monde_windows(struct processus_info *p, const struct chargement *c) {
+    struct identite *id = &p->id;
     id->uid = id->euid = id->suid = WINE_UID;
     id->gid = id->egid = id->sgid = WINE_GID;
     id->nb_groupes = 0;
+    /* Un enclos deja la (pose par un parent) reste tel quel : il ne s'elargit jamais */
+    if (!p->enclos.nb) enclos_wine(&p->enclos, c->exe_windows);
 }
 
 static int par_wine(const char *chemin, char *const argv[], char *const envp[], struct chargement *res) {
@@ -207,8 +210,16 @@ static int par_wine(const char *chemin, char *const argv[], char *const envp[], 
         env[k++] = "LOGNAME=wine";
         env[k] = 0;
     }
+    /* Le vrai chemin du .exe (liens suivis) : la seule chose de son dossier que Wine verra */
+    char reel[512];
+    if (vers_wine && fs_chemin_reel(chemin, reel, sizeof reel) < 0) return -1;
     int r = processus_charger(WINE_LANCEUR, nouveaux, vers_wine ? env : envp, res);
-    if (r == 0) res->vers_wine = vers_wine;    /* l'identite change seulement si le chargement reussit */
+    if (r == 0 && vers_wine) {                 /* l'identite change seulement si le chargement reussit */
+        uint32_t i = 0;
+        for (; reel[i] && i < ENCLOS_CHEMIN - 1; i++) res->exe_windows[i] = reel[i];
+        res->exe_windows[i] = 0;
+        res->vers_wine = 1;
+    }
     return r;
 }
 
@@ -408,7 +419,7 @@ int processus_lancer(const char *chemin, char *const argv[]) {
     proc->masque_creation = 022;
     processus_limites_defaut(proc);
     for (int i = 0; i < 255 && c.exe[i]; i++) proc->exe[i] = c.exe[i];
-    if (c.vers_wine) processus_devenir_wine(&proc->id);
+    if (c.vers_wine) processus_entrer_monde_windows(proc, &c);
     processus_reinitialiser_memoire(proc, &c);
     proc->monde = c.monde;
     proc->ligne_commande = c.ligne_commande;

@@ -14,6 +14,8 @@ struct fichier_info {
     int prise;                  /* socket Unix (bind sur un chemin) */
     uint32_t liens;             /* noms qui menent a lui (0 : efface, encore ouvert) */
     uint32_t uid, gid;          /* proprietaire et groupe */
+    uint8_t ferme;              /* l'enclos le laisse voir, mais en lecture seule */
+    uint8_t passage;            /* dossier qui mene a l'enclos : on n'y voit que le chemin */
 };
 
 typedef void (*rappel_lister)(const char *nom, const struct fichier_info *info, void *contexte);
@@ -21,6 +23,8 @@ typedef void (*rappel_lister)(const char *nom, const struct fichier_info *info, 
 int  fs_monter(void);                                    /* 0 si ext2 reconnu */
 int  fs_liberer_orphelins(void);   /* au montage : libere les fichiers effaces restes ouverts ; rend leur nombre */
 int  fs_chercher(const char *chemin, struct fichier_info *info);        /* suit les liens */
+int  fs_chemin_reel(const char *chemin, char *reel, uint32_t taille);   /* liens suivis, "." et ".." enleves */
+int  fs_enclos_montre(const char *dossier_reel, const char *nom);      /* getdents : ce nom se voit-il ? */
 int  fs_chercher_lien(const char *chemin, struct fichier_info *info);   /* sans suivre le dernier (lstat) */
 int  fs_lien_lire(const struct fichier_info *f, char *cible, uint32_t taille);   /* readlink */
 void fs_ouvert_prendre(uint32_t inode);   /* un objet ouvert de plus sur ce fichier */

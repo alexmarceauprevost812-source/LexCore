@@ -459,6 +459,10 @@ const struct identite *identite_courante(void) {
     return courante && courante->proc ? &courante->proc->id : &identite_racine;
 }
 
+const struct enclos *enclos_courant(void) {
+    return courante && courante->proc && courante->proc->enclos.nb ? &courante->proc->enclos : 0;
+}
+
 int identite_membre(const struct identite *i, uint32_t gid) {
     if (i->egid == gid) return 1;
     for (uint32_t k = 0; k < i->nb_groupes && k < GROUPES_MAX; k++) if (i->groupes[k] == gid) return 1;

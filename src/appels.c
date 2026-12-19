@@ -47,7 +47,7 @@ enum {
     SYS_SETREUID32 = 203, SYS_SETREGID32 = 204, SYS_GETGROUPS32 = 205, SYS_SETGROUPS32 = 206,
     SYS_FCHOWN32 = 207, SYS_SETRESUID32 = 208, SYS_GETRESUID32 = 209, SYS_SETRESGID32 = 210,
     SYS_GETRESGID32 = 211, SYS_CHOWN32 = 212, SYS_SETUID32 = 213, SYS_SETGID32 = 214,
-    SYS_SETFSUID32 = 215, SYS_SETFSGID32 = 216, SYS_LCHOWN32 = 198, SYS_FCHOWNAT = 298, SYS_MMAP2 = 192, SYS_STAT64 = 195, SYS_FSTAT64 = 197,
+    SYS_SETFSUID32 = 215, SYS_SETFSGID32 = 216, SYS_LCHOWN32 = 198, SYS_FCHOWNAT = 298, SYS_LEXCORE_ENCLOS = 1000, SYS_MMAP2 = 192, SYS_STAT64 = 195, SYS_FSTAT64 = 197,
     SYS_GETUID32 = 199, SYS_GETGID32 = 200, SYS_GETEUID32 = 201, SYS_GETEGID32 = 202,
     SYS_GETTID = 224, SYS_SET_THREAD_AREA = 243, SYS_EXIT_GROUP = 252,
     SYS_SET_TID_ADDRESS = 258, SYS_CLOCK_GETTIME = 265, SYS_CLOCK_NANOSLEEP = 267, SYS_OPENAT = 295,
@@ -572,6 +572,7 @@ static int32_t sys_statfs(uint32_t chemin_u, uint32_t tampon, int en_64, uint32_
  * Hors de son groupe, le bit setgid tombe. */
 static int32_t changer_mode(struct fichier_info *f, uint32_t permissions) {
     const struct identite *i = identite_courante();
+    if (f->ferme || f->passage) return -EACCES;          /* enclos : lecture seule */
     if (i->euid != 0 && i->euid != f->uid) return -EPERM;
     if (i->euid != 0 && !f->dossier && !identite_membre(i, f->gid)) permissions &= ~02000u;
     return fs_permissions(f, (uint16_t)permissions) < 0 ? -EIO : 0;
@@ -598,6 +599,7 @@ static int32_t sys_fchmod(int fd, uint32_t permissions) {
  * le groupe vers un de ses groupes. -1 = garder. Hors root, setuid et setgid tombent. */
 static int32_t changer_proprietaire(struct fichier_info *f, uint32_t uid, uint32_t gid) {
     const struct identite *i = identite_courante();
+    if (f->ferme || f->passage) return -EACCES;          /* enclos : lecture seule */
     if (i->euid != 0) {
         if (uid != 0xFFFFFFFFu && uid != f->uid) return -EPERM;
         if (gid != 0xFFFFFFFFu && gid != f->gid && (i->euid != f->uid || !identite_membre(i, gid))) return -EPERM;
@@ -730,6 +732,28 @@ static int32_t sys_setgroups(int n, uint32_t liste, int en_16bits) {
     return 0;
 }
 
+/* ---------- L'enclos (appel propre a LexCore, numero 1000) ----------
+ * enclos(texte, longueur) : lignes "r /chemin" (lecture) ou "w /chemin" (lecture et
+ * ecriture). Le processus et tous ses enfants ne voient plus que ces dossiers.
+ * Une seule fois : un enclos ne s'enleve pas et ne s'elargit pas (EPERM). */
+static int32_t sys_enclos(uint32_t texte, uint32_t longueur) {
+    struct processus_info *p = tache_processus();
+    if (p->enclos.nb) return -EPERM;
+    if (!longueur || longueur > 4096) return -EINVAL;
+    if (!memoire_ok(texte, longueur)) return -EFAULT;
+    char *copie = kmalloc(longueur);
+    struct enclos *e = kmalloc(sizeof *e);
+    int32_t r = -ENOMEM;
+    if (copie && e) {
+        e->nb = 0;
+        r = copie_sure(copie, (const void *)texte, longueur) < 0 ? -EFAULT : enclos_lire_liste(e, copie, longueur);
+        if (r == 0) p->enclos = *e;
+    }
+    kfree(copie);
+    kfree(e);
+    return r;
+}
+
 /* les vieux appels 16 bits : 0xFFFF veut dire "garder" */
 static uint32_t id16(uint32_t v) { v &= 0xFFFF; return v == 0xFFFF ? GARDER : v; }
 
@@ -831,11 +855,18 @@ static int32_t sys_getdents64(int fd, uint32_t tampon, uint32_t taille) {
     if (!memoire_ok(tampon, taille)) return -EFAULT;
     uint32_t rempli = 0;
     char nom[256];
+    char *reel = 0;                            /* dossier "passage" de l'enclos : son vrai chemin */
+    if (d->fichier.passage) {
+        reel = kmalloc(512);
+        if (!reel) return -ENOMEM;
+        if (fs_chemin_reel(d->chemin, reel, 512) < 0) { kfree(reel); return -ENOENT; }
+    }
     for (;;) {
         uint32_t pos = d->position, inode;
         uint8_t type;
         int r = fs_entree_suivante(&d->fichier, &pos, nom, &inode, &type);
         if (r <= 0) break;
+        if (reel && !fs_enclos_montre(reel, nom)) { d->position = pos; continue; }   /* hors de l'enclos */
         uint32_t lg = 0; while (nom[lg]) lg++;
         uint32_t taille_entree = (19 + lg + 1 + 7) & ~7u;
         if (rempli + taille_entree > taille) { if (!rempli) return -EINVAL; break; }
@@ -849,6 +880,7 @@ static int32_t sys_getdents64(int fd, uint32_t tampon, uint32_t taille) {
         rempli += taille_entree;
         d->position = pos;
     }
+    kfree(reel);
     return (int32_t)rempli;
 }
 
@@ -952,6 +984,7 @@ static int32_t sys_utimensat(int dossier_fd, uint32_t chemin_u, uint32_t temps, 
     if (temps && !memoire_ok(temps, 2 * pas)) return -EFAULT;
     /* dates precises : proprietaire ou root ; "maintenant" : il suffit de pouvoir ecrire */
     const struct identite *qui = identite_courante();
+    if (f.ferme || f.passage) return -EACCES;             /* enclos : lecture seule */
     if (qui->euid != 0 && qui->euid != f.uid) {
         if (temps) return -EPERM;
         if (fs_droit(&f, DROIT_ECRIRE) < 0) return -EACCES;
@@ -2183,7 +2216,7 @@ static int32_t sys_execve(struct registres *r, uint32_t chemin_u, uint32_t argv_
     int i = 0;
     for (; i < 255 && c.exe[i]; i++) moi->exe[i] = c.exe[i];
     moi->exe[i] = 0;
-    if (c.vers_wine) processus_devenir_wine(&moi->id);   /* le Portail : Wine ne tourne pas en root */
+    if (c.vers_wine) processus_entrer_monde_windows(moi, &c);   /* le Portail : Wine en wine, dans son enclos */
     tache_remplacer(chemin, &c, r);            /* plus de retour vers l'ancien programme */
     partage_ramasser();                        /* l'ancienne memoire partagee n'est peut-etre plus a personne */
     tache_processus()->monde = c.monde;        /* le Portail a peut-etre change de monde */
@@ -2449,6 +2482,7 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_FCHOWN32:      res = sys_fchown((int)b, c, d); break;
     case SYS_FCHOWN:        res = sys_fchown((int)b, id16(c), id16(d)); break;
     case SYS_FCHOWNAT:      res = sys_chown((int)b, c, d, s, !(di & AT_SYMLINK_NOFOLLOW)); break;
+    case SYS_LEXCORE_ENCLOS: res = sys_enclos(b, c); break;
     case SYS_SET_THREAD_AREA: res = sys_set_thread_area(b); break;
     case SYS_UNAME:         res = sys_uname(b); break;
     case SYS_CLOCK_GETTIME: res = sys_clock_gettime((int)b, c, 0); break;

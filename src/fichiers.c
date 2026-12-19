@@ -9,6 +9,7 @@
 #include "temps.h"
 #include "io.h"
 #include "identite.h"
+#include "enclos.h"
 
 #define EXT2_MAGIE      0xEF53
 #define INODE_RACINE    2
@@ -246,6 +247,7 @@ static int droit(uint16_t mode, uint32_t uid, uint32_t gid, int voulu) {
 }
 
 int fs_droit(const struct fichier_info *f, int voulu) {
+    if ((voulu & DROIT_ECRIRE) && (f->ferme || f->passage)) return -E_ACCES;   /* l'enclos : lecture seule */
     uint16_t type = f->dossier ? MODE_DOSSIER : f->lien ? MODE_LIEN : f->prise ? MODE_PRISE : 0x8000;
     return droit((uint16_t)(type | f->permissions), f->uid, f->gid, voulu);
 }
@@ -274,7 +276,8 @@ static int lire_lien(const struct inode *ino, char *cible, uint32_t taille) {
 /* Suit le chemin depuis la racine. Un lien rencontre en route (ou au bout, si suivre)
  * est remplace par son texte et on recommence : au plus 40 sauts, comme Linux. */
 #define CHEMIN_MAX 512
-static int resoudre(const char *depart, int suivre, struct fichier_info *info) {
+/* reel (si non nul, CHEMIN_MAX octets) recoit le vrai chemin : liens suivis, "." et ".." enleves */
+static int resoudre_reel(const char *depart, int suivre, struct fichier_info *info, char *reel) {
     if (!monte) return -1;
     char *zones = kmalloc(3 * CHEMIN_MAX);
     if (!zones) return -1;
@@ -287,7 +290,7 @@ static int resoudre(const char *depart, int suivre, struct fichier_info *info) {
         const char *chemin = chemins[cote];
         uint32_t numero = INODE_RACINE, lg_dossier = 0;
         struct inode ino;
-        int recommencer = 0;
+        int recommencer = 0, trop_long = 0;
         dossier[0] = 0;
         if (lire_inode(numero, &ino) < 0) goto fin;
         while (*chemin) {
@@ -324,19 +327,70 @@ static int resoudre(const char *depart, int suivre, struct fichier_info *info) {
                 recommencer = 1;
                 break;
             }
-            if (lg_dossier + longueur + 2 < CHEMIN_MAX) {  /* le chemin deja parcouru, pour les liens relatifs */
+            /* Le vrai chemin deja parcouru (pour les liens relatifs et pour l'enclos) :
+             * "." ne change rien, ".." remonte d'un dossier (a la racine, on y reste) */
+            if (longueur == 1 && debut[0] == '.') {
+            } else if (longueur == 2 && debut[0] == '.' && debut[1] == '.') {
+                while (lg_dossier > 0 && dossier[lg_dossier - 1] != '/') lg_dossier--;
+                if (lg_dossier > 0) lg_dossier--;
+                dossier[lg_dossier] = 0;
+            } else if (lg_dossier + longueur + 2 < CHEMIN_MAX) {
                 dossier[lg_dossier++] = '/';
                 for (uint32_t i = 0; i < longueur; i++) dossier[lg_dossier++] = debut[i];
                 dossier[lg_dossier] = 0;
+            } else {
+                trop_long = 1;
             }
             numero = r.trouve;
             ino = suivant;
         }
-        if (!recommencer) { remplir_info(numero, &ino, info); res = 0; goto fin; }
+        if (!recommencer) {
+            /* L'enclos juge le vrai chemin final : hors de la liste, il n'existe pas */
+            int vu = trop_long ? (enclos_courant() ? ENCLOS_INVISIBLE : ENCLOS_ECRITURE)
+                               : enclos_juger(enclos_courant(), dossier);
+            if (vu == ENCLOS_INVISIBLE) { res = -E_NOENT; goto fin; }
+            remplir_info(numero, &ino, info);
+            info->ferme = vu == ENCLOS_LECTURE;
+            info->passage = vu == ENCLOS_PASSAGE;
+            if (reel) {
+                uint32_t i = 0;
+                if (!dossier[0]) reel[i++] = '/';
+                for (uint32_t j = 0; dossier[j] && i < CHEMIN_MAX - 1; j++) reel[i++] = dossier[j];
+                reel[i] = 0;
+            }
+            res = 0;
+            goto fin;
+        }
     }
 fin:
     kfree(zones);
     return res;
+}
+
+static int resoudre(const char *depart, int suivre, struct fichier_info *info) {
+    return resoudre_reel(depart, suivre, info, 0);
+}
+
+int fs_chemin_reel(const char *chemin, char *reel, uint32_t taille) {
+    if (taille < CHEMIN_MAX) return -E_INVAL;
+    struct fichier_info f;
+    int r = resoudre_reel(chemin, 1, &f, reel);
+    return r == -E_ACCES ? r : r < 0 ? -1 : 0;
+}
+
+/* Dans un dossier "passage" de l'enclos, seuls les noms qui menent a une entree se voient */
+int fs_enclos_montre(const char *dossier_reel, const char *nom) {
+    const struct enclos *e = enclos_courant();
+    if (!e) return 1;
+    if (nom[0] == '.' && (!nom[1] || (nom[1] == '.' && !nom[2]))) return 1;   /* "." et ".." */
+    char chemin[ENCLOS_CHEMIN + 260];
+    uint32_t n = 0;
+    for (uint32_t i = 0; dossier_reel[i] && n < ENCLOS_CHEMIN; i++) chemin[n++] = dossier_reel[i];
+    if (n == 1 && chemin[0] == '/') n = 0;
+    chemin[n++] = '/';
+    for (uint32_t i = 0; nom[i] && n < sizeof chemin - 1; i++) chemin[n++] = nom[i];
+    chemin[n] = 0;
+    return enclos_juger(e, chemin) != ENCLOS_INVISIBLE;
 }
 
 /* -1 : introuvable ; -13 (EACCES) : un dossier du chemin ne se laisse pas traverser */
@@ -365,7 +419,7 @@ static int lister_entree(struct entree_dossier *e, void *ctx) {
     for (int i = 0; i < e->longueur_nom; i++) nom[i] = e->nom[i];
     nom[e->longueur_nom] = 0;
     struct inode ino;
-    struct fichier_info info = { e->inode, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    struct fichier_info info = { e->inode, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     if (lire_inode(e->inode, &ino) == 0) remplir_info(e->inode, &ino, &info);
     l->rappel(nom, &info, l->ctx);
     return 0;
@@ -823,7 +877,10 @@ static int creer(const char *chemin, int genre, struct fichier_info *info) {
         if (lire_inode(p.inode, &pi) == 0) { pi.liens++; ecrire_inode(p.inode, &pi); }
     }
     ecrire_meta();
-    if (info) remplir_info(numero, &ino, info);
+    if (info) {
+        remplir_info(numero, &ino, info);
+        info->ferme = info->passage = 0;       /* on ne cree que la ou l'enclos permet d'ecrire */
+    }
     return 0;
 }
 
