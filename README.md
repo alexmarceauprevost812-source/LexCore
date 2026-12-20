@@ -39,7 +39,34 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.36 (l'endurance avec Wine, et deux bogues qu'elle a trouvés)
+## État actuel : v0.37 (ext2 se protège : après une erreur d'écriture, lecture seule)
+
+**Le trou, trouvé en v0.36 :** quand le disque refusait une écriture, ext2 remontait l'erreur au programme, puis **continuait d'écrire**. Or une opération restée à moitié faite laisse le disque incohérent : une carte dit « pris » et aucun inode ne le sait, ou l'inverse. Écrire par-dessus pouvait tout mêler.
+
+**Maintenant, comme Linux (`errors=remount-ro`) :**
+- À la première écriture refusée, ext2 **passe en lecture seule** et l'écrit dans le journal : « ext2 : le disque a refusé une écriture ; ext2 passe en lecture seule pour ne pas l'abîmer ».
+- L'opération en cours rend **EIO**. Ensuite, tout ce qui modifierait le disque rend **EROFS** (« Read-only file system ») : créer, écrire, couper, supprimer, renommer, dater, changer les droits ou le propriétaire, faire un lien, et ouvrir un fichier pour écrire.
+- **La lecture continue**, et les programmes tournent toujours.
+- Ce qui n'était qu'en mémoire (blocs retenus, cache, compteurs) est oublié et relu du disque : on voit ce qui y est **vraiment**, pas une écriture qui n'est jamais arrivée.
+- L'erreur est notée dans le superbloc (état « avec erreurs »), si le disque l'accepte encore : au prochain passage, e2fsck vérifie tout.
+- Seul un redémarrage rend l'écriture, même si le disque remarche entre-temps.
+
+**L'essai :** `make test-panne` (roulé par `make test`) démarre LexCore sur une **copie** du disque avec `essais=panne`. Une seule écriture du disque est refusée exprès, puis le disque remarche. Vérifié :
+- l'écriture touchée rend EIO, et ext2 est en lecture seule ;
+- ensuite, huit sortes de modification rendent EROFS ;
+- `/tmp/panne` contient ce qui était écrit avant, rien de l'écriture refusée ;
+- `cat` lit encore, alors que `touch` et `sh -c "echo x > fichier"` reçoivent « Read-only file system » ;
+- le superbloc dit « clean with errors » ;
+- e2fsck ne trouve aucun dégât.
+
+**Contre-épreuve :** sans le passage en lecture seule, **4 essais sur 5 échouent**. ext2 continue d'écrire : le fichier est coupé, supprimé, et `touch` réussit.
+
+**Limites honnêtes :**
+- Une **lecture** refusée rend seulement EIO, sans passer en lecture seule (comme Linux) : rien n'a été changé sur le disque.
+- Il n'y a pas de journal (ext3/ext4) : ext2 ne peut pas défaire une opération à moitié faite, seulement arrêter d'empirer les choses. e2fsck répare au prochain passage.
+- Un fichier effacé, encore ouvert au moment de la panne, reste sur le disque : e2fsck le libérera.
+
+### v0.36 : l'endurance avec Wine, et deux bogues qu'elle a trouvés
 
 **La 2e partie de l'endurance :** `make test-endurance-wine MINUTES=20` roule comme `make test-endurance`, mais sur un disque avec Wine et son dossier préparé. Au 1er tour, puis un tour sur cinq, **`bonjour.exe` (par le Portail) et `cmd.exe` démarrent en même temps**, deux clients du même `wineserver`, pendant que les trois `/bin/endurance` tournent. Après chaque tour, le noyau attend que tout le monde soit parti (`wineserver` reste quelques secondes après son dernier client), au plus une minute, puis mesure sa mémoire comme avant. GitHub la roule chaque nuit, sur une 2e machine, à côté de l'endurance Linux.
 
@@ -73,7 +100,7 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 
 **Limites honnêtes :**
 - `wineserver` voit les `.exe` de **tous** les programmes Windows lancés pendant sa vie, pas seulement celui qu'il sert à cet instant. Un programme Windows qui lancerait lui-même `/opt/wine/bin/wineserver` recevrait aussi ces chemins, en lecture.
-- Un disque qui ne répond plus du tout fait encore remonter une erreur à ext2, qui ne se protège pas : sous Linux, ext2 repasserait en lecture seule. LexCore ne le fait pas encore.
+- Un disque qui ne répond plus du tout fait encore remonter une erreur à ext2, qui ne se protège pas : sous Linux, ext2 repasserait en lecture seule. LexCore ne le fait pas encore (fait en v0.37).
 - Un seul processeur, comme toujours : les courses entre processeurs ne sont pas éprouvées.
 
 ### v0.35 : le premier bogue trouvé par l'endurance, un processus tué mourait sur la pile d'un autre
@@ -647,7 +674,7 @@ Le contenu du dossier `racine/` est copié sur le disque virtuel `build/disque.i
 ```sh
 make        # construit build/lexcore.bin
 make run    # ouvre LexCore dans QEMU
-make test   # démarre sans écran, tape des commandes, puis vérifie le disque avec e2fsck
+make test   # démarre sans écran, tape des commandes, puis vérifie le disque avec e2fsck (et test-pio, test-panne)
 make test-wine  # plus lent : bonjour.exe et cmd.exe par Wine (à rouler avant chaque version)
 make test-endurance MINUTES=20  # LexCore tourne 20 minutes, tour après tour ; la mémoire ne doit pas bouger
 make test-endurance-wine MINUTES=20  # pareil, avec bonjour.exe et cmd.exe par Wine un tour sur cinq

@@ -10,6 +10,7 @@
 #include "io.h"
 #include "identite.h"
 #include "enclos.h"
+#include "console.h"
 
 #define EXT2_MAGIE      0xEF53
 #define INODE_RACINE    2
@@ -22,7 +23,7 @@
 #define TYPE_PRISE      6
 #define MODE_PRISE      0xC000
 enum { E_FAULT = 14, E_PERM = 1, E_ACCES = 13, E_IO = 5, E_NOENT = 2, E_EXIST = 17, E_NOTDIR = 20, E_ISDIR = 21, E_INVAL = 22,
-       E_NOSPC = 28, E_NAMETOOLONG = 36, E_NOTEMPTY = 39, E_BUSY = 16, E_LOOP = 40 };
+       E_NOSPC = 28, E_ROFS = 30, E_NAMETOOLONG = 36, E_NOTEMPTY = 39, E_BUSY = 16, E_LOOP = 40 };
 
 struct superbloc {
     uint32_t inodes_total, blocs_total, blocs_reserves, blocs_libres, inodes_libres;
@@ -61,6 +62,7 @@ static struct superbloc sb;
 static uint32_t taille_bloc, nb_groupes, taille_inode;
 static struct groupe *groupes;
 static int monte;
+static int lecture_seule;                 /* apres une erreur d'ecriture du disque (voir passer_lecture_seule) */
 
 /* ---------- Cache des blocs ----------
  * Les derniers blocs lus restent en memoire (comme le "page cache" de Linux) :
@@ -478,23 +480,27 @@ uint32_t fs_blocs_libres(void) { return sb.blocs_libres; }
 static int meta_sale;
 
 static void retenus_oublier(uint32_t bloc);
+static void passer_lecture_seule(void);
 
 static int ecrire_bloc(uint32_t bloc, const void *tampon) {
     retenus_oublier(bloc);                     /* une copie retenue serait maintenant vieille */
+    if (lecture_seule) return -1;
     uint32_t spb = taille_bloc / TAILLE_SECTEUR;
-    if (disque_ecrire(bloc * spb, spb, tampon) < 0) { cache_oublier(bloc); return -1; }
+    if (disque_ecrire(bloc * spb, spb, tampon) < 0) { cache_oublier(bloc); passer_lecture_seule(); return -1; }
     cache_ranger(bloc, tampon);
     return 0;
 }
 
 /* n blocs qui se suivent sur le disque, en une seule commande */
 static int ecrire_lot(uint32_t premier, uint32_t n, const uint8_t *donnees) {
+    if (lecture_seule) return -1;
     uint32_t spb = taille_bloc / TAILLE_SECTEUR;
     int r = disque_ecrire(premier * spb, n * spb, donnees);
     for (uint32_t k = 0; k < n; k++) {
         if (r < 0) cache_oublier(premier + k);
         else cache_ranger(premier + k, donnees + k * taille_bloc);
     }
+    if (r < 0) passer_lecture_seule();
     return r < 0 ? -1 : 0;
 }
 
@@ -518,10 +524,11 @@ static int retenus_vider(void);
 static int ecrire_meta(void) {
     if (retenus_vider() < 0) return -E_IO;
     if (!meta_sale) return 0;
+    if (lecture_seule) return -E_IO;
     uint8_t tampon[1024];
     if (disque_lire(2, 2, tampon) < 0) return -E_IO;
     *(struct superbloc *)tampon = sb;
-    if (disque_ecrire(2, 2, tampon) < 0) return -E_IO;
+    if (disque_ecrire(2, 2, tampon) < 0) { passer_lecture_seule(); return -E_IO; }
     cache_oublier(1024 / taille_bloc);                    /* le bloc du superbloc */
     uint32_t nb_blocs = (nb_groupes * sizeof(struct groupe) + taille_bloc - 1) / taille_bloc;
     for (uint32_t i = 0; i < nb_blocs; i++)
@@ -547,6 +554,37 @@ static int retenu_ecrire(int k) {
     if (!sale) return 0;
     return ecrire_bloc(retenus[k].bloc, retenus[k].d) < 0 ? -1 : 0;
 }
+
+/* ---------- Apres une erreur d'ecriture : lecture seule ----------
+ * Si le disque refuse une ecriture (commande annulee, secteur abime), une operation
+ * est restee a moitie faite : une carte dit "pris" et l'inode ne le sait pas, ou
+ * l'inverse. Continuer a ecrire par-dessus pourrait tout meler. Comme Linux
+ * (errors=remount-ro), ext2 arrete d'ecrire : tout ce qui modifie le disque rend
+ * EROFS, la lecture continue. Ce qui n'etait qu'en memoire (blocs retenus, cache,
+ * compteurs) est oublie et relu du disque : on voit ce qui y est vraiment. L'erreur
+ * est notee dans le superbloc (etat "avec erreurs") : e2fsck verifiera tout. Seul un
+ * redemarrage rend l'ecriture. */
+#define ETAT_ERREURS 2
+
+static void passer_lecture_seule(void) {
+    if (lecture_seule) return;
+    lecture_seule = 1;
+    kprintf("ext2 : le disque a refuse une ecriture ; ext2 passe en lecture seule pour ne pas l'abimer\n");
+    for (int k = 0; k < RETENUS; k++) retenus[k].valide = retenus[k].sale = 0;
+    fs_cache_vider_seul();
+    meta_sale = 0;
+    uint8_t tampon[1024];
+    if (disque_lire(2, 2, tampon) < 0) return;
+    struct superbloc *s = (struct superbloc *)tampon;
+    sb = *s;                                    /* les compteurs vrais, ceux du disque */
+    uint32_t nb_blocs = (nb_groupes * sizeof(struct groupe) + taille_bloc - 1) / taille_bloc;
+    for (uint32_t i = 0; i < nb_blocs; i++)
+        lire_bloc(sb.premier_bloc_donnees + 1 + i, (uint8_t *)groupes + i * taille_bloc);
+    s->etat |= ETAT_ERREURS;                   /* si le disque l'accepte encore */
+    disque_ecrire(2, 2, tampon);
+}
+
+int fs_lecture_seule(void) { return lecture_seule; }
 
 /* Fin d'operation : tout part sur le disque, et rien ne reste retenu pour la suivante */
 static int retenus_vider(void) {
@@ -1115,7 +1153,7 @@ static void fs_ouvert_lacher_seul(uint32_t inode) {
     int liberer = i >= 0 && --ouverts[i].ouverts == 0 && ouverts[i].orphelin;
     int dossier = i >= 0 ? ouverts[i].dossier : 0;
     irq_restaurer(f);
-    if (!liberer || !monte) return;
+    if (!liberer || !monte || lecture_seule) return;   /* lecture seule : e2fsck le liberera */
     struct inode ino;                          /* derniere fermeture d'un fichier efface : on le libere enfin */
     if (lire_inode(inode, &ino) < 0) return;
     liberer_fichier(inode, &ino, 0, dossier);
@@ -1340,35 +1378,35 @@ int fs_lister(const char *chemin, rappel_lister rappel, void *contexte) {
 
 int fs_ecrire(struct fichier_info *f, uint32_t decalage, const void *tampon, uint32_t taille) {
     disque_prendre();
-    int r = fs_ecrire_seul(f, decalage, tampon, taille);
+    int r = lecture_seule ? -E_ROFS : fs_ecrire_seul(f, decalage, tampon, taille);
     disque_rendre();
     return r;
 }
 
 int fs_tronquer(struct fichier_info *f, uint32_t taille) {
     disque_prendre();
-    int r = fs_tronquer_seul(f, taille);
+    int r = lecture_seule ? -E_ROFS : fs_tronquer_seul(f, taille);
     disque_rendre();
     return r;
 }
 
 int fs_creer(const char *chemin, int dossier, struct fichier_info *info) {
     disque_prendre();
-    int r = fs_creer_seul(chemin, dossier, info);
+    int r = lecture_seule ? -E_ROFS : fs_creer_seul(chemin, dossier, info);
     disque_rendre();
     return r;
 }
 
 int fs_prise_creer(const char *chemin, uint16_t permissions) {
     disque_prendre();
-    int r = fs_prise_creer_seul(chemin, permissions);
+    int r = lecture_seule ? -E_ROFS : fs_prise_creer_seul(chemin, permissions);
     disque_rendre();
     return r;
 }
 
 int fs_lien_creer(const char *cible, const char *chemin) {
     disque_prendre();
-    int r = fs_lien_creer_seul(cible, chemin);
+    int r = lecture_seule ? -E_ROFS : fs_lien_creer_seul(cible, chemin);
     disque_rendre();
     return r;
 }
@@ -1381,7 +1419,7 @@ void fs_ouvert_prendre(uint32_t inode) {
 
 int fs_liberer_orphelins(void) {
     disque_prendre();
-    int r = fs_liberer_orphelins_seul();
+    int r = lecture_seule ? -E_ROFS : fs_liberer_orphelins_seul();
     disque_rendre();
     return r;
 }
@@ -1394,14 +1432,14 @@ void fs_ouvert_lacher(uint32_t inode) {
 
 int fs_supprimer(const char *chemin, int dossier) {
     disque_prendre();
-    int r = fs_supprimer_seul(chemin, dossier);
+    int r = lecture_seule ? -E_ROFS : fs_supprimer_seul(chemin, dossier);
     disque_rendre();
     return r;
 }
 
 int fs_renommer(const char *ancien, const char *nouveau) {
     disque_prendre();
-    int r = fs_renommer_seul(ancien, nouveau);
+    int r = lecture_seule ? -E_ROFS : fs_renommer_seul(ancien, nouveau);
     disque_rendre();
     return r;
 }
@@ -1415,21 +1453,21 @@ int fs_entree_suivante(const struct fichier_info *dossier, uint32_t *pos, char *
 
 int fs_dater(struct fichier_info *f, uint32_t acces, uint32_t modification) {
     disque_prendre();
-    int r = fs_dater_seul(f, acces, modification);
+    int r = lecture_seule ? -E_ROFS : fs_dater_seul(f, acces, modification);
     disque_rendre();
     return r;
 }
 
 int fs_permissions(struct fichier_info *f, uint16_t permissions) {
     disque_prendre();
-    int r = fs_permissions_seul(f, permissions);
+    int r = lecture_seule ? -E_ROFS : fs_permissions_seul(f, permissions);
     disque_rendre();
     return r;
 }
 
 int fs_proprietaire(struct fichier_info *f, uint32_t uid, uint32_t gid) {
     disque_prendre();
-    int r = fs_proprietaire_seul(f, uid, gid);
+    int r = lecture_seule ? -E_ROFS : fs_proprietaire_seul(f, uid, gid);
     disque_rendre();
     return r;
 }

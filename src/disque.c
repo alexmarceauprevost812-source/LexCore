@@ -133,7 +133,11 @@ static int disque_lire_seul(uint32_t lba, uint32_t nombre, void *tampon) {
     return res;
 }
 
+static uint32_t pannes;                 /* essais : ecritures qui doivent encore echouer */
+void disque_essai_panne(uint32_t n) { pannes = n; }
+
 static int disque_ecrire_seul(uint32_t lba, uint32_t nombre, const void *tampon) {
+    if (pannes) { pannes--; return -1; }
     if (avec_ahci) return ahci_ecrire(lba, nombre, tampon);
     if (!present || lba + nombre > secteurs) return -1;
     const uint16_t *p = tampon;

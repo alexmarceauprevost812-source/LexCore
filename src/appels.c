@@ -432,6 +432,7 @@ static int32_t ouvrir(int dossier_fd, uint32_t chemin_u, int drapeaux, uint32_t 
         int voulu = ((drapeaux & O_ACCMODE) != O_WRONLY ? DROIT_LIRE : 0) |
                     ((drapeaux & O_ACCMODE) != 0 || (drapeaux & O_TRUNC) ? DROIT_ECRIRE : 0);
         if (fs_droit(&f, voulu) < 0) return -EACCES;
+        if ((voulu & DROIT_ECRIRE) && !f.dossier && fs_lecture_seule()) return -EROFS;   /* comme Linux */
     }
     if ((drapeaux & O_DIRECTORY) && !f.dossier) return -ENOTDIR;
     if (f.dossier && (drapeaux & O_ACCMODE) != 0) return -EISDIR;

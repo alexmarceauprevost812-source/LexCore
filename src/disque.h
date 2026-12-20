@@ -19,4 +19,7 @@ const char *disque_pilote(void);                          /* "AHCI, DMA" ou "ATA
 void     disque_prendre(void);
 void     disque_rendre(void);
 uint32_t disque_contentions(void);   /* combien de fois une tache a du attendre son tour */
+/* Essais seulement ("essais=panne") : les n prochaines ecritures echouent, comme un
+ * disque qui refuse une commande ; ensuite, il remarche. */
+void     disque_essai_panne(uint32_t n);
 int      disque_rapide(void);   /* 1 en DMA : lire 64 Ko coute presque comme lire 4 Ko (lecture en avance) */

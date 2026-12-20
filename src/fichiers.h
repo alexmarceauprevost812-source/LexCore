@@ -43,6 +43,7 @@ uint32_t fs_taille_bloc(void);
 uint32_t fs_blocs_total(void);
 uint32_t fs_blocs_libres(void);
 uint32_t fs_inodes_libres(void);
+int fs_lecture_seule(void);   /* 1 apres une erreur d'ecriture du disque : tout ce qui modifie rend EROFS */
 int fs_actualiser(struct fichier_info *f);              /* relire taille et date sur le disque */
 
 /* Ecriture. Les erreurs sont des codes errno de Linux, en negatif

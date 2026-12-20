@@ -183,6 +183,24 @@ test: all
 	@echo "==> Verification du disque par e2fsck (l'outil officiel de Linux)"
 	e2fsck -fn $(DISQUE)
 	$(MAKE) --no-print-directory test-pio
+	$(MAKE) --no-print-directory test-panne
+
+# Le disque refuse une ecriture : ext2 doit passer en lecture seule (sur une copie du disque)
+test-panne: all
+	@echo "==> Panne du disque : une ecriture refusee, ext2 passe en lecture seule (copie du disque)"
+	cp $(DISQUE) build/panne.img
+	timeout 120 qemu-system-i386 -m 256 -kernel $(NOYAU) -drive file=build/panne.img,format=raw,if=none,id=disque \
+	   -device ahci,id=ahci -device ide-hd,drive=disque,bus=ahci.0 \
+	   -append "essais=panne sortie=qemu" -device isa-debug-exit,iobase=0xf4,iosize=1 -display none -serial stdio \
+	   < /dev/null 2>&1 | tr -d '\r' | tee build/test-panne.txt | grep -aE "Panne|ext2 :|ECHEC|finis|Read-only" || true
+	@grep -aq "Essais de la panne finis (0 en echec)" build/test-panne.txt || { echo "ECHEC : essais de la panne"; exit 1; }
+	@dumpe2fs -h build/panne.img 2>/dev/null | grep -q "^Filesystem state: *clean with errors" \
+	   || { echo "ECHEC : l'erreur n'est pas notee dans le superbloc"; exit 1; }
+	@echo "  [ok] le superbloc dit \"avec erreurs\" : e2fsck verifiera tout"
+	@e2fsck -fn build/panne.img > build/test-panne-e2fsck.txt 2>&1; c=$$?; \
+	   if grep -qE "\?|Fix|Clear" build/test-panne-e2fsck.txt; then cat build/test-panne-e2fsck.txt; echo "ECHEC : e2fsck trouve des degats"; exit 1; fi; \
+	   echo "  [ok] e2fsck (code $$c) : aucun degat, l'ecriture refusee n'a rien laisse a moitie"
+	rm -f build/panne.img
 
 # Le pilote de secours (ATA PIO) : disque branche en IDE, seulement les essais du disque
 test-pio: all
@@ -223,4 +241,4 @@ test-wine: all
 clean:
 	rm -rf build
 
-.PHONY: all run test test-pio test-endurance test-endurance-wine test-wine clean
+.PHONY: all run test test-pio test-panne test-endurance test-endurance-wine test-wine clean

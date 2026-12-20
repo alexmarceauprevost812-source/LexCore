@@ -24,7 +24,7 @@
 #include "io.h"
 
 static size_t tas_net(void);
-#define LEXCORE_VERSION "0.36"
+#define LEXCORE_VERSION "0.37"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -622,6 +622,53 @@ static uint32_t pages_hors_tas(void) { return pmm_pages_libres() + (uint32_t)(ta
  * que les trois /bin/endurance tournent. */
 #define WINE_CMD "/opt/wine/lib/wine/i386-windows/cmd.exe"
 
+/* ---------- essais=panne : le disque refuse une ecriture ----------
+ * Roule seul, sur une copie du disque (make test-panne) : ext2 reste en lecture
+ * seule jusqu'au redemarrage, les autres essais ne pourraient plus ecrire. */
+static int lancer_code(const char *chemin, char *const argv[]) {
+    int id = processus_lancer(chemin, argv);
+    if (id <= 0) return -1;
+    tache_attendre((uint32_t)id);
+    return tache_dernier_code();
+}
+
+static void essais_panne(void) {
+    static const char avant[] = "ecrit avant la panne\n";
+    struct fichier_info f, g;
+    int ok = fs_creer("/tmp/panne", 0, &f) == 0 && fs_ecrire(&f, 0, avant, sizeof avant - 1) == (int)sizeof avant - 1;
+    verifier(ok && !fs_lecture_seule(), "Panne : /tmp/panne ecrit, ext2 en lecture et ecriture");
+
+    disque_essai_panne(1);                     /* la prochaine ecriture echoue, puis le disque remarche */
+    static uint8_t gros[16384];
+    for (uint32_t i = 0; i < sizeof gros; i++) gros[i] = (uint8_t)(i * 7);
+    int r = fs_ecrire(&f, sizeof avant - 1, gros, sizeof gros);
+    verifier(r == -5 && fs_lecture_seule(), "Panne : l'ecriture refusee par le disque rend EIO, ext2 passe en lecture seule");
+
+    int creer = fs_creer("/tmp/apres", 0, &g), ecrire = fs_ecrire(&f, 0, "x", 1);
+    int tronquer = fs_tronquer(&f, 0), supprimer = fs_supprimer("/tmp/panne", 0);
+    int renommer = fs_renommer("/tmp/panne", "/tmp/autre"), dater = fs_dater(&f, 1, 1);
+    int droits = fs_permissions(&f, 0600), lien = fs_lien_creer("/tmp/panne", "/tmp/lien");
+    verifier(creer == -30 && ecrire == -30 && tronquer == -30 && supprimer == -30 && renommer == -30 &&
+             dater == -30 && droits == -30 && lien == -30,
+             "Panne : ensuite, le disque remarche mais creer, ecrire, couper, supprimer, renommer, dater... rendent EROFS");
+
+    char lu[sizeof avant];
+    struct fichier_info h;
+    ok = fs_chercher("/tmp/panne", &h) == 0 && h.taille == sizeof avant - 1 &&
+         fs_lire(&h, 0, lu, sizeof avant - 1) == (int)sizeof avant - 1;
+    for (uint32_t i = 0; ok && i < sizeof avant - 1; i++) ok = lu[i] == avant[i];
+    verifier(ok && fs_chercher("/tmp/apres", &g) < 0,
+             "Panne : la lecture marche ; /tmp/panne a ce qui etait ecrit avant, rien de l'ecriture refusee");
+
+    char *cat[] = { "cat", "/tmp/panne", 0 };
+    char *touch[] = { "touch", "/tmp/nouveau", 0 };
+    char *ecrase[] = { "sh", "-c", "echo x > /tmp/panne", 0 };
+    int c_cat = lancer_code("/bin/busybox", cat), c_touch = lancer_code("/bin/busybox", touch);
+    int c_ecrase = lancer_code("/bin/busybox", ecrase);
+    verifier(c_cat == 0 && c_touch != 0 && c_ecrase != 0 && fs_chercher("/tmp/nouveau", &g) < 0,
+             "Panne : un programme lit encore (cat) ; touch et sh > fichier recoivent \"Read-only file system\"");
+}
+
 static int lancer_wine(const char *chemin, char *const argv[], uint32_t tour) {
     int id = processus_lancer(chemin, argv);
     if (id <= 0) kprintf("  tour %u : %s ne demarre pas (%d)\n", tour, chemin, id);
@@ -880,6 +927,11 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
             disque_vider();
             kprintf("\nEssais du disque finis (%d en echec).\n", echecs);
             if (option("sortie=qemu")) outb(0xF4, echecs ? 1 : 0);   /* QEMU (isa-debug-exit) s'arrete la */
+        }
+        else if (option("essais=panne")) {
+            essais_panne();
+            kprintf("\nEssais de la panne finis (%d en echec).\n", echecs);
+            if (option("sortie=qemu")) outb(0xF4, echecs ? 1 : 0);
         }
         else if (option_nombre("endurance=")) {
             essais_endurance(option_nombre("endurance="), option_nombre("endurance_wine="));
