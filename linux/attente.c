@@ -129,10 +129,12 @@ int main(void) {
              "EPOLLET : nouvelle donnee = nouveau front ; tout lu jusqu'a EAGAIN = silence");
     fcntl(t[0], F_SETFL, 0);
 
-    /* 6. EPOLLET en attente bloquante : un autre processus ecrit plus tard */
+    /* 6. EPOLLET en attente bloquante : un autre processus ecrit plus tard. Le
+     * chronometre part avant fork : si le parent attendait son tour apres fork
+     * (machine chargee), l'enfant aurait deja use une partie de ses 80 ms. */
+    clock_gettime(CLOCK_MONOTONIC, &t0);
     pid = fork();
     if (pid == 0) { usleep(80000); write(t[1], "f", 1); _exit(0); }
-    clock_gettime(CLOCK_MONOTONIC, &t0);
     r = epoll_wait(ep, out, 8, 3000);
     ms = ms_depuis(&t0);
     waitpid(pid, NULL, 0);

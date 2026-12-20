@@ -57,7 +57,7 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 
 **Le deuxième bogue trouvé n'était pas dans le noyau :** une instance restait bloquée dans `/bin/signaux`. L'essai attendait son signal avec `while (!recu) pause();`. Si le signal arrive entre le test et `pause()`, il est déjà traité, et `pause()` attend pour toujours. Linux ferait pareil : c'est la course classique. L'essai utilise maintenant `sigsuspend`, et la même course est corrigée dans `/bin/minuteries`.
 
-**Sur GitHub ensuite :** 30 minutes, 1 195 tours, **aucun plantage**, la mémoire identique (avant : planté au 162e tour). Mais 7 tours ont raté au même essai de temps de `/bin/minuteries` : un `nanosleep` de 25 ms réveillé après plus de 80 ms. Là-bas, le disque est rapide, donc les trois `/bin/endurance` calculent sans arrêt. `/bin/minuteries` roule maintenant seul après eux, comme `/bin/fichiers`.
+**Sur GitHub ensuite :** 30 minutes, 1 195 tours, **aucun plantage**, la mémoire identique (avant : planté au 162e tour). Mais 7 tours ont raté au même essai de temps de `/bin/minuteries` : un `nanosleep` de 25 ms réveillé après plus de 80 ms. Là-bas, le disque est rapide, donc les trois `/bin/endurance` calculent sans arrêt. `/bin/minuteries` roule maintenant seul après eux, comme `/bin/fichiers`. Une 3e course est sortie dans `/bin/attente` : il partait son chronomètre après `fork`, et un parent mis en attente juste après mesurait moins que les 80 ms de l'enfant. Le chronomètre part maintenant avant.
 
 **Limites honnêtes :**
 - Il n'y a pas encore d'essai court et sûr qui reproduise ce bogue dans `make test`. Il faut de la charge et du temps : c'est l'endurance de chaque nuit qui le garde.
