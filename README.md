@@ -39,7 +39,45 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.37 (ext2 se protège : après une erreur d'écriture, lecture seule)
+## État actuel : v0.38 (réveil plus rapide : une tâche qui se réveille passe devant)
+
+**Avant :** l'ordonnanceur était un simple tourniquet. Une tâche qui se réveillait (fin d'un `sleep`, un octet dans un tube, un signal) passait après toutes les tâches prêtes, 10 ms chacune.
+
+**Mesuré avant**, avec le nouveau programme `/bin/reveil` (six enfants qui calculent sans jamais dormir) :
+- un `nanosleep` de 10 ms finissait **50 ms en retard** ;
+- un aller-retour d'un octet par deux tubes prenait **60 ms**.
+
+**Maintenant, comme Linux,** une tâche qui vient de se réveiller passe devant celles qui calculent. Deux détails comptent :
+- **Le tourniquet garde sa place.** Une tâche qui passe devant ne vole pas le tour de celle qu'elle double. Le premier essai l'a montré : sans ça, quelques tâches réveillées à chaque tic affamaient pour toujours une tâche prête placée juste après elles. L'enfant d'un ping-pong ne tournait presque plus (220 allers-retours au lieu de plus de 5 000).
+- **Personne n'est affamé.** Une tâche n'est « réveillée » que jusqu'à ce qu'elle tourne. Interrompue par l'horloge, elle reprend sa place au tourniquet comme les autres.
+
+**Mesuré après** (`/bin/reveil`, dans `make test`) :
+
+| | avant | après |
+|---|---|---|
+| retard d'un `nanosleep` de 10 ms, 6 calculateurs | 50 ms | 10 ms au pire (la précision du tic) |
+| aller-retour par deux tubes, 6 calculateurs | 60 ms | moins de 1 ms |
+| ping-pong par tubes + 1 calculateur, 500 ms | — | environ 5 500 allers-retours (la moitié de sa vitesse seul), le calculateur garde 45 % |
+| ronde de 3 tâches, 2 jetons + 1 calculateur, 2 s | — | le calculateur garde 49 % |
+
+`/bin/reveil` roule aussi dans la tournante de l'endurance (seul, comme `/bin/minuteries` : il amène sa propre charge).
+
+**Contre-épreuves :**
+- l'ancien ordonnanceur rate l'essai (50 et 60 ms) ;
+- sans le curseur du tourniquet, le ping-pong est affamé (205 à 824 allers-retours au lieu de 5 000 et plus).
+
+**Un vieux bogue dormant trouvé en chemin :** les tâches étaient créées sans mettre leur structure à zéro. Trois champs (`attend_es`, `attend_cle`, `vfork`) gardaient ce qui traînait dans la mémoire. Quand la structure a grandi, la tâche 0 a reçu un `attend_es` de 4. Elle se croyait en attente d'une entrée/sortie, et son simple sommeil était coupé par la fin de n'importe quelle tâche. L'essai « tâches terminées : retirées de la liste » a raté à cause de ça. Toute la structure est maintenant mise à zéro à la création.
+
+**Une idée essayée puis enlevée :** une « charge » à la manière de Linux (CFS), pour empêcher un groupe de tâches qui se réveillent sans arrêt d'affamer un calculateur. Sa contre-épreuve n'a rien montré : sans elle aussi, le calculateur garde sa part, grâce au curseur. Du code qui ne prouve rien n'a pas sa place. L'essai de la ronde reste, pour le voir si ça change un jour.
+
+**Erreur de ma part, corrigée :** la première version de `/bin/reveil` bloquait LexCore. L'enfant « écho » gardait ouvert le bout d'écriture de son propre tube : il n'avait jamais de fin de fichier, et Linux bloquerait pareil. Il le ferme maintenant.
+
+**Limites honnêtes :**
+- La précision reste le tic de 10 ms : un `sleep` peut finir jusqu'à 10 ms après l'heure demandée.
+- Pas de priorités (`nice`) ni de vrai partage pondéré comme le CFS de Linux : chaque tâche prête a son tour, et celles qui se réveillent passent devant une fois.
+- Une tâche réveillée par un tube attend que la tâche en cours cède ou que le tic arrive : pas de préemption immédiate au réveil.
+
+### v0.37 : ext2 se protège, après une erreur d'écriture, lecture seule
 
 **Le trou, trouvé en v0.36 :** quand le disque refusait une écriture, ext2 remontait l'erreur au programme, puis **continuait d'écrire**. Or une opération restée à moitié faite laisse le disque incohérent : une carte dit « pris » et aucun inode ne le sait, ou l'inverse. Écrire par-dessus pouvait tout mêler.
 
@@ -125,7 +163,7 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 
 **Limites honnêtes :**
 - Il n'y a pas encore d'essai court et sûr qui reproduise ce bogue dans `make test`. Il faut de la charge et du temps : c'est l'endurance de chaque nuit qui le garde.
-- **L'ordonnanceur est un simple tourniquet :** une tâche qui se réveille (fin d'un `sleep`, d'une attente) passe après toutes les tâches prêtes, 10 ms chacune. Sous forte charge, son retard grandit avec le nombre de tâches. Linux favorise les tâches qui se réveillent ; LexCore le fait seulement pour le disque (v0.33). À améliorer plus tard.
+- **L'ordonnanceur est un simple tourniquet :** une tâche qui se réveille (fin d'un `sleep`, d'une attente) passe après toutes les tâches prêtes, 10 ms chacune. Sous forte charge, son retard grandit avec le nombre de tâches. Linux favorise les tâches qui se réveillent ; LexCore le fait seulement pour le disque (v0.33). À améliorer plus tard (fait en v0.38).
 
 ### v0.34 : essais d'endurance, LexCore tourne longtemps et sa mémoire ne bouge pas d'un octet
 
@@ -632,7 +670,7 @@ code=130
 | `src/pmm.c` | Pages physiques de 4 Ko (bitmap, jusqu'à 4 Go) | ✅ |
 | `src/pages.c` | Pagination ; plan mémoire de Linux i386 (programmes en bas, noyau à 3 Go) | ✅ |
 | `src/tas.c` | Tas du noyau : `kmalloc` / `kfree` | ✅ |
-| `src/tache.c` | Tâches, ordonnanceur préemptif (tourniquet de 10 ms), sommeil, **threads** (TLS et masque de signaux par thread), `futex` | ✅ |
+| `src/tache.c` | Tâches, ordonnanceur préemptif (tourniquet de 10 ms ; une tâche qui se réveille passe devant), sommeil, **threads** (TLS et masque de signaux par thread), `futex` | ✅ |
 | `src/disque.c` | Le disque : AHCI d'abord, sinon le pilote ATA (IDE) en PIO, gardé en secours ; le verrou du disque | ✅ |
 | `src/ahci.c` | Pilote AHCI (SATA) : la carte copie elle-même (DMA) et prévient par interruption | ✅ |
 | `src/pci.c` | Le bus PCI : trouver les cartes (disque, écran, réseau) | ✅ |

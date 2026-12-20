@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* LexCore - taches et ordonnanceur (tourniquet preemptif)
+/* LexCore - taches et ordonnanceur (tourniquet preemptif ; une tache qui se reveille passe devant)
  * Une tache noyau tourne dans l'anneau 0 avec l'espace memoire du noyau.
  * Un processus tourne dans l'anneau 3 avec son propre espace memoire. */
 #include "tache.h"
@@ -42,6 +42,7 @@ struct tache {
     uint32_t futex_phys, futex_bitset;
     struct masque_thread masque;  /* signaux bloques par CE thread */
     int vfork;                 /* enfant de vfork : le parent attend son execve ou sa fin */
+    int reveillee;             /* vient de se reveiller : elle passe devant celles qui calculent */
     struct tache *suivante;    /* liste circulaire */
 };
 
@@ -54,9 +55,16 @@ static void zero(void *p, uint32_t n) { uint8_t *o = p; while (n--) *o++ = 0; }
 
 static struct tache *courante, *inactive;
 static struct tache *favorite;              /* reveillee par une interruption : elle passe devant */
+static struct tache *tour;                  /* la derniere a avoir eu son tour au tourniquet (voir ordonnancer) */
 static volatile int reordonner;             /* l'interruption demande de changer de tache tout de suite */
 static uint32_t prochain_id, nombre;
 static int dernier_code;
+
+/* Une tache qui dormait redevient prete (fin d'un sommeil, d'une attente, un signal...) */
+static void rendre_prete(struct tache *t) {
+    t->etat = PRETE;
+    t->reveillee = 1;
+}
 
 /* Retire et libere les taches terminees (jamais la tache en cours) */
 static void ramasser(void) {
@@ -64,6 +72,7 @@ static void ramasser(void) {
     while (t != courante) {
         if (t->etat == TERMINEE) {
             if (t == favorite) favorite = 0;
+            if (t == tour) tour = 0;
             prec->suivante = t->suivante;
             /* les threads partagent memoire et processus : le dernier les libere */
             if (t->proc) {
@@ -100,15 +109,37 @@ static uint32_t ordonnancer(uint32_t esp) {
     }
     ramasser();
 
+    /* Le tourniquet prend la premiere tache prete apres la courante. Mais une tache
+     * qui vient de se reveiller (fin d'un sommeil, un tube, un signal...) passe devant
+     * celles qui calculent : sinon elle attendrait derriere toutes, 10 ms chacune
+     * (50 ms de retard pour un sleep avec six calculateurs). Comme Linux, qui favorise
+     * les taches qui dorment souvent.
+     * Le tourniquet garde sa place (tour) : une tache qui passe devant ne vole pas le
+     * tour de celle qu'elle a doublee. Sans ca, quelques taches reveillees a chaque tic
+     * affamaient pour toujours une tache prete placee juste apres elles (trouve par
+     * /bin/reveil : l'enfant d'un ping-pong ne tournait plus).
+     * Personne n'est affame : une tache n'est "reveillee" que jusqu'a ce qu'elle
+     * tourne ; interrompue par l'horloge, elle reprend sa place au tourniquet comme les
+     * autres. /bin/reveil le verifie avec un ping-pong et une ronde de trois taches. */
     uint32_t maintenant = horloge_ticks();
-    struct tache *choix = 0, *t = courante->suivante;
+    if (!tour) tour = courante;
+    struct tache *choix = 0, *t = tour->suivante;
     for (uint32_t i = 0; i < nombre; i++, t = t->suivante) {
-        if (t->etat == ENDORMIE && (int32_t)(maintenant - t->reveil) >= 0) t->etat = PRETE;
-        if (t->etat == PRETE && t != inactive) { choix = t; break; }
+        if (t->etat == ENDORMIE && (int32_t)(maintenant - t->reveil) >= 0) rendre_prete(t);
+        if (!choix && t->etat == PRETE && t != inactive) choix = t;
     }
+    struct tache *devant = 0;
+    if (choix && !choix->reveillee) {
+        t = choix->suivante;
+        for (uint32_t i = 0; i < nombre; i++, t = t->suivante)
+            if (t->etat == PRETE && t != inactive && t->reveillee) { devant = t; break; }
+    }
+    if (devant) choix = devant;                /* le tour reste a celle qui l'avait */
+    else if (choix) tour = choix;
     if (!choix) choix = inactive;              /* personne a faire tourner */
     if (favorite && favorite->etat == PRETE) choix = favorite;   /* le disque vient de la reveiller */
     favorite = 0;
+    choix->reveillee = 0;
 
     /* Registres FPU/SSE : seuls les programmes s'en servent */
     if (choix != courante) {
@@ -154,6 +185,10 @@ static struct tache *nouvelle(const char *nom, uint32_t *rep, int utilisateur) {
     struct tache *t = kmalloc(sizeof *t);
     void *pile = kmalloc(TAILLE_PILE);
     if (!t || !pile) { kfree(t); kfree(pile); return 0; }
+    /* Tout a zero d'abord : un champ oublie gardait ce qui trainait dans la memoire.
+     * Un attend_es de 4 laisse la, et une tache en simple sommeil se reveillait a la
+     * fin de n'importe quelle tache (trouve en v0.38, quand la structure a grandi). */
+    zero(t, sizeof *t);
     copier_nom(t->nom, nom);
     t->pile = pile;
     t->repertoire = rep;
@@ -162,6 +197,7 @@ static struct tache *nouvelle(const char *nom, uint32_t *rep, int utilisateur) {
     t->fpu = 0;
     t->etat = PRETE;
     t->reveil = 0;
+    t->reveillee = 0;
     t->parent = courante ? courante->tgid : 0;
     t->tgid = 0;
     t->effacer_tid = t->dernier_appel = t->nb_appels = t->tics_prog = t->tics_noyau = 0;
@@ -244,6 +280,7 @@ int tache_creer_utilisateur(const char *nom, uint32_t *rep, uint32_t entree, uin
 
 void tache_init(void) {
     struct tache *t = kmalloc(sizeof *t);
+    zero(t, sizeof *t);                        /* voir nouvelle */
     copier_nom(t->nom, "noyau");
     t->id = prochain_id++;
     t->tgid = t->id;
@@ -309,7 +346,7 @@ void tache_es_signaler(const void *cle) {
     struct tache *t = courante;
     do {
         if (t->attend_es && t->etat == ENDORMIE && (!cle || !t->attend_cle || t->attend_cle == cle)) {
-            t->etat = PRETE;
+            rendre_prete(t);
             t->attend_es = 0;
         }
         t = t->suivante;
@@ -373,7 +410,7 @@ static void finir_thread(int code) {
         struct tache *parent = trouver(courante->parent);
         if (parent) {
             if (parent->proc) signal_envoyer_a(parent->proc, parent->id, SIGCHLD);
-            if (parent->etat == ENDORMIE && !parent->futex_attente) parent->etat = PRETE;   /* wait() le voit tout de suite */
+            if (parent->etat == ENDORMIE && !parent->futex_attente) rendre_prete(parent);   /* wait() le voit tout de suite */
         }
     }
 }
@@ -391,7 +428,7 @@ void tache_terminer_courante(int code) {
             if (t->proc != p || t->etat == TERMINEE) continue;
             t->doit_mourir = 1;
             t->futex_attente = 0;
-            if (t->etat == ENDORMIE) t->etat = PRETE;
+            if (t->etat == ENDORMIE) rendre_prete(t);
         }
     }
     finir_thread(code);
@@ -534,7 +571,7 @@ struct processus_info *tache_processus_de(uint32_t id) {
 
 void tache_reveiller(uint32_t id) {
     struct tache *t = trouver(id);
-    if (t && t->etat == ENDORMIE) { t->etat = PRETE; t->futex_attente = 0; }
+    if (t && t->etat == ENDORMIE) { rendre_prete(t); t->futex_attente = 0; }
 }
 
 /* Un signal pour un processus : reveiller tous ses threads endormis */
@@ -548,7 +585,7 @@ struct masque_thread *tache_masque_de(uint32_t id) {
 void tache_reveiller_vite(uint32_t id) {
     struct tache *t = trouver(id);
     if (t && t->etat == ENDORMIE) {
-        t->etat = PRETE;
+        rendre_prete(t);
         t->futex_attente = 0;
         favorite = t;
         reordonner = 1;
@@ -564,7 +601,7 @@ int tache_reordonner(void) {
 void tache_reveiller_thread(uint32_t id) {
     uint32_t f = irq_couper();
     struct tache *t = trouver(id);
-    if (t && t->etat == ENDORMIE) { t->etat = PRETE; t->futex_attente = 0; }
+    if (t && t->etat == ENDORMIE) { rendre_prete(t); t->futex_attente = 0; }
     irq_restaurer(f);
 }
 
@@ -572,7 +609,7 @@ void tache_reveiller_processus(struct processus_info *p) {
     uint32_t f = irq_couper();
     struct tache *t = courante;
     do {
-        if (t->proc == p && t->etat == ENDORMIE) { t->etat = PRETE; t->futex_attente = 0; }
+        if (t->proc == p && t->etat == ENDORMIE) { rendre_prete(t); t->futex_attente = 0; }
         t = t->suivante;
     } while (t != courante);
     irq_restaurer(f);
@@ -861,7 +898,7 @@ int tache_futex_reveiller(uint32_t adresse, int combien, uint32_t bitset) {
         if (n >= combien) break;
         if (t->futex_attente && t->futex_phys == phys && (t->futex_bitset & bitset)) {
             t->futex_attente = 0;
-            if (t->etat == ENDORMIE) t->etat = PRETE;
+            if (t->etat == ENDORMIE) rendre_prete(t);
             n++;
         }
         t = t->suivante;
@@ -882,7 +919,7 @@ int tache_futex_deplacer(uint32_t adresse, int combien, uint32_t adresse2, int d
         if (t->futex_attente && t->futex_phys == phys) {
             if (n < combien) {
                 t->futex_attente = 0;
-                if (t->etat == ENDORMIE) t->etat = PRETE;
+                if (t->etat == ENDORMIE) rendre_prete(t);
                 n++;
             } else if (d < deplacer) {
                 t->futex_phys = phys2;

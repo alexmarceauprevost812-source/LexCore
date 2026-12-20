@@ -24,7 +24,7 @@
 #include "io.h"
 
 static size_t tas_net(void);
-#define LEXCORE_VERSION "0.37"
+#define LEXCORE_VERSION "0.38"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -604,13 +604,14 @@ static int lancer_et_attendre(const char *chemin) {
  * tours remplissent les caches) : le tas a l'octet pres, et les pages libres en
  * comptant celles que le tas a prises pour grandir (il ne rend jamais les siennes).
  * Un nom finissant par * roule seul, apres les trois : /bin/fichiers compare l'espace
- * libre de tout le disque (les autres le feraient bouger), /bin/minuteries mesure des
- * delais de reveil (sous charge, une tache reveillee attend son tour au tourniquet). */
+ * libre de tout le disque (les autres le feraient bouger), /bin/minuteries et /bin/reveil
+ * mesurent des delais de reveil (/bin/reveil amene sa propre charge : six calculateurs). */
 static const char *const tournante[] = {
     "/bin/famille", "/bin/fichiers*", "/bin/tubes", "/bin/dynamique", "/bin/peripheriques",
     "/bin/verrous", "/bin/systeme", "/bin/attente", "/bin/prises", "/bin/partage",
     "/bin/threads", "/bin/signaux", "/bin/minuteries*", "/bin/limites", "/bin/utilisateurs",
     "/bin/enclos", "/bin/portail", "/bin/course", "/bin/vitesse", "/bin/lire", "/bin/salut",
+    "/bin/reveil*",
 };
 #define NB_TOURNANTE (sizeof tournante / sizeof tournante[0])
 #define ENDURANCE_EN_MEME_TEMPS 3
@@ -798,6 +799,7 @@ static void essais_linux(void) {
     verifier(lancer_et_attendre("/bin/peripheriques") == 0, "Linux : /dev/null, /dev/zero, /dev/urandom, /tmp");
     verifier(lancer_et_attendre("/bin/verrous") == 0, "Linux : verrous de fichiers, permissions, /proc/self/exe, statfs");
     verifier(lancer_et_attendre("/bin/minuteries") == 0, "Linux : horloge fine, alarm, setitimer, MAP_FIXED bas");
+    verifier(lancer_et_attendre("/bin/reveil") == 0, "Ordonnanceur : une tache reveillee (horloge ou tube) passe devant 6 calculateurs");
     verifier(lancer_et_attendre("/bin/systeme") == 0, "Linux : liens symboliques, socket, posix_spawn, TLS, /proc, /sys");
     verifier(lancer_et_attendre("/bin/portail") == 0, "Blindage : le Portail refuse proprement 16 fichiers douteux (ELF et .exe pieges)");
     verifier(lancer_et_attendre("/bin/limites") == 0, "Blindage : limites par processus (fichiers, memoire, tas, processeur)");
