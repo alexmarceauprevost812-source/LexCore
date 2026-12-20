@@ -24,7 +24,7 @@
 #include "io.h"
 
 static size_t tas_net(void);
-#define LEXCORE_VERSION "0.35"
+#define LEXCORE_VERSION "0.36"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -617,11 +617,31 @@ static const char *const tournante[] = {
 
 static uint32_t pages_hors_tas(void) { return pmm_pages_libres() + (uint32_t)(tas_taille() / 4096); }
 
-static void essais_endurance(uint32_t minutes) {
-    kprintf("\nEndurance : %u minute(s), %u essais Linux en tournante, le chaos un tour sur dix.\n",
-            minutes, (uint32_t)NB_TOURNANTE);
+/* Les tours Wine (option endurance_wine=K : le 1er tour, puis un sur K) : bonjour.exe
+ * par le Portail et cmd.exe en meme temps, deux clients du meme wineserver, pendant
+ * que les trois /bin/endurance tournent. */
+#define WINE_CMD "/opt/wine/lib/wine/i386-windows/cmd.exe"
+
+static int lancer_wine(const char *chemin, char *const argv[], uint32_t tour) {
+    int id = processus_lancer(chemin, argv);
+    if (id <= 0) kprintf("  tour %u : %s ne demarre pas (%d)\n", tour, chemin, id);
+    return id;
+}
+
+static void essais_endurance(uint32_t minutes, uint32_t wine_k) {
+    struct fichier_info w;
+    if (wine_k && fs_chercher(WINE_CMD, &w) < 0) {
+        kprintf("\nEndurance : Wine n'est pas sur ce disque (%s).\n", WINE_CMD);
+        verifier(0, "Endurance : Wine est installe pour les tours Wine");
+        return;
+    }
+    kprintf("\nEndurance : %u minute(s), %u essais Linux en tournante, le chaos un tour sur dix", minutes,
+            (uint32_t)NB_TOURNANTE);
+    if (wine_k) kprintf(", Wine un tour sur %u", wine_k);
+    kprintf(".\n");
     uint32_t depart = horloge_ticks(), fin = depart + minutes * 60 * 100;
-    uint32_t tours = 0, rates = 0, fuites = 0, base_pages = 0, chaos_faits = 0;
+    uint32_t tours = 0, rates = 0, fuites = 0, base_pages = 0, chaos_faits = 0, wine_faits = 0, traines = 0;
+    uint32_t base_taches = tache_nombre();         /* noyau, inactive, horloge... : ceux qui restent */
     size_t base_tas = 0;
     int niveau = journal_niveau;
     while (horloge_ticks() < fin || tours < 3) {
@@ -629,7 +649,26 @@ static void essais_endurance(uint32_t minutes) {
         tours++;
         const char *quoi;
         int rate = 0;
-        if (tours % 10 == 0) {                         /* le chaos, seul : des milliers d'appels au hasard */
+        if (wine_k && tours % 10 != 0 && (tours - 1) % wine_k == 0) {
+            quoi = "Wine (bonjour.exe + cmd.exe)";
+            char *bonjour[] = { "bonjour.exe", "un", "deux", 0 };
+            char *cmd[] = { "cmd.exe", "/c", "echo", "endurance-wine", 0 };
+            int ids[ENDURANCE_EN_MEME_TEMPS + 2];
+            for (int i = 0; i < ENDURANCE_EN_MEME_TEMPS; i++) ids[i] = processus_lancer("/bin/endurance", 0);
+            ids[ENDURANCE_EN_MEME_TEMPS] = lancer_wine("/bin/bonjour.exe", bonjour, tours);
+            ids[ENDURANCE_EN_MEME_TEMPS + 1] = lancer_wine(WINE_CMD, cmd, tours);
+            for (int i = 0; i < ENDURANCE_EN_MEME_TEMPS + 2; i++) {
+                if (ids[i] <= 0) { rate = 1; continue; }
+                tache_attendre((uint32_t)ids[i]);
+                if (tache_dernier_code() != 0) {
+                    rate = 1;
+                    kprintf("  tour %u : %s a rendu le code %d\n", tours,
+                            i < ENDURANCE_EN_MEME_TEMPS ? "/bin/endurance" : i == ENDURANCE_EN_MEME_TEMPS ? "bonjour.exe" : "cmd.exe",
+                            tache_dernier_code());
+                }
+            }
+            wine_faits++;
+        } else if (tours % 10 == 0) {                  /* le chaos, seul : des milliers d'appels au hasard */
             quoi = "/bin/chaos";
             journal_niveau = JOURNAL_NON;
             rate = lancer_et_attendre(quoi) != 0;
@@ -657,7 +696,17 @@ static void essais_endurance(uint32_t minutes) {
                 }
             }
         }
-        tache_dormir(30);                              /* le temps que les derniers soient ramasses */
+        /* Attendre que tout le monde soit parti : wineserver reste quelques secondes apres
+         * son dernier client, et aucun petit-enfant ne doit trainer. Au plus une minute. */
+        uint32_t attente = horloge_ticks();
+        tache_dormir(30);
+        while (tache_nombre() > base_taches && horloge_ticks() - attente < 60 * 100) tache_dormir(100);
+        if (tache_nombre() > base_taches) {
+            rate = 1;
+            traines++;
+            kprintf("  tour %u : %u tache(s) encore la apres une minute\n", tours, tache_nombre() - base_taches);
+            while (tache_nombre() > base_taches && horloge_ticks() - attente < 300 * 100) tache_dormir(100);
+        }
         uint32_t pages = pages_hors_tas();
         size_t tas = tas_net();
         if (tours == 2) { base_pages = pages; base_tas = tas; }
@@ -669,9 +718,11 @@ static void essais_endurance(uint32_t minutes) {
                 fuite ? " <- la memoire a change" : "");
     }
     disque_vider();
-    kprintf("\nEndurance finie : %u tours en %u s (%u chaos), %u rate(s), %u fois la memoire a change.\n",
-            tours, (horloge_ticks() - depart) / 100, chaos_faits, rates, fuites);
-    verifier(rates == 0, "Endurance : chaque tour est juste (endurance x3 + un essai Linux, ou le chaos)");
+    kprintf("\nEndurance finie : %u tours en %u s (%u chaos, %u Wine), %u rate(s), %u fois la memoire a change.\n",
+            tours, (horloge_ticks() - depart) / 100, chaos_faits, wine_faits, rates, fuites);
+    verifier(rates == 0, "Endurance : chaque tour est juste (endurance x3 + un essai Linux, Wine, ou le chaos)");
+    verifier(traines == 0, "Endurance : apres chaque tour, tous les processus sont partis (wineserver compris)");
+    if (wine_k) verifier(wine_faits > 0, "Endurance : des tours Wine ont roule");
     verifier(fuites == 0, "Endurance : apres chaque tour, toute la memoire est revenue (pages et tas a l'octet pres)");
     verifier(objets_morts_touches() == 0, "Endurance : aucun fichier ouvert touche apres sa fermeture (quarantaine)");
     verifier(partage_nombre() == 0, "Endurance : memoire partagee, tout est rendu");
@@ -831,7 +882,7 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
             if (option("sortie=qemu")) outb(0xF4, echecs ? 1 : 0);   /* QEMU (isa-debug-exit) s'arrete la */
         }
         else if (option_nombre("endurance=")) {
-            essais_endurance(option_nombre("endurance="));
+            essais_endurance(option_nombre("endurance="), option_nombre("endurance_wine="));
             kprintf("\nEssais d'endurance finis (%d en echec).\n", echecs);
             if (option("sortie=qemu")) outb(0xF4, echecs ? 1 : 0);
         }

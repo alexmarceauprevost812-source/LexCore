@@ -2,6 +2,7 @@
 /* LexCore - pilote AHCI (voir ahci.h). Ecrit d'apres la norme publique
  * "Serial ATA AHCI 1.3.1" d'Intel ; les numeros de registres viennent de la. */
 #include "ahci.h"
+#include "console.h"
 #include "pci.h"
 #include "io.h"
 #include "memoire.h"
@@ -105,6 +106,38 @@ static void copier(void *dest, const void *src, uint32_t n) {
 /* Une commande ATA dans la case 0 ; les donnees passent par le tampon (octets : multiple de 512) */
 static int commande_seule(uint8_t cmd, uint32_t lba, uint32_t nombre, int ecrire_disque);
 
+/* 30 secondes, comme Linux : un FLUSH peut etre long (un vrai disque qui range son cache,
+ * ou QEMU dont l'hote est tres charge). Avant la v0.36, 5 s : sous charge, la commande
+ * etait abandonnee pendant qu'elle tournait encore. La suivante prenait la meme case,
+ * la carte travaillait sur les deux, et ext2 recevait de mauvais blocs (bitmaps fausses). */
+#define DELAI_COMMANDE 3000                     /* en tics de 10 ms */
+#define P_SCTL  0x2C                            /* controle du lien : DET = 1 pour un COMRESET */
+static uint32_t nb_remises;
+static void arreter_port(void);
+
+/* Une commande qui ne finit pas, ou une erreur : arreter le port annule tout ce qui est en
+ * cours (la carte n'ecrit plus en memoire derriere nous), puis il repart pour la suivante
+ * (AHCI 1.3, 6.2.2). Si le disque reste occupe, un COMRESET le remet a zero. */
+static void remettre_port(const char *pourquoi, uint8_t cmd) {
+    kprintf("Disque : commande %x %s ; le port AHCI est remis a zero\n", cmd, pourquoi);
+    nb_remises++;
+    arreter_port();
+    ecrire(port, P_SERR, 0xFFFFFFFFu);
+    ecrire(port, P_IS, 0xFFFFFFFFu);
+    if (lire(port, P_TFD) & (TFD_BSY | TFD_DRQ)) {
+        ecrire(port, P_SCTL, (lire(port, P_SCTL) & ~0xFu) | 1);
+        for (volatile uint32_t i = 0; i < 1000000; i++) { }          /* au moins 1 ms */
+        ecrire(port, P_SCTL, lire(port, P_SCTL) & ~0xFu);
+        for (uint32_t i = 0; i < ATTENTE_MAX && (lire(port, P_SSTS) & 0xF) != 3; i++) { }
+        ecrire(port, P_SERR, 0xFFFFFFFFu);
+    }
+    ecrire(port, P_CMD, lire(port, P_CMD) | CMD_FRE);
+    attendre_zero(port, P_TFD, TFD_BSY | TFD_DRQ);
+    ecrire(port, P_CMD, lire(port, P_CMD) | CMD_ST);
+}
+
+uint32_t ahci_remises(void) { return nb_remises; }
+
 /* Lancer et attendre d'un seul bloc, interruptions coupees : l'interruption de fin ne
  * peut pas arriver entre le depart et le moment ou la tache s'endort. */
 static int commande(uint8_t cmd, uint32_t lba, uint32_t nombre, int ecrire_disque) {
@@ -116,7 +149,10 @@ static int commande(uint8_t cmd, uint32_t lba, uint32_t nombre, int ecrire_disqu
 
 static int commande_seule(uint8_t cmd, uint32_t lba, uint32_t nombre, int ecrire_disque) {
     uint32_t octets = nombre * 512, pages = (octets + TAILLE_PAGE - 1) / TAILLE_PAGE;
-    if (attendre_zero(port, P_TFD, TFD_BSY | TFD_DRQ) < 0) return -1;
+    if (attendre_zero(port, P_TFD, TFD_BSY | TFD_DRQ) < 0) {
+        remettre_port("occupe avant la commande", cmd);
+        if (attendre_zero(port, P_TFD, TFD_BSY | TFD_DRQ) < 0) return -1;
+    }
     ecrire(port, P_IS, 0xFFFFFFFFu);
     is_vu = 0;
 
@@ -146,7 +182,14 @@ static int commande_seule(uint8_t cmd, uint32_t lba, uint32_t nombre, int ecrire
 
     ecrire(port, P_CI, 1);                      /* c'est parti : la carte fait tout le travail */
     attendre_commande();
-    if (((is_vu | lire(port, P_IS)) & IS_TFES) || (lire(port, P_TFD) & TFD_ERR) || (lire(port, P_CI) & 1)) return -1;
+    if (lire(port, P_CI) & 1) {                 /* toujours en cours : l'annuler avant toute autre */
+        remettre_port("sans reponse en 30 s", cmd);
+        return -1;
+    }
+    if (((is_vu | lire(port, P_IS)) & IS_TFES) || (lire(port, P_TFD) & TFD_ERR)) {
+        remettre_port("erreur du disque", cmd);    /* AHCI : apres une erreur, le port doit repartir */
+        return -1;
+    }
     return 0;
 }
 
@@ -168,7 +211,7 @@ static void attendre_commande(void) {
     if (irq_ahci >= 0 && tache_peut_dormir()) {
         uint32_t debut = horloge_ticks();
         while ((lire(port, P_CI) & 1) && !((is_vu | lire(port, P_IS)) & IS_TFES) &&
-               horloge_ticks() - debut < 500) {          /* 5 secondes : la carte ne repond plus */
+               horloge_ticks() - debut < DELAI_COMMANDE) {
             qui_attend = tache_id() + 1;
             nb_sommes++;
             tache_dormir(20);

@@ -10,6 +10,7 @@
 #include "tache.h"
 #include "interruptions.h"
 #include "portail.h"
+#include "console.h"
 
 #define ELF_MAGIE    0x464C457F                 /* "\x7FELF" */
 #define ELF_32BITS   1
@@ -177,6 +178,9 @@ static int commence_par(const char *s, const char *prefixe) {
 }
 
 void processus_entrer_monde_windows(struct processus_info *p, const struct chargement *c) {
+    uint32_t k = 0;
+    for (; k < ENCLOS_CHEMIN - 1 && c->exe_windows[k]; k++) p->exe_windows[k] = c->exe_windows[k];
+    p->exe_windows[k] = 0;
     struct identite *id = &p->id;
     id->uid = id->euid = id->suid = WINE_UID;
     id->gid = id->egid = id->sgid = WINE_GID;
@@ -188,6 +192,47 @@ void processus_entrer_monde_windows(struct processus_info *p, const struct charg
         p->enclos.nb = 0;
         enclos_ajouter(&p->enclos, "/enclos-vide", 0);
     }
+}
+
+/* ---------- wineserver voit le .exe de ses clients ----------
+ * Tous les programmes Windows de l'utilisateur wine partagent un wineserver, et c'est
+ * lui qui ouvre leurs fichiers. Il nait dans l'enclos du programme qui l'a demarre, et
+ * cet enclos ne montre que SON .exe : un 2e programme, lance pendant que le serveur
+ * tourne, recevait "fichier introuvable" pour son propre .exe (trouve par l'endurance
+ * avec Wine). Le noyau ajoute donc a l'enclos de wineserver, en lecture, le .exe de
+ * chaque programme que le Portail lance, et seulement ca.
+ * wineserver est reconnu par son fichier, pas par son nom (prctl le change). */
+#define WINESERVER "/opt/wine/bin/wineserver"
+
+static int memes(const char *a, const char *b) {
+    while (*a && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+
+static int est_wineserver(const struct processus_info *p) {
+    return p->id.euid == WINE_UID && p->enclos.nb && memes(p->exe, WINESERVER);
+}
+
+static void montrer_a(struct processus_info *serveur, const char *exe) {
+    for (uint32_t k = 0; k < serveur->enclos.nb; k++)
+        if (memes(serveur->enclos.e[k].chemin, exe)) return;      /* deja la */
+    if (enclos_ajouter(&serveur->enclos, exe, 0) < 0)
+        kprintf("Portail : l'enclos de wineserver est plein, il ne verra pas %s\n", exe);
+}
+
+static void vers_serveur(uint32_t id, struct processus_info *q, void *exe) {
+    (void)id;
+    if (est_wineserver(q)) montrer_a(q, exe);
+}
+
+static void depuis_client(uint32_t id, struct processus_info *q, void *serveur) {
+    (void)id;
+    if (q->exe_windows[0] && q->id.euid == WINE_UID) montrer_a(serveur, q->exe_windows);
+}
+
+void processus_wine_partager(struct processus_info *p) {
+    if (p->exe_windows[0]) tache_pour_chaque_processus(vers_serveur, p->exe_windows);
+    if (est_wineserver(p)) tache_pour_chaque_processus(depuis_client, p);
 }
 
 static int par_wine(const char *chemin, char *const argv[], char *const envp[], struct chargement *res) {
@@ -438,6 +483,7 @@ int processus_lancer(const char *chemin, char *const argv[]) {
     processus_limites_defaut(proc);
     for (int i = 0; i < 255 && c.exe[i]; i++) proc->exe[i] = c.exe[i];
     if (c.vers_wine) processus_entrer_monde_windows(proc, &c);
+    processus_wine_partager(proc);
     processus_reinitialiser_memoire(proc, &c);
     proc->monde = c.monde;
     proc->ligne_commande = c.ligne_commande;

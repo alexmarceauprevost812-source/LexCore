@@ -6,12 +6,16 @@
  * traverser et lister, mais n'y montrent que le chemin vers l'entree.
  * Le noyau juge le VRAI chemin, une fois les liens symboliques suivis : un lien
  * vers "/" (le Z: de Wine) ne fait pas sortir de l'enclos. Un enclos ne
- * s'enleve jamais et ne s'elargit jamais : il passe au fork et reste apres execve. */
+ * s'enleve jamais et ne s'elargit jamais : il passe au fork et reste apres execve.
+ * Une seule exception, depuis la v0.36 : wineserver (le serveur que partagent tous
+ * les programmes Windows) recoit, en lecture, le .exe de chaque programme que le
+ * Portail lance. Il ouvre les fichiers pour eux : sans ca, enferme dans l'enclos du
+ * premier programme, il ne voyait pas le .exe des suivants (voir processus.c). */
 #ifndef ENCLOS_H
 #define ENCLOS_H
 #include <stdint.h>
 
-#define ENCLOS_MAX     16
+#define ENCLOS_MAX     32                  /* Wine en prend 11 ; le reste : les .exe que voit wineserver */
 #define ENCLOS_CHEMIN  128
 
 struct enclos_entree {

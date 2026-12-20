@@ -39,7 +39,44 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.35 (le premier bogue trouvé par l'endurance : un processus tué mourait sur la pile d'un autre)
+## État actuel : v0.36 (l'endurance avec Wine, et deux bogues qu'elle a trouvés)
+
+**La 2e partie de l'endurance :** `make test-endurance-wine MINUTES=20` roule comme `make test-endurance`, mais sur un disque avec Wine et son dossier préparé. Au 1er tour, puis un tour sur cinq, **`bonjour.exe` (par le Portail) et `cmd.exe` démarrent en même temps**, deux clients du même `wineserver`, pendant que les trois `/bin/endurance` tournent. Après chaque tour, le noyau attend que tout le monde soit parti (`wineserver` reste quelques secondes après son dernier client), au plus une minute, puis mesure sa mémoire comme avant. GitHub la roule chaque nuit, sur une 2e machine, à côté de l'endurance Linux.
+
+**Ce qu'elle a trouvé dès la première fois :** 1 tour Wine raté sur 31. Pour le voir plus souvent, quatre LexCore en parallèle ne faisaient que des tours Wine : **32 ratés sur 181**. En cherchant, deux bogues différents sont sortis.
+
+### Bogue 1 : `wineserver` enfermé dans l'enclos du premier programme
+
+**Ce qu'on voyait :** Wine refusait `bonjour.exe` (« Application could not be started ») et se rabattait sur `start.exe`. Le journal de Wine (`WINEDEBUG`) et une trace temporaire de tous les appels système ont montré qui disait non : `wineserver` faisait `openat(".../dosdevices/z:/bin/bonjour.exe")` et recevait « fichier introuvable », alors que `bonjour.exe` venait de voir ce même fichier.
+
+**La cause :** chaque programme Windows tourne dans un enclos qui ne montre que Wine et **son propre `.exe`**. Tous les programmes de l'utilisateur wine partagent un seul `wineserver`, et c'est lui qui ouvre leurs fichiers. Il naît dans l'enclos du programme qui l'a démarré. Quand `cmd.exe` partait le premier, `wineserver` ne voyait pas `/bin/bonjour.exe`.
+
+**La correction (choisie par Alex) :** quand le Portail lance un `.exe`, le noyau ajoute **ce seul fichier, en lecture**, à l'enclos du `wineserver` de l'utilisateur wine. Un `wineserver` qui démarre reçoit aussi les `.exe` des programmes Windows déjà lancés. `wineserver` est reconnu par son fichier (`/opt/wine/bin/wineserver`), pas par son nom, qu'un programme peut changer. Les programmes Windows gardent leur enclos serré ; c'est la seule exception à « un enclos ne s'élargit jamais ». L'enclos passe de 16 à 32 places (Wine en prend 11).
+
+**Prouvé :** en forçant `cmd.exe` à démarrer `wineserver` en premier, **18 ratés sur 18** avant la correction, **0 sur 25** après.
+
+### Bogue 2 : le pilote AHCI abandonnait une commande qui tournait encore
+
+**Ce qu'on voyait :** des disques abîmés après la course. Des bitmaps fausses (des blocs pris marqués libres, 6 Mo marqués pris pour rien), et une fois `/root`, `/sys` et `/tmp` écrasés. C'était l'essai de **démarrage** « 6 Mo écrits par 64 Ko » qui ratait, sans Wine : seulement quand 4 à 6 QEMU tournaient en même temps sur l'ordinateur.
+
+**La cause :** sous cette charge, la commande FLUSH (vider le cache du disque) de QEMU prenait plus de 5 secondes. Le pilote l'abandonnait au bout de 5 s **sans l'arrêter**, et lançait la commande suivante dans la même case. La carte travaillait sur les deux : des lectures et écritures ratées ou mêlées, et ext2 écrivait de mauvais blocs.
+
+**La correction :**
+1. Une commande a **30 secondes**, comme sous Linux. Un FLUSH peut aussi être long sur un vrai disque qui range son cache.
+2. Si elle ne finit toujours pas, ou si le disque signale une erreur, **le port AHCI est arrêté et repart** (un COMRESET si le disque reste occupé). La commande est annulée, la carte n'écrit plus en mémoire derrière nous, et le journal dit « Disque : commande … le port AHCI est remis à zéro ».
+
+**Prouvé :**
+- 6 LexCore en même temps : les essais de disque et d'ext2 ratent **6 fois sur 6** avant, **0 sur 6** après.
+- Contre-épreuve de la remise à zéro : avec un délai réduit exprès à 20 ms, **50 commandes annulées**, aucune panique, et les commandes suivantes marchent (LexCore finit de démarrer).
+
+**Après les deux corrections :** la même grosse course, quatre LexCore pendant 15 minutes et que des tours Wine, donne **186 tours Wine, 0 raté**, la mémoire identique à chaque tour, e2fsck propre.
+
+**Limites honnêtes :**
+- `wineserver` voit les `.exe` de **tous** les programmes Windows lancés pendant sa vie, pas seulement celui qu'il sert à cet instant. Un programme Windows qui lancerait lui-même `/opt/wine/bin/wineserver` recevrait aussi ces chemins, en lecture.
+- Un disque qui ne répond plus du tout fait encore remonter une erreur à ext2, qui ne se protège pas : sous Linux, ext2 repasserait en lecture seule. LexCore ne le fait pas encore.
+- Un seul processeur, comme toujours : les courses entre processeurs ne sont pas éprouvées.
+
+### v0.35 : le premier bogue trouvé par l'endurance, un processus tué mourait sur la pile d'un autre
 
 **Ce qui s'est passé :** la première endurance sur GitHub a planté au 162e tour : `Exception 14 : Faute de page`, dans l'ordonnanceur. Chez moi, avec huit LexCore en parallèle et leur disque sur le système de fichiers Linux (rapide comme sur GitHub), 7 sur 8 plantaient en 15 minutes. Les plantages avaient l'air différents, dans l'ordonnanceur, dans `chaos` ou dans `utilisateurs`, avec chaque fois des données sans sens.
 
@@ -91,7 +128,7 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 **Sur GitHub :** l'endurance roule **chaque nuit**, 30 minutes (`.github/workflows/endurance.yml`), et à la demande avec la durée voulue. Elle ne ralentit pas les envois ordinaires.
 
 **Limites honnêtes :**
-- **Wine n'y est pas encore** : un seul `cmd.exe` prend quelques minutes sous QEMU. Ce sera la 2e partie.
+- **Wine n'y est pas encore** : un seul `cmd.exe` prend quelques minutes sous QEMU. Ce sera la 2e partie (fait en v0.36).
 - **Un seul processeur** (QEMU sans KVM) : les courses entre processeurs ne sont pas éprouvées, LexCore n'en utilise qu'un.
 - **Un « tour juste » ne prouve pas qu'il n'y a aucun bogue rare** : seulement qu'il n'est pas sorti pendant ces tours.
 
@@ -613,6 +650,7 @@ make run    # ouvre LexCore dans QEMU
 make test   # démarre sans écran, tape des commandes, puis vérifie le disque avec e2fsck
 make test-wine  # plus lent : bonjour.exe et cmd.exe par Wine (à rouler avant chaque version)
 make test-endurance MINUTES=20  # LexCore tourne 20 minutes, tour après tour ; la mémoire ne doit pas bouger
+make test-endurance-wine MINUTES=20  # pareil, avec bonjour.exe et cmd.exe par Wine un tour sur cinq
 ```
 
 `make test` échoue tout seul (code différent de 0) si LexCore ne finit pas de démarrer, si un essai affiche `[ECHEC]` ou `PANIQUE`, ou si les commandes tapées ne sont pas toutes passées. Il attend que LexCore soit prêt avant de taper : `make test ATTENTE=240 DUREE=600` laisse plus de temps à une machine lente.
@@ -625,7 +663,7 @@ make test-endurance MINUTES=20  # LexCore tourne 20 minutes, tour après tour ; 
 - **Étapes :** construction sans avertissement, `make test` (avec le pilote PIO et e2fsck), puis `make test-wine`.
 - **Wine** est compilé par GitHub depuis ses sources officielles, signature GPG et SHA-256 vérifiées (`wine/construire.sh`). Aucun fichier de Microsoft, aucun Wine tout fait. Wine et son dossier préparé (`wineboot`) sont gardés en cache : seule la première fois est longue (environ une heure), ensuite le cache sert tant que `wine/construire.sh` ne change pas.
 - **Les journaux** (`test.txt`, `test-pio.txt`, `test-wine.txt`) sont joints à chaque exécution, pour comprendre un échec.
-- **Chaque nuit**, un deuxième fichier ([`.github/workflows/endurance.yml`](.github/workflows/endurance.yml)) fait tourner `make test-endurance` pendant 30 minutes.
+- **Chaque nuit**, un deuxième fichier ([`.github/workflows/endurance.yml`](.github/workflows/endurance.yml)) fait tourner, sur deux machines en même temps, `make test-endurance` et `make test-endurance-wine` pendant 30 minutes.
 - **Limite honnête :** les machines de GitHub sont plus lentes et partagées. Les essais ont des délais plus longs là-bas, mais un essai qui dépend du temps peut un jour échouer par hasard : on relance, et si ça revient, c'est un vrai problème à chercher.
 
 Depuis Windows (PowerShell) :

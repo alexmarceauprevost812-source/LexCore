@@ -47,6 +47,7 @@ struct processus_info {
     uint32_t tics_cpu;                  /* processeur use par tous ses threads (tics de 10 ms) : RLIMIT_CPU */
     struct identite id;                 /* utilisateur et groupes (0 = root au depart) */
     struct enclos enclos;               /* dossiers permis (nb = 0 : tout le disque) */
+    char exe_windows[ENCLOS_CHEMIN];    /* le .exe lance par le Portail ("" sinon) : wineserver le voit */
 };
 
 /* Valeurs de depart des limites (le premier processus ; les autres en heritent) */
@@ -70,6 +71,9 @@ struct chargement {
 #define WINE_MAISON "/home/wine"
 /* Le Portail confie un .exe a Wine : utilisateur wine, et l'enclos du monde Windows */
 void processus_entrer_monde_windows(struct processus_info *p, const struct chargement *c);
+/* Apres un chargement : un programme Windows montre son .exe a wineserver, et un
+ * wineserver qui demarre recoit le .exe des programmes Windows deja la. */
+void processus_wine_partager(struct processus_info *p);
 
 /* Codes d'erreur (negatifs) :
  *   -1 introuvable  -2 format inconnu  -3 adresses interdites  -4 memoire

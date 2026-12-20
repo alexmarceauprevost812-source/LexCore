@@ -2271,6 +2271,7 @@ static int32_t sys_execve(struct registres *r, uint32_t chemin_u, uint32_t argv_
     for (; i < 255 && c.exe[i]; i++) moi->exe[i] = c.exe[i];
     moi->exe[i] = 0;
     if (c.vers_wine) processus_entrer_monde_windows(moi, &c);   /* le Portail : Wine en wine, dans son enclos */
+    processus_wine_partager(moi);              /* son .exe pour wineserver, ou wineserver qui nait */
     if (c.vers_wine || moi->enclos.nb)          /* rien d'ouvert avant l'enclos ne passe le execve */
         descripteurs_fermer_hors_enclos(moi, c.vers_wine);
     tache_remplacer(chemin, &c, r);            /* plus de retour vers l'ancien programme */

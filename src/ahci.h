@@ -19,3 +19,4 @@ void     ahci_sans_interruption(void);     /* avant ahci_init : "ahci=boucle" */
 int      ahci_irq(void);                   /* ligne utilisee, -1 : on attend en boucle */
 uint32_t ahci_interruptions(void);         /* combien la carte en a envoye */
 uint32_t ahci_sommes(void);                /* combien de fois une tache s'est endormie sur une commande */
+uint32_t ahci_remises(void);    /* commandes annulees (sans reponse ou erreur), port remis a zero */

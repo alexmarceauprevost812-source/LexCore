@@ -206,6 +206,13 @@ test-endurance: all
 	@grep -aq "Essais d'endurance finis (0 en echec)" build/test-endurance.txt || { echo "ECHEC : l'endurance n'a pas fini juste"; exit 1; }
 	e2fsck -fn $(DISQUE)
 
+# Endurance avec Wine : comme test-endurance, mais sur un disque avec le dossier de
+# Wine prepare ; le 1er tour puis un sur cinq lancent bonjour.exe et cmd.exe par Wine.
+# Le dossier est prepare par test-wine (lance ici s'il manque).
+test-endurance-wine: all
+	@[ -f $(dir $(RACINE))prefixe-wine/.pret-wine ] || $(MAKE) --no-print-directory test-wine
+	sh outils/endurance-wine.sh $(NOYAU) $(RACINE) $(dir $(RACINE))prefixe-wine $(MINUTES) build/test-endurance-wine.txt
+
 # Essai lent du chemin Wine, a rouler avant chaque version : bonjour.exe tape
 # directement (le Portail le confie a Wine) et "wine cmd /c echo". Le dossier de
 # Wine est prepare une fois (wineboot, 10 a 20 minutes) et garde a cote de la racine (prefixe-wine)
@@ -216,4 +223,4 @@ test-wine: all
 clean:
 	rm -rf build
 
-.PHONY: all run test test-pio test-endurance test-wine clean
+.PHONY: all run test test-pio test-endurance test-endurance-wine test-wine clean
