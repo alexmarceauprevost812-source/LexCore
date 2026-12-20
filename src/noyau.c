@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - le coeur de LexOS
  * kmain : premier code C execute apres boot.S */
+#include "heure.h"
 #include <stdint.h>
 #include "console.h"
 #include "interruptions.h"
@@ -24,7 +25,7 @@
 #include "io.h"
 
 static size_t tas_net(void);
-#define LEXCORE_VERSION "0.38"
+#define LEXCORE_VERSION "0.39"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -248,6 +249,57 @@ static void essais_horloge(void) {
     verifier(ecart >= 190 && ecart <= 215,
              "Horloge : 2 s interruptions coupees (temoin : l'horloge CMOS), aucun tic perdu");
     kprintf("       %u tics comptes pour 2 secondes (200 attendus)\n", ecart);
+}
+
+/* ---------- L'heure locale (America/Toronto) ----------
+ * Valeurs de reference calculees avec la base des fuseaux de Debian (zdump) */
+static int texte_egal(const char *a, const char *b) {
+    while (*a && *a == *b) a++, b++;
+    return *a == *b;
+}
+
+static void essais_heure(void) {
+    static const struct { uint32_t utc; const char *texte; } ref[] = {
+        { 1798779540u, "jeu. 31 d\xc3\xa9" "c.  23:59" }, { 1798779600u, "ven. 1 janv.  00:00" },
+        { 1835456400u, "mar. 29 f\xc3\xa9vr.  12:00" },
+        { 1772953140u, "dim. 8 mars  01:59" }, { 1772953200u, "dim. 8 mars  03:00" },
+        { 1793512740u, "dim. 1 nov.  01:59" }, { 1793512800u, "dim. 1 nov.  01:00" },
+        { 1805007600u, "dim. 14 mars  03:00" }, { 1825567200u, "dim. 7 nov.  01:00" },
+    };
+    char t[32];
+    int bons = 0, n = (int)(sizeof ref / sizeof ref[0]);
+    for (int i = 0; i < n; i++) {
+        heure_texte(ref[i].utc, t);
+        if (texte_egal(t, ref[i].texte)) bons++;
+        else kprintf("       %u : \"%s\", attendu \"%s\"\n", ref[i].utc, t, ref[i].texte);
+    }
+    verifier(bons == n, "Heure locale : 9 dates connues (fin d'annee, 29 fevrier, heure avancee aller-retour)");
+    /* cmos=local : une heure ordinaire, l'heure doublee de novembre (la 1re), le trou de mars */
+    verifier(heure_locale_vers_utc(heure_locale(1798779540u)) == 1798779540u
+             && heure_locale_vers_utc(heure_locale(1793512740u)) == 1793512740u
+             && heure_locale_vers_utc(1772937000u) == 1772937000u + 5 * 3600,
+             "Heure locale : cmos=local revient a l'heure UTC");
+    /* l'horloge avance : deux lectures a 61 s d'ecart montrent des minutes differentes */
+    uint32_t maintenant = temps_unix();
+    char t2[32];
+    heure_texte(maintenant, t); heure_texte(maintenant + 61, t2);
+    verifier(!texte_egal(t, t2), "Heure locale : deux lectures a 61 s d'ecart, minutes differentes");
+    /* la barre montre l'heure courante (relue si la minute change entre-temps) */
+    if (console_barre_active()) {
+        char ecran[81], attendu[81];
+        int bon = 0;
+        for (int essai = 0; essai < 3 && !bon; essai++) {
+            heure_barre_maj();
+            heure_texte(temps_unix(), t);
+            int n2 = console_glyphes(t, attendu, 78);
+            console_lire_ligne(0, ecran);
+            bon = commence_par(ecran, " LexCore ");
+            for (int i = 0; i < n2 && bon; i++) bon = ecran[79 - n2 + i] == attendu[i];
+        }
+        verifier(bon && console_couleur_a(1, 0) == (BRUN | NOIR << 4),
+                 "Barre d'etat : en haut, orange sur noir, la date et l'heure de l'horloge");
+        kprintf("       heure locale : %s\n", t);
+    }
 }
 
 /* La ligne de commande du noyau (Multiboot, ou "-append" de QEMU) : des mots separes par
@@ -575,6 +627,32 @@ static void essais_clavier(void) {
     clavier_choisir("ca");
 }
 
+/* Un programme ecrit 1000 lignes : la barre d'etat reste intacte et les lignes
+ * 1 a 23 montrent exactement 978 a 1000 (la 24e attend la suite, vide) */
+static void essais_barre_defilement(void) {
+    if (!console_barre_active()) return;
+    char avant[81], apres[81], l[81];
+    console_lire_ligne(0, avant);
+    char *argv[] = { "seq", "1000", 0 };
+    int id = processus_lancer("/bin/seq", argv);
+    if (id > 0) tache_attendre((uint32_t)id);
+    uint32_t f = irq_couper();                 /* la barre peut changer de minute : relue en meme temps */
+    console_lire_ligne(0, apres);
+    int bon = id > 0 && tache_dernier_code() == 0 && console_couleur_a(1, 0) == (BRUN | NOIR << 4);
+    for (int y = 1; y <= 23 && bon; y++) {
+        console_lire_ligne(y, l);
+        uint32_t n = (uint32_t)(977 + y), v = 0, x = 0;
+        while (l[x] >= '0' && l[x] <= '9') v = v * 10 + (uint32_t)(l[x++] - '0');
+        while (x < 80 && l[x] == ' ') x++;
+        bon = v == n && x == 80;
+    }
+    console_lire_ligne(24, l);
+    for (int x = 0; x < 80 && bon; x++) bon = l[x] == ' ';
+    irq_restaurer(f);
+    int barre = commence_par(apres, " LexCore ") && commence_par(avant, " LexCore ");
+    verifier(bon && barre, "Barre d'etat : 1000 lignes (seq 1000), la barre reste, les lignes 1-23 montrent 978 a 1000");
+}
+
 static void essais_busybox(void) {
     struct fichier_info f;
     if (fs_chercher("/bin/busybox", &f) < 0) { kprintf("  (BusyBox absent du disque : essais sautes)\n"); return; }
@@ -835,6 +913,7 @@ static void essais_linux(void) {
     verifier(lancer_et_attendre("/bin/bonjour.exe") == 0, "Portail : un vrai .exe Windows roule sur LexCore (kernel32 recree)");
     portail_mode_natif = 0;
     essais_busybox();
+    essais_barre_defilement();
     tache_dormir(30);
     lancer_et_attendre("/bin/famille");          /* deuxieme passage : rien ne doit fuir */
     tache_dormir(30);
@@ -846,18 +925,16 @@ static void essais_linux(void) {
              "Linux : fork / execve rendent toute leur memoire");
 }
 
-/* Horloge affichee en haut a droite, par sa propre tache */
+/* La barre d'etat (date et heure), par sa propre tache : redessinee quand la minute
+ * change (rien ne bouge entre deux minutes, donc aucun scintillement) */
 static void tache_horloge(void *arg) {
     (void)arg;
+    uint32_t minute = 0xFFFFFFFFu;
     for (;;) {
-        uint32_t s = horloge_ticks() / 100;
-        char txt[] = " 00:00:00 ";
-        txt[1] = (char)('0' + (s / 36000) % 10); txt[2] = (char)('0' + (s / 3600) % 10);
-        txt[4] = (char)('0' + (s / 600) % 6);    txt[5] = (char)('0' + (s / 60) % 10);
-        txt[7] = (char)('0' + (s / 10) % 6);     txt[8] = (char)('0' + s % 10);
-        console_ecrire_a(70, 0, txt, NOIR, JAUNE);
+        uint32_t m = temps_unix() / 60;
+        if (m != minute) { minute = m; heure_barre_maj(); }
         disque_vider();                        /* comme Linux : les ecritures atteignent le disque en quelques secondes */
-        tache_dormir(200);
+        tache_dormir(100);
     }
 }
 
@@ -901,6 +978,8 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
 
     horloge_init(100);   ok("Horloge (100 Hz)");
     temps_init();
+    if (option("cmos=local")) temps_cmos_local();
+    if (!option("horloge=non")) { heure_barre_maj(); console_barre(1); }
     clavier_init();      ok("Clavier");
     __asm__ volatile ("sti");
 
@@ -912,6 +991,7 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
         ok("Interruptions actives (pas de compteur TSC : un tic par interruption)");
     }
     essais_horloge();
+    essais_heure();
 
     tache_init();        ok("Multitache (ordonnanceur tourniquet, 10 ms)");
     essais_multitache();

@@ -12,6 +12,7 @@
 
 static volatile uint16_t *const vga = (uint16_t *)0xC00B8000;   /* ecran VGA, par la carte directe */
 static int col, lig;
+static int haut;                   /* 1 : la ligne 0 est la barre d'etat, reservee */
 static uint8_t attr = GRIS_CLAIR | (NOIR << 4);
 
 static void serie_init(void) {
@@ -53,7 +54,7 @@ static void decaler(int haut, int bas, int n) {
 }
 
 static void defiler(void) {
-    decaler(0, HAUTEUR - 1, 1);
+    decaler(haut, HAUTEUR - 1, 1);
     lig = HAUTEUR - 1;
 }
 
@@ -78,7 +79,7 @@ static int param(int i, int defaut) { return i < nparams && params[i] ? params[i
 static void borner(void) {
     if (col < 0) col = 0;
     if (col > LARGEUR - 1) col = LARGEUR - 1;
-    if (lig < 0) lig = 0;
+    if (lig < haut) lig = haut;
     if (lig > HAUTEUR - 1) lig = HAUTEUR - 1;
 }
 
@@ -99,13 +100,13 @@ static void executer_csi(char final) {
     case 'E': lig += n; col = 0; borner(); break;
     case 'F': lig -= n; col = 0; borner(); break;
     case 'G': case '`': col = n - 1; borner(); break;
-    case 'd': lig = n - 1; borner(); break;
-    case 'H': case 'f': lig = param(0, 1) - 1; col = param(1, 1) - 1; borner(); break;
+    case 'd': lig = n - 1 + haut; borner(); break;
+    case 'H': case 'f': lig = param(0, 1) - 1 + haut; col = param(1, 1) - 1; borner(); break;
     case 'J': {
         int ici = lig * LARGEUR + col, m = nparams ? params[0] : 0;
         if (m == 0) effacer_zone(ici, LARGEUR * HAUTEUR);
-        else if (m == 1) effacer_zone(0, ici + 1);
-        else effacer_zone(0, LARGEUR * HAUTEUR);
+        else if (m == 1) effacer_zone(haut * LARGEUR, ici + 1);
+        else effacer_zone(haut * LARGEUR, LARGEUR * HAUTEUR);
         break;
     }
     case 'K': {
@@ -117,8 +118,8 @@ static void executer_csi(char final) {
     }
     case 'L': decaler(lig, HAUTEUR - 1, -n); break;          /* inserer des lignes */
     case 'M': decaler(lig, HAUTEUR - 1, n); break;           /* supprimer des lignes */
-    case 'S': decaler(0, HAUTEUR - 1, n); break;
-    case 'T': decaler(0, HAUTEUR - 1, -n); break;
+    case 'S': decaler(haut, HAUTEUR - 1, n); break;
+    case 'T': decaler(haut, HAUTEUR - 1, -n); break;
     case 'P': {                                              /* supprimer des caracteres */
         volatile uint16_t *l = vga + lig * LARGEUR;
         for (int x = col; x < LARGEUR; x++) l[x] = x + n < LARGEUR ? l[x + n] : vide();
@@ -153,7 +154,7 @@ static void executer_csi(char final) {
         if (params[0] == 6) {                                /* ou est le curseur ? */
             char r[16]; int i = 0, v;
             r[i++] = 27; r[i++] = '[';
-            v = lig + 1; if (v >= 10) r[i++] = (char)('0' + v / 10); r[i++] = (char)('0' + v % 10);
+            v = lig + 1 - haut; if (v >= 10) r[i++] = (char)('0' + v / 10); r[i++] = (char)('0' + v % 10);
             r[i++] = ';';
             v = col + 1; if (v >= 10) r[i++] = (char)('0' + v / 10); r[i++] = (char)('0' + v % 10);
             r[i++] = 'R'; r[i] = 0;
@@ -170,9 +171,11 @@ void console_couleur(enum couleur texte, enum couleur fond) {
 }
 
 void console_effacer(void) {
-    for (int i = 0; i < LARGEUR * HAUTEUR; i++) vga[i] = vide();
-    col = lig = 0;
+    uint32_t f = irq_couper();
+    for (int i = haut * LARGEUR; i < LARGEUR * HAUTEUR; i++) vga[i] = vide();
+    col = 0; lig = haut;
     curseur_maj();
+    irq_restaurer(f);
 }
 
 void console_init(void) {
@@ -218,6 +221,66 @@ static uint8_t vers_police(uint32_t c) {
     }
 }
 
+/* ---------- Barre d'etat (ligne 0) ----------
+ * Elle ne va jamais au port serie. Le texte des programmes defile dessous. */
+static char barre[LARGEUR + 1];
+
+/* UTF-8 -> glyphes de la police VGA ; rend le nombre de glyphes */
+int console_glyphes(const char *s, char *sortie, int max) {
+    int n = 0;
+    while (*s && n < max) {
+        uint8_t u = (uint8_t)*s++;
+        uint32_t c = u;
+        int reste = u >= 0xF0 ? 3 : u >= 0xE0 ? 2 : u >= 0xC0 ? 1 : 0;
+        if (reste) c = u & (0x3F >> reste);
+        while (reste-- && ((uint8_t)*s & 0xC0) == 0x80) c = c << 6 | ((uint8_t)*s++ & 0x3F);
+        sortie[n++] = (char)vers_police(c);
+    }
+    sortie[n] = 0;
+    return n;
+}
+
+static void barre_dessiner(void) {
+    uint16_t a = (uint16_t)((BRUN | NOIR << 4) << 8);       /* le BRUN de la VGA : orange */
+    for (int x = 0; x < LARGEUR; x++) vga[x] = (uint16_t)((uint8_t)barre[x] | a);
+}
+
+void console_barre_texte(const char *gauche, const char *droite) {
+    char g[LARGEUR + 1], d[LARGEUR + 1];
+    int ng = console_glyphes(gauche, g, LARGEUR - 2), nd = console_glyphes(droite, d, LARGEUR - 2);
+    uint32_t f = irq_couper();
+    for (int x = 0; x < LARGEUR; x++) barre[x] = ' ';
+    for (int i = 0; i < ng; i++) barre[1 + i] = g[i];
+    for (int i = 0; i < nd; i++) if (LARGEUR - 1 - nd + i > ng) barre[LARGEUR - 1 - nd + i] = d[i];
+    if (haut) barre_dessiner();
+    irq_restaurer(f);
+}
+
+void console_barre(int active) {
+    uint32_t f = irq_couper();
+    if (active && !haut) {                     /* tout descend d'une ligne pour faire la place */
+        if (lig < HAUTEUR - 1) { decaler(0, HAUTEUR - 1, -1); lig++; }
+        haut = 1;
+        barre_dessiner();
+    } else if (!active && haut) {
+        haut = 0;
+        for (int x = 0; x < LARGEUR; x++) vga[x] = vide();
+    }
+    if (lig < haut) lig = haut;
+    curseur_maj();
+    irq_restaurer(f);
+}
+
+int console_barre_active(void) { return haut; }
+int console_lignes(void) { return HAUTEUR - haut; }
+
+void console_lire_ligne(int y, char *sortie) {
+    for (int x = 0; x < LARGEUR; x++) sortie[x] = (char)(vga[y * LARGEUR + x] & 0xFF);
+    sortie[LARGEUR] = 0;
+}
+
+uint8_t console_couleur_a(int x, int y) { return (uint8_t)(vga[y * LARGEUR + x] >> 8); }
+
 static uint32_t utf8_car;          /* caractere UTF-8 en cours d'assemblage */
 static int utf8_reste;             /* octets de suite attendus */
 
@@ -247,7 +310,7 @@ static void ecran_putc(char c) {
         if (c == '[') { etat = 2; nparams = 0; prive = 0; for (int i = 0; i < 8; i++) params[i] = 0; }
         else if (c == '7') { sauve_col = col; sauve_lig = lig; }
         else if (c == '8') { col = sauve_col; lig = sauve_lig; }
-        else if (c == 'M') { if (lig > 0) lig--; else decaler(0, HAUTEUR - 1, -1); }
+        else if (c == 'M') { if (lig > haut) lig--; else decaler(haut, HAUTEUR - 1, -1); }
         else if (c == 'D') { if (++lig == HAUTEUR) defiler(); }
         else if (c == 'c') { ansi_texte = GRIS_CLAIR; ansi_fond = NOIR; ansi_gras = ansi_inverse = 0; ansi_attr(); console_effacer(); }
         return;

@@ -5,6 +5,7 @@
 
 void     temps_init(void);       /* lit l'horloge CMOS une fois au demarrage */
 uint8_t  temps_cmos_seconde(void);   /* la seconde de l'horloge CMOS (un temoin independant) */
+void     temps_cmos_local(void);   /* option cmos=local : le CMOS donne l'heure locale */
 uint32_t temps_unix(void);       /* secondes depuis le 1er janvier 1970 (UTC) */
 uint64_t temps_ns(void);         /* nanosecondes depuis le demarrage (CLOCK_MONOTONIC) */
 uint64_t temps_reel_ns(void);    /* nanosecondes depuis 1970 (CLOCK_REALTIME) */

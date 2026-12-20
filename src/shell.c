@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - lexsh : le premier shell de LexOS */
+#include "heure.h"
 #include <stdint.h>
 #include "shell.h"
 #include "journal.h"
@@ -152,6 +153,13 @@ static void cmd_portail(const char *arg) {
               "    portail natif   le chargeur PE de LexCore, rapide mais limite\n");
 }
 
+static void cmd_horloge(const char *arg) {
+    if (egal(arg, "on")) { heure_barre_maj(); console_barre(1); }
+    else if (egal(arg, "off")) console_barre(0);
+    else if (*arg) { kputs("horloge : on ou off\n"); return; }
+    kprintf("horloge : %s\n", console_barre_active() ? "on" : "off");
+}
+
 static void cmd_aide(void) {
     kputs("  aide            cette liste\n"
           "  ls [dossier]    lister un dossier\n"
@@ -164,6 +172,7 @@ static void cmd_aide(void) {
           "  clavier [ca|fr|us]  voir ou changer la disposition du clavier\n"
           "  trace [non|manques|tout]  journal des appels systeme (strace maison)\n"
           "  portail [wine|natif]  qui fait rouler les .exe : Wine ou le chargeur de LexCore\n"
+          "  horloge [on|off]  la barre d'etat (date et heure) en haut de l'ecran\n"
           "  redemarrer      redemarrer la machine\n"
           "  <programme>     lancer un programme de /bin (ls /bin pour la liste)\n");
 }
@@ -228,6 +237,7 @@ static void executer(char *ligne) {
     else if (egal(ligne, "clavier"))    cmd_clavier(arg);
     else if (egal(ligne, "trace"))      cmd_trace(arg);
     else if (egal(ligne, "portail"))    cmd_portail(arg);
+    else if (egal(ligne, "horloge"))    cmd_horloge(arg);
     else if (egal(ligne, "redemarrer")) outb(0x64, 0xFE);
     else lancer(ligne, arg);
 }

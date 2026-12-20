@@ -224,9 +224,9 @@ int terminal_ioctl(uint32_t commande, uint32_t arg) {
         irq_restaurer(f);
         return 0;
     }
-    case 0x5413:                                           /* TIOCGWINSZ : 25 lignes, 80 colonnes */
+    case 0x5413:                                           /* TIOCGWINSZ : 24 lignes (25 sans la barre), 80 colonnes */
         if (!memoire_ok(arg, 8)) return -EFAULT;
-        ((uint16_t *)arg)[0] = 25; ((uint16_t *)arg)[1] = 80;
+        ((uint16_t *)arg)[0] = (uint16_t)console_lignes(); ((uint16_t *)arg)[1] = 80;
         ((uint16_t *)arg)[2] = ((uint16_t *)arg)[3] = 0;
         return 0;
     case 0x540F:                                           /* TIOCGPGRP */

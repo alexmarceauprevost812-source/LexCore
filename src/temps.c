@@ -5,6 +5,7 @@
 #include "temps.h"
 #include "interruptions.h"
 #include "io.h"
+#include "heure.h"
 
 static uint32_t depart_unix, depart_ticks;
 
@@ -50,6 +51,11 @@ void temps_init(void) {
 
     depart_unix = jours_depuis_1970(2000u + a, mo, j) * 86400u + h * 3600u + m * 60u + s;
     depart_ticks = horloge_ticks();
+}
+
+/* cmos=local : l'horloge du PC est a l'heure locale (comme sous Windows) */
+void temps_cmos_local(void) {
+    depart_unix = heure_locale_vers_utc(depart_unix);
 }
 
 uint32_t temps_unix(void) {

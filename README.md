@@ -39,7 +39,29 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.38 (réveil plus rapide : une tâche qui se réveille passe devant)
+## État actuel : v0.39 (une horloge dans le coin, comme sur un Mac)
+
+![LexCore v0.39 : la barre d'état en haut de l'écran](docs/v0.39-horloge.png)
+
+**La ligne du haut de l'écran est maintenant une barre d'état** : « LexCore » à gauche, la date et l'heure à droite (`dim. 20 déc.  13:22`), en orange sur noir, le thème de LexOS. Elle remplace le compteur du temps depuis le démarrage.
+
+- **Jours et mois abrégés en français, format 24 h.** La barre est redessinée seulement quand la minute change : rien ne scintille.
+- **La ligne est réservée.** Le texte des programmes défile dessous et ne l'écrase jamais. Les séquences ANSI (`ESC [ H`, `J`, `S`, `T`, `ESC M`, la réponse de position) comptent à partir de la ligne sous la barre, et `TIOCGWINSZ` annonce 24 lignes (25 sans la barre) : `vi` et `less` s'ajustent tout seuls.
+- **La barre ne va pas au port série** : les essais qui lisent le série ne voient aucune différence.
+- **L'heure locale** (nouveau `src/heure.c`) : fuseau America/Toronto. L'heure avancée va du 2e dimanche de mars (7 h UTC) au 1er dimanche de novembre (6 h UTC). La base vient de l'horloge CMOS, puis avance avec l'horloge du noyau (étalonnée par le TSC). Le noyau garde l'heure en UTC, comme Linux ; seul l'affichage passe à l'heure locale.
+- **Options de démarrage** : `cmos=utc` (par défaut, comme QEMU et Linux) ou `cmos=local` (un PC réglé à l'heure locale, comme sous Windows) ; `horloge=non` démarre sans la barre.
+- **Commande du shell** : `horloge on`, `horloge off`, ou `horloge` pour voir l'état.
+
+**Essais (dans `make test`) :**
+- 9 dates connues, comparées aux valeurs de la base des fuseaux de Debian : fin d'année, 29 février 2028, les deux changements d'heure de 2026 et de 2027 (`dim. 8 mars  01:59` puis `03:00` ; `dim. 1 nov.  01:59` puis `01:00`) ;
+- `cmos=local` revient bien à l'heure UTC, même pour l'heure doublée de novembre et le trou de mars ;
+- deux lectures à 61 s d'écart montrent des minutes différentes ;
+- la barre est en haut, orange sur noir, avec l'heure de l'horloge ;
+- `seq 1000` (BusyBox) écrit 1000 lignes : la barre reste intacte, et les lignes 1 à 23 montrent exactement 978 à 1000.
+
+**Contre-épreuves :** avec une mauvaise règle (le 1er dimanche de mars au lieu du 2e), l'essai des dates tombe (`02:59` au lieu de `01:59`). Avec un défilement qui part de la ligne 0, l'essai des 1000 lignes tombe.
+
+## v0.38 (réveil plus rapide : une tâche qui se réveille passe devant)
 
 **Avant :** l'ordonnanceur était un simple tourniquet. Une tâche qui se réveillait (fin d'un `sleep`, un octet dans un tube, un signal) passait après toutes les tâches prêtes, 10 ms chacune.
 

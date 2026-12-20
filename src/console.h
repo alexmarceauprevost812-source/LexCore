@@ -16,3 +16,11 @@ void console_ecrire_a(int x, int y, const char *s, enum couleur texte, enum coul
 void kputc(char c);
 void kputs(const char *s);
 void kprintf(const char *fmt, ...);
+/* Barre d'etat : la ligne du haut, reservee (jamais envoyee au port serie) */
+void console_barre(int active);
+int  console_barre_active(void);
+void console_barre_texte(const char *gauche, const char *droite);   /* UTF-8 */
+int  console_lignes(void);                     /* lignes pour les programmes (24 ou 25) */
+int  console_glyphes(const char *utf8, char *sortie, int max);
+void console_lire_ligne(int y, char *sortie);  /* 80 glyphes + 0 */
+uint8_t console_couleur_a(int x, int y);
