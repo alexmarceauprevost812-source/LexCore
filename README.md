@@ -39,7 +39,33 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.40 (l'écran graphique : la console en pixels, et /dev/fb0)
+## État actuel : v0.41 (la souris : PS/2, /dev/input/mice et evdev)
+
+**LexCore a maintenant une souris.** C'est la souris PS/2 : le port auxiliaire du contrôleur clavier i8042, sur l'IRQ 12. QEMU en a une, et la plupart des PC l'imitent, même avec une souris USB. Le noyau ne dessine pas de pointeur : il donne les mouvements aux programmes, comme Linux. Le pointeur viendra avec le serveur X.
+
+- **Au démarrage**, le noyau allume le port auxiliaire et met la souris en réglages par défaut. Il essaie ensuite la « séquence magique » IntelliMouse : si la souris répond 3, elle a une roulette et envoie des paquets de 4 octets. Sans souris, le port est refermé et le clavier marche comme avant.
+- **Le paquet PS/2 est décodé** : les boutons gauche, droit et milieu, les déplacements sur 9 bits signés, et la roulette. Un paquet en débordement est jeté. Un octet perdu (sans le bit 3) est ignoré jusqu'au prochain début de paquet.
+- **`/dev/input/mice`** (13, 63) donne des paquets de 3 octets, comme `mousedev` de Linux : le haut est positif, et les déplacements sont bornés à ±127.
+- **`/dev/input/event0`** (13, 64) donne de l'evdev, ce que lisent X et libinput : des `struct input_event` de 16 octets (`REL_X`, `REL_Y` vers le bas, `REL_WHEEL` vers le haut, `BTN_LEFT/RIGHT/MIDDLE`, puis `SYN_REPORT`), à l'heure réelle. Il répond aussi aux questions de libinput : `EVIOCGVERSION`, `EVIOCGID` (bus i8042), `EVIOCGNAME`, `EVIOCGBIT`, `EVIOCGKEY`, `EVIOCGPROP`, `EVIOCGRAB`.
+- **Comme sous Linux, chaque lecteur voit tous les événements** : chaque descripteur ouvert garde sa place dans l'anneau. `read` attend, ou rend `EAGAIN` avec `O_NONBLOCK`. `poll`, `select` et `epoll` marchent.
+- **L'enclos :** la souris est invisible dans un enclos, même s'il permet `/dev`, sauf s'il nomme exactement `/dev/input/mice` ou `/dev/input/event0`. Comme pour l'écran, Wine ne la voit pas sans permission.
+
+**Essais (dans `make test`) :**
+- **dans le noyau**, de faux paquets passent par le vrai chemin, grâce à la commande 0xD3 du contrôleur (« comme si la souris l'envoyait ») et l'IRQ 12 : un octet perdu, un bouton, dx +5, dy −2, la roulette, puis dx −200 (borné à −127 dans `mice`). Les deux fichiers donnent exactement les octets et événements attendus, puis `EAGAIN` ;
+- **`/bin/souris`** (un programme Linux, gcc + glibc) pose les questions de libinput, puis attend par `poll`. Pendant ce temps, l'essai fait bouger la vraie souris de QEMU par son moniteur (`mouse_move`, `mouse_button`). Les sommes doivent être justes des deux côtés : 30 à droite, 20 vers le bas, le bouton gauche enfoncé puis relâché, et un cran de roulette. L'enclos est vérifié aussi.
+
+**Contre-épreuves :** avec la roulette inversée, l'essai du noyau et `/bin/souris` tombent. Avec un enclos qui laisse voir la souris, les deux essais de l'enclos tombent. Sans la resynchronisation sur un octet perdu, tous les paquets se décalent, et 6 essais tombent.
+
+**Une erreur d'essai trouvée en chemin :** j'avais supposé que `mouse_move 0 0 1` de QEMU était un cran vers le bas. C'est vers le haut, et le noyau donnait déjà la bonne réponse (+1, comme Linux). C'est l'attente de l'essai qui a été corrigée, pas le pilote.
+
+**Limites honnêtes :**
+- seulement PS/2 : pas encore d'USB (une souris USB marche seulement si le BIOS l'imite en PS/2) ;
+- `/dev/input/mice` reste en mode 3 octets : les commandes écrites par un programme (mode ImPS/2) sont ignorées, sans réponse `FA` ;
+- pas de `SYN_DROPPED` : un lecteur très en retard perd les plus vieux événements sans le savoir ;
+- pas de 5 boutons (Explorer), pas de pavé tactile, pas d'accélération : c'est le travail de X ou de libinput ;
+- essayé seulement sous QEMU.
+
+## v0.40 (l'écran graphique : la console en pixels, et /dev/fb0)
 
 ![LexCore v0.40 : la console graphique en 1024 x 768, police Terminus](docs/v0.40-console.png)
 

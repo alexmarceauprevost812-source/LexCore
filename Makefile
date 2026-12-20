@@ -189,7 +189,9 @@ test: all
 	   "vi vi.txt" PAUSE=1 "iBonjour depuis vi sur LexCore" "\033" ":wq" PAUSE=1 "cat vi.txt && rm vi.txt" \
 	   "ls /bin | wc -l" "exit" \
 	   "echo Photo : à é è ç ô É À Ç Œ «LexOS»" PHOTO=build/photo-console.ppm \
-	   "dessin 6" PAUSE=3 PHOTO=build/photo-dessin.ppm PAUSE=5 "taches" "mem" | \
+	   "dessin 6" PAUSE=3 PHOTO=build/photo-dessin.ppm PAUSE=5 \
+	   "souris 30" PAUSE=3 QEMU="mouse_move 10 20" QEMU="mouse_move 20 0" QEMU="mouse_button 1" \
+	   QEMU="mouse_button 0" QEMU="mouse_move 0 0 1" PAUSE=3 "taches" "mem" | \
 	   timeout $(DUREE) $(QEMU_GRUB) -display none -serial stdio -monitor tcp:127.0.0.1:$(MONITEUR),server,nowait \
 	   2>&1 | tee build/test.txt || true
 	@echo "==> Verification de ce que LexCore a affiche (build/test.txt)"
@@ -198,6 +200,8 @@ test: all
 	@! grep -aE "\[ECHEC\]|PANIQUE|essai\(s\) en echec" build/test-net.txt || { echo "ECHEC : voir les lignes ci-dessus"; exit 1; }
 	@grep -aq "^le shell est toujours la" build/test-net.txt || { echo "ECHEC : les commandes tapees ne sont pas toutes passees"; exit 1; }
 	@grep -aq "Ecran graphique .* (donne par le chargeur)" build/test-net.txt || { echo "ECHEC : GRUB n'a pas donne d'ecran graphique"; exit 1; }
+	@grep -aq "Souris PS/2 : trouvee, avec roulette" build/test-net.txt || { echo "ECHEC : pas de souris PS/2 avec roulette"; exit 1; }
+	@grep -aq "^souris : tout est juste" build/test-net.txt || { echo "ECHEC : /bin/souris (les mouvements de QEMU)"; exit 1; }
 	@echo "==> $$(grep -acF '[ OK ]' build/test-net.txt) essais [ OK ], aucun en echec"
 	@echo "==> Les photos de l'ecran (QEMU screendump)"
 	python3 outils/photo.py polices/Uni2-Terminus16.psf build/photo-console.ppm build/photo-dessin.ppm

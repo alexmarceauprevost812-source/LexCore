@@ -42,6 +42,7 @@ int enclos_lire_liste(struct enclos *e, const char *texte, uint32_t longueur);
 int enclos_wine(struct enclos *e, const char *exe);
 
 int enclos_ecran_permis(const struct enclos *e);   /* /dev/fb0 : nomme expressement dans l'enclos */
+int enclos_nomme(const struct enclos *e, const char *chemin);   /* ce chemin exact est-il dans la liste ? */
 const struct enclos *enclos_courant(void);   /* celui de l'appelant (0 si aucun) */
 
 /* 1 si "petit" est un enclos qui ne laisse rien voir que "grand" ne laisse deja voir

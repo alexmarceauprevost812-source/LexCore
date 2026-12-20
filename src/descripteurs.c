@@ -11,6 +11,7 @@
 #include "verrous.h"
 #include "tache.h"
 #include "terminal.h"
+#include "souris.h"
 
 #define EINTR  4
 #define EAGAIN 11
@@ -39,6 +40,10 @@ uint16_t objet_etat(struct objet *o) {
         }
         return pret;
     }
+    case OBJ_PERIPH:                           /* la souris : pret si un evenement attend */
+        if (o->peripherique == PERIPH_SOURIS || o->peripherique == PERIPH_EVDEV)
+            return (souris_prete(o->peripherique == PERIPH_SOURIS ? SOURIS_MICE : SOURIS_EVDEV, o->position) ? 0x001 : 0) | 0x004;
+        return 0x001 | 0x004;
     default:
         return 0x001 | 0x004;                  /* fichiers, /dev : toujours prets */
     }
@@ -51,6 +56,10 @@ uint32_t objet_evenements(struct objet *o, int sortie) {
     case OBJ_PRISE:    return prise_evenements(o->prise, sortie);
     case OBJ_COMPTEUR: return compteur_evenements(o->compteur, sortie);
     case OBJ_VEILLE:   return sortie ? 0 : veille_evenements(o->veille);
+    case OBJ_PERIPH:
+        if (!sortie && (o->peripherique == PERIPH_SOURIS || o->peripherique == PERIPH_EVDEV))
+            return souris_evenements(o->peripherique == PERIPH_SOURIS ? SOURIS_MICE : SOURIS_EVDEV);
+        return 0;
     default:           return 0;
     }
 }

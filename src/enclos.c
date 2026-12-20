@@ -98,10 +98,12 @@ int enclos_wine(struct enclos *e, const char *exe) {   /* 0, ou < 0 si incomplet
 
 /* L'ecran (/dev/fb0) : dans un enclos, seulement s'il est nomme expressement
  * ("w /dev/fb0") ; "r /dev" ne suffit pas. Sans enclos, il se voit. */
-int enclos_ecran_permis(const struct enclos *e) {
+int enclos_ecran_permis(const struct enclos *e) { return enclos_nomme(e, "/dev/fb0"); }
+
+int enclos_nomme(const struct enclos *e, const char *chemin) {
     if (!e || !e->nb) return 1;
     for (uint32_t k = 0; k < e->nb && k < ENCLOS_MAX; k++) {
-        const char *a = e->e[k].chemin, *b = "/dev/fb0";
+        const char *a = e->e[k].chemin, *b = chemin;
         while (*a && *a == *b) { a++; b++; }
         if (!*a && !*b) return 1;
     }

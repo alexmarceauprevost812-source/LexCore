@@ -4,6 +4,7 @@
 #include "heure.h"
 #include <stdint.h>
 #include "console.h"
+#include "souris.h"
 #include "interruptions.h"
 #include "memoire.h"
 #include "multiboot.h"
@@ -25,7 +26,7 @@
 #include "io.h"
 
 static size_t tas_net(void);
-#define LEXCORE_VERSION "0.40"
+#define LEXCORE_VERSION "0.41"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -724,6 +725,51 @@ static void essais_busybox(void) {
 }
 
 /* ---------- Essais de la compatibilite Linux ---------- */
+/* ---------- Essais de la souris : de faux paquets passent par le controleur (D3) ---------- */
+struct ev_souris { uint32_t sec, usec; uint16_t type, code; int32_t valeur; };
+
+static int souris_attendre(int genre, uint32_t position, uint32_t voulu) {   /* voulu octets ou evenements */
+    uint32_t depart = horloge_ticks();
+    while (souris_position_depart(genre) - position < voulu && horloge_ticks() - depart < 50) tache_dormir(10);
+    return souris_position_depart(genre) - position >= voulu;
+}
+
+static void essais_souris(void) {
+    int n4 = souris_roulette();
+    uint32_t pm = souris_position_depart(SOURIS_MICE), pe = souris_position_depart(SOURIS_EVDEV);
+    /* un octet perdu (pas le bit 3), puis : bouton gauche, dx +5, dy -2 (vers le bas), roulette +1 */
+    const uint8_t p1[] = { 0x00, 0x29, 0x05, 0xFE, 0x01 };
+    for (int i = 0; i < 4 + n4; i++) souris_injecter(p1[i]);
+    /* bouton relache, dx -200 (9 bits : signe + 0x38), dy +3, sans roulette */
+    const uint8_t p2[] = { 0x18, 0x38, 0x03, 0x00 };
+    for (int i = 0; i < 3 + n4; i++) souris_injecter(p2[i]);
+    int arrive = souris_attendre(SOURIS_MICE, pm, 6);
+    verifier(arrive, "Souris : les paquets passent par l'IRQ 12 (octet perdu ignore)");
+
+    uint8_t m[16];
+    int nm = souris_lire(SOURIS_MICE, &pm, m, sizeof m, 1);
+    verifier(nm == 6 && m[0] == 0x29 && m[1] == 5 && m[2] == 0xFE && m[3] == 0x18 && m[4] == 0x81 && m[5] == 3,
+             "Souris : /dev/input/mice, paquets de 3 octets (bouton, dx, dy, -200 borne a -127)");
+
+    struct ev_souris e[16];
+    souris_attendre(SOURIS_EVDEV, pe, n4 ? 9 : 8);
+    int ne = souris_lire(SOURIS_EVDEV, &pe, (uint8_t *)e, sizeof e, 1) / (int)sizeof e[0];
+    /* attendu : REL_X 5, REL_Y 2, [REL_WHEEL -1], BTN_LEFT 1, SYN ; REL_X -200, REL_Y -3, BTN_LEFT 0, SYN */
+    static const struct { uint16_t type, code; int32_t valeur; int roue; } attendu[] = {
+        { 2, 0, 5, 0 }, { 2, 1, 2, 0 }, { 2, 8, -1, 1 }, { 1, 0x110, 1, 0 }, { 0, 0, 0, 0 },
+        { 2, 0, -200, 0 }, { 2, 1, -3, 0 }, { 1, 0x110, 0, 0 }, { 0, 0, 0, 0 } };
+    int k = 0, bon = 1;
+    for (uint32_t i = 0; i < sizeof attendu / sizeof attendu[0]; i++) {
+        if (attendu[i].roue && !n4) continue;
+        bon = bon && k < ne && e[k].type == attendu[i].type && e[k].code == attendu[i].code && e[k].valeur == attendu[i].valeur;
+        k++;
+    }
+    verifier(bon && ne == k && e[0].sec > 1700000000u,
+             "Souris : /dev/input/event0 (evdev) : REL_X, REL_Y, roulette, BTN_LEFT, SYN_REPORT, l'heure");
+    uint8_t vide[16];
+    verifier(souris_lire(SOURIS_EVDEV, &pe, vide, sizeof vide, 1) == -11, "Souris : plus rien a lire (EAGAIN)");
+}
+
 static int lancer_et_attendre(const char *chemin) {
     int id = processus_lancer(chemin, 0);
     if (id <= 0) return -1;
@@ -971,6 +1017,7 @@ static void essais_linux(void) {
     essais_busybox();
     essais_barre_defilement();
     if (console_fb()) essais_ecran();
+    if (souris_presente()) essais_souris();
     tache_dormir(30);
     lancer_et_attendre("/bin/famille");          /* deuxieme passage : rien ne doit fuir */
     tache_dormir(30);
@@ -1051,6 +1098,9 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
     if (option("cmos=local")) temps_cmos_local();
     if (!option("horloge=non")) { heure_barre_maj(); console_barre(1); }
     clavier_init();      ok("Clavier");
+    if (souris_init()) kprintf("[ OK ] Souris PS/2 : trouvee%s, /dev/input/mice et /dev/input/event0\n",
+                               souris_roulette() ? ", avec roulette (IntelliMouse)" : "");
+    else kprintf("       Souris : aucune souris PS/2\n");
     __asm__ volatile ("sti");
 
     if (horloge_etalonner())

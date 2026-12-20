@@ -10,6 +10,7 @@
 #include "verrous.h"
 #include "io.h"
 #include "console.h"
+#include "souris.h"
 #include "entree.h"
 #include "memoire.h"
 #include "tache.h"
@@ -184,6 +185,7 @@ static int32_t sys_write(int fd, uint32_t tampon, uint32_t taille) {
         return (int32_t)taille;
     }
     if (o->type == OBJ_PERIPH && o->peripherique == PERIPH_FB) return fb_lire_ecrire(o, tampon, taille, 1);
+    if (o->type == OBJ_PERIPH && o->peripherique == PERIPH_EVDEV) return -EINVAL;   /* pas d'evenements injectes */
     if (o->type == OBJ_PERIPH) return (int32_t)taille;        /* tout est jete */
     if (o->type == OBJ_COMPTEUR) {
         if (taille < 8) return -EINVAL;
@@ -311,6 +313,8 @@ static const struct { const char *chemin; int genre; uint32_t numero; } peripher
     { "/dev/random",  PERIPH_HASARD, 0x0108 },
     { "/dev/urandom", PERIPH_HASARD, 0x0109 },
     { "/dev/fb0",     PERIPH_FB,     0x1D00 },     /* l'ecran graphique : majeur 29, comme Linux */
+    { "/dev/input/mice",   PERIPH_SOURIS, 0x0D3F },   /* la souris : majeur 13, mineurs 63 et 64 */
+    { "/dev/input/event0", PERIPH_EVDEV,  0x0D40 },
     { "/proc/meminfo", PERIPH_MEMINFO, 0 },     /* fichiers ordinaires de taille 0, comme sous Linux */
     { "/proc/stat",    PERIPH_STAT,    0 },
     { "/proc/sys/vm/drop_caches", PERIPH_VIDER_CACHE, 0 },   /* echo 3 > ... : vider le cache (root) */
@@ -325,7 +329,8 @@ static int peripherique_de(const char *chemin, uint32_t *numero);
 
 static int virtuel_cache(const char *chemin) {
     const struct enclos *e = enclos_courant();
-    if (e && peripherique_de(chemin, 0) == PERIPH_FB && !enclos_ecran_permis(e)) return 1;
+    int g = e ? peripherique_de(chemin, 0) : 0;   /* l'ecran et la souris : seulement si l'enclos les nomme */
+    if ((g == PERIPH_FB || g == PERIPH_SOURIS || g == PERIPH_EVDEV) && !enclos_nomme(e, chemin)) return 1;
     return e && enclos_juger(e, chemin) == ENCLOS_INVISIBLE;
 }
 
@@ -454,6 +459,9 @@ static int32_t peripherique_lire(struct objet *o, uint32_t tampon, uint32_t tail
         return (int32_t)taille;
     }
     if (o->peripherique == PERIPH_FB) return fb_lire_ecrire(o, tampon, taille, 0);
+    if (o->peripherique == PERIPH_SOURIS || o->peripherique == PERIPH_EVDEV)
+        return souris_lire(o->peripherique == PERIPH_SOURIS ? SOURIS_MICE : SOURIS_EVDEV, &o->position,
+                           (uint8_t *)tampon, taille, o->drapeaux & O_NONBLOCK);
     if (o->peripherique == PERIPH_NUL) return 0;            /* fin de fichier tout de suite */
     if (o->peripherique == PERIPH_HASARD) return sys_getrandom(tampon, taille);
     mettre_zero((void *)tampon, taille);
@@ -471,10 +479,13 @@ static int32_t ouvrir(int dossier_fd, uint32_t chemin_u, int drapeaux, uint32_t 
     if (genre == PERIPH_VIDER_CACHE && ((drapeaux & 3) != O_WRONLY || identite_courante()->euid != 0))
         return -EACCES;                                                       /* comme Linux : 0200, root */
     if (genre == PERIPH_FB && !console_fb()) return -ENODEV;                  /* pas d'ecran graphique */
+    if ((genre == PERIPH_SOURIS || genre == PERIPH_EVDEV) && !souris_presente()) return -ENODEV;
     if (genre) {
         struct objet *o = objet_nouveau(OBJ_PERIPH, drapeaux & ~(O_CREAT | O_EXCL | O_TRUNC | O_CLOEXEC));
         if (!o) return -ENOMEM;
         o->peripherique = genre;
+        if (genre == PERIPH_SOURIS || genre == PERIPH_EVDEV)      /* rien de vieux : a partir de maintenant */
+            o->position = souris_position_depart(genre == PERIPH_SOURIS ? SOURIS_MICE : SOURIS_EVDEV);
         copier_chaine(o->chemin, chemin);
         int fd = installer(o, 0, drapeaux & O_CLOEXEC);
         if (fd < 0) objet_lacher(o);
@@ -1152,6 +1163,7 @@ static int32_t sys_ioctl(int fd, uint32_t commande, uint32_t arg) {
     }
     if (o->type == OBJ_CONSOLE) return terminal_ioctl(commande, arg);
     if (o->type == OBJ_PERIPH && o->peripherique == PERIPH_FB) return fb_ioctl(commande, arg);
+    if (o->type == OBJ_PERIPH && o->peripherique == PERIPH_EVDEV) return souris_ioctl(commande, arg);
     if (commande == 0x541B && o->type == OBJ_PRISE) {  /* FIONREAD */
         if (!memoire_ok(arg, 4)) return -EFAULT;
         *(uint32_t *)arg = prise_octets_en_attente(o->prise);

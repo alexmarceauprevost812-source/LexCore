@@ -357,6 +357,8 @@ void horloge_precise(uint32_t *tic, uint32_t *ns) {
 /* ---------- Clavier PS/2 (IRQ 1) : le decodage est dans clavier.c ---------- */
 static void clavier_touche(struct registres *r) {
     (void)r;
+    uint8_t s = inb(0x64);
+    if ((s & 0x21) == 0x21) return;            /* un octet de la souris : l'IRQ 12 le prendra */
     clavier_decoder(inb(0x60));
 }
 
