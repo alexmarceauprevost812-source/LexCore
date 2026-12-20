@@ -69,15 +69,22 @@ int main(void) {
     waitpid(p, &statut, 0);
     verifier(WIFSIGNALED(statut) && WTERMSIG(statut) == SIGTERM, "kill(enfant, SIGTERM) : WTERMSIG = 15");
 
-    /* 5. l'enfant attrape SIGTERM et sort proprement */
+    /* 5. l'enfant attrape SIGTERM et sort proprement. SIGTERM reste bloque sauf
+     * pendant sigsuspend : avec "while (!recu) pause()", un signal arrive entre le
+     * test et pause() serait deja traite, et pause() attendrait pour toujours
+     * (la course classique ; l'essai d'endurance l'a fait sortir). */
     int pret[2];
     pipe(pret);
     recu = 0;
     p = fork();
     if (p == 0) {
+        sigset_t bloque, vide;
+        sigemptyset(&bloque); sigaddset(&bloque, SIGTERM);
+        sigemptyset(&vide);
+        sigprocmask(SIG_BLOCK, &bloque, 0);
         signal(SIGTERM, gestionnaire);
         write(pret[1], "!", 1);                 /* "mon gestionnaire est en place" */
-        while (!recu) pause();
+        while (!recu) sigsuspend(&vide);
         _exit(recu == SIGTERM ? 42 : 1);
     }
     char c;
@@ -85,7 +92,7 @@ int main(void) {
     close(pret[0]); close(pret[1]);
     kill(p, SIGTERM);
     waitpid(p, &statut, 0);
-    verifier(WIFEXITED(statut) && WEXITSTATUS(statut) == 42, "pause() reveille par un signal attrape");
+    verifier(WIFEXITED(statut) && WEXITSTATUS(statut) == 42, "sigsuspend reveille par un signal attrape");
 
     /* 6. SIGPIPE : ecrire dans un tube sans lecteur tue le processus */
     int t[2];

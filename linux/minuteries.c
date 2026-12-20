@@ -151,7 +151,13 @@ int main(void) {
     }
     etat = -1;
     while (waitpid(pid, &etat, 0) < 0 && errno == EINTR) { }   /* le SIGALRM du parent coupe waitpid */
-    while (!alarmes) pause();
+    /* attendre son SIGALRM sans la course de "while (!alarmes) pause()" : bloque
+     * pendant le test, debloque seulement dans sigsuspend */
+    sigset_t alrm, ancien;
+    sigemptyset(&alrm); sigaddset(&alrm, SIGALRM);
+    sigprocmask(SIG_BLOCK, &alrm, &ancien);
+    while (!alarmes) sigsuspend(&ancien);
+    sigprocmask(SIG_SETMASK, &ancien, NULL);
     verifier(tue && WIFEXITED(etat) && WEXITSTATUS(etat) == 0,
              "SIGALRM tue par defaut ; un enfant de fork n'herite pas de la minuterie");
 

@@ -141,10 +141,10 @@ static const char *exceptions[32] = {
 
 static uint32_t isr_traiter(struct registres *r);
 
-/* Point d'entree de toutes les interruptions ; avant de revenir a un programme,
- * on lui livre ses signaux en attente. */
+/* Point d'entree de toutes les interruptions. Renvoie la pile de la tache a
+ * reprendre ; isr.S y passe, puis lui livre ses signaux (signaux_livrer). */
 uint32_t isr_gestionnaire(struct registres *r) {
-    return signaux_livrer(isr_traiter(r));
+    return isr_traiter(r);
 }
 
 static int signal_de_faute(uint32_t numero) {
@@ -200,6 +200,8 @@ static uint32_t isr_traiter(struct registres *r) {
     }
 
     if (r->numero < 32) {
+        static int deja;                       /* une faute pendant la panique : on s'arrete net */
+        if (deja++) for (;;) __asm__ volatile ("cli; hlt");
         console_couleur(BLANC, ROUGE);
         kprintf("\n*** LexCore : PANIQUE ***\nException %u : %s (code %x)\nEIP=%08x CS=%x EFLAGS=%08x\n",
                 r->numero, exceptions[r->numero], r->code_erreur, r->eip, r->cs, r->eflags);
@@ -210,6 +212,20 @@ static uint32_t isr_traiter(struct registres *r) {
                     (r->code_erreur & 1) ? "protection" : "page absente",
                     (r->code_erreur & 2) ? "ecriture" : "lecture");
         }
+        /* Les indices pour comprendre : registres, espace memoire, le haut de la pile
+         * (on y trouve les adresses de retour), puis la tache (en dernier : si elle
+         * est abimee, lire son nom peut fauter a son tour) */
+        uint32_t cr3;
+        __asm__ volatile ("mov %%cr3, %0" : "=r"(cr3));
+        kprintf("EAX=%08x EBX=%08x ECX=%08x EDX=%08x\nESI=%08x EDI=%08x EBP=%08x ESP=%08x CR3=%08x\n",
+                r->eax, r->ebx, r->ecx, r->edx, r->esi, r->edi, r->ebp, r->esp, cr3);
+        if ((r->cs & 3) == 0) {
+            const uint32_t *pile = &r->esp_utilisateur;
+            kprintf("Pile :");
+            for (int i = 0; i < 12; i++) kprintf(" %08x", pile[i]);
+            kprintf("\n");
+        }
+        kprintf("Tache #%u (%s), dernier appel systeme %u\n", tache_id(), tache_nom(), tache_dernier_appel());
         for (;;) __asm__ volatile ("cli; hlt");
     }
     if (r->numero == VECTEUR_CEDER)

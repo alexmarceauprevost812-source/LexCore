@@ -41,6 +41,12 @@ isr_commun:
     push %esp                      # pointeur vers struct registres
     call isr_gestionnaire
     mov %eax, %esp                 # pile de la tache a reprendre (changement de contexte)
+    # Ses signaux en attente, livres sur SA pile : un signal mortel peut la faire
+    # finir, et finir peut s'endormir (fermer un fichier attend le disque). Sur la
+    # pile de la tache precedente, son contexte serait ecrase pendant qu'elle dort.
+    push %esp
+    call signaux_livrer
+    mov %eax, %esp
     pop %gs
     pop %fs
     pop %es

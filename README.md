@@ -39,7 +39,27 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.34 (essais d'endurance : LexCore tourne longtemps, et sa mémoire ne bouge pas d'un octet)
+## État actuel : v0.35 (le premier bogue trouvé par l'endurance : un processus tué mourait sur la pile d'un autre)
+
+**Ce qui s'est passé :** la première endurance sur GitHub a planté au 162e tour : `Exception 14 : Faute de page`, dans l'ordonnanceur. Chez moi, avec huit LexCore en parallèle et leur disque sur le système de fichiers Linux (rapide comme sur GitHub), 7 sur 8 plantaient en 15 minutes. Les plantages avaient l'air différents, dans l'ordonnanceur, dans `chaos` ou dans `utilisateurs`, avec chaque fois des données sans sens.
+
+**L'enquête :**
+1. Le message de panique donne maintenant les registres, CR3, le haut de la pile et la tâche. On y lisait chaque fois la même chose : `finir_thread` → `signal_envoyer_a(parent, SIGCHLD)`, puis un `ret` vers 0x82. 0x82, ce sont des drapeaux du processeur, lus à la place d'une adresse de retour : la pile était décalée.
+2. Des pièges temporaires : un numéro magique dans chaque tâche, le tas rempli de `6B` à chaque libération, chaque pile remplie d'un motif pour mesurer sa profondeur. Aucune tâche abîmée dans la liste, aucune pile débordée (la plus profonde : 3,7 Ko sur 16). Mais une tâche **sauvait son contexte hors de sa propre pile**.
+
+**La cause :** à la fin d'une interruption, le noyau peut changer de tâche, puis livre ses signaux à la nouvelle tâche. Il tournait encore sur la pile de l'**ancienne** : le changement de pile ne se faisait qu'au tout dernier moment, dans `isr.S`. Avec un signal mortel (SIGKILL), la nouvelle tâche mourait là. Depuis la v0.33, mourir peut s'endormir : fermer ses fichiers attend le verrou du disque. La mourante sauvait donc son contexte sur la pile d'une autre, qui l'écrasait en repartant. Avant la v0.33, mourir ne s'endormait jamais, et ce mauvais chemin ne faisait pas de dégât.
+
+**La correction :** `isr.S` passe d'abord sur la pile de la tâche à reprendre, puis lui livre ses signaux. Et un nouveau blindage : l'ordonnanceur refuse une tâche dont le contexte est hors de sa pile, et s'arrête tout de suite avec son nom plutôt que de planter plus tard n'importe où.
+
+**Prouvé :**
+- **Sans la correction** (contre-épreuve) : le nouveau blindage arrête LexCore dans 4 instances sur 4, « la tâche se sauve hors de sa pile » (dans `threads`, `chaos` et `utilisateurs`).
+- **Avec la correction** : 8 LexCore pendant 20 minutes chacun, 2 623 tours en tout, aucun plantage, aucun raté, la mémoire identique à chaque tour, e2fsck propre.
+
+**Le deuxième bogue trouvé n'était pas dans le noyau :** une instance restait bloquée dans `/bin/signaux`. L'essai attendait son signal avec `while (!recu) pause();`. Si le signal arrive entre le test et `pause()`, il est déjà traité, et `pause()` attend pour toujours. Linux ferait pareil : c'est la course classique. L'essai utilise maintenant `sigsuspend`, et la même course est corrigée dans `/bin/minuteries`.
+
+**Limite honnête :** il n'y a pas encore d'essai court et sûr qui reproduise ce bogue dans `make test`. Il faut de la charge et du temps : c'est l'endurance de chaque nuit qui le garde.
+
+### v0.34 : essais d'endurance, LexCore tourne longtemps et sa mémoire ne bouge pas d'un octet
 
 **La question :** les essais ordinaires lancent chaque programme une fois. Une fuite de 48 octets par processus, ou un oubli qui arrive une fois sur cent, passerait inaperçue. Un vrai système tourne des jours.
 
