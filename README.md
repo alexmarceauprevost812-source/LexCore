@@ -39,7 +39,43 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.39 (une horloge dans le coin, comme sur un Mac)
+## État actuel : v0.40 (l'écran graphique : la console en pixels, et /dev/fb0)
+
+![LexCore v0.40 : la console graphique en 1024 x 768, police Terminus](docs/v0.40-console.png)
+
+**LexCore démarre maintenant en graphique**, en 1024 x 768, 32 bits. Ce n'est pas un pilote de carte vidéo : GRUB prépare l'écran (par VBE sur un PC BIOS, par GOP sur un PC UEFI) et le donne au noyau par Multiboot. Le noyau l'utilise tel quel.
+
+- **Tous les essais démarrent par GRUB**, depuis un CD (`build/lexcore.iso`, fabriqué par `outils/iso.sh`), comme sur un vrai PC. `make run` aussi.
+- **La console est dessinée en pixels** avec la police **Terminus** (8 x 16), soit 128 x 48 cases. Les accents français ont leur vrai glyphe : é è à ç ô É À Ç œ Œ « ». Tout le reste marche comme avant : couleurs ANSI, défilement, curseur, barre d'état orange, `vi`, `less`. `TIOCGWINSZ` annonce la nouvelle taille.
+- **Rapide et sans relire la mémoire vidéo.** Une tâche `ecran` redessine 25 fois par seconde, seulement les lignes qui ont changé, dans un tampon en RAM. Les lignes sont ensuite recopiées à l'écran, en tenant compte du pas (octets par ligne). Un défilement est une simple copie de mémoire. En cas de panique, l'écran est dessiné tout de suite.
+- **`/dev/fb0`, comme sous Linux** : `FBIOGET_VSCREENINFO`, `FBIOGET_FSCREENINFO`, `mmap` (`MAP_SHARED` seulement), `read`, `write`, `lseek`. `KDSETMODE KD_GRAPHICS` fait taire la console pendant qu'un programme dessine ; `KD_TEXT` la fait tout redessiner.
+- **L'enclos :** `/dev/fb0` reste invisible dans un enclos, même s'il permet `/dev`, sauf si la liste nomme exactement `/dev/fb0`. Wine ne voit donc pas l'écran sans permission.
+- **Jamais d'écran noir.** Sans écran graphique, ou avec un format inconnu, LexCore reste en mode texte VGA et écrit pourquoi dans le journal (le journal va toujours au port série). L'option `ecran=texte` force le mode texte. Dans ce cas, `outils/iso.sh` démarre une copie du noyau dont l'en-tête ne demande pas de graphique : une fois GRUB passé en graphique, le mode texte VGA ne revient plus.
+- **`/bin/dessin`** est un petit programme Linux (gcc + glibc). Il dessine un dégradé plein écran et un carré orange de 200 x 200 au centre :
+
+![/bin/dessin : un dégradé et le carré orange](docs/v0.40-dessin.png)
+
+**Essais (dans `make test`) :**
+- dans le noyau : la console couvre tout l'écran ; le « L » de la barre est en pixels orange ; 14 accents ont chacun leur glyphe ; en `KD_GRAPHICS` la console se tait, en `KD_TEXT` elle redessine tout ;
+- `/bin/dessin` : l'enclos cache `/dev/fb0`, puis l'ouvre quand il est nommé ; les ioctl, `mmap`, `read` et `write` relisent les bons pixels ; `MAP_PRIVATE` est refusé ; 300 ms plus tard, la console n'a pas effacé le carré ;
+- **deux photos de l'écran** (`screendump` de QEMU), vérifiées par `outils/photo.py`. Sur la première : l'écran n'est pas noir, la barre orange est en haut, « LexCore » s'y lit point par point, et une ligne connue avec ses accents se lit à l'écran. Sur la deuxième : le carré orange est au centre, et le dégradé est exact autour du carré et aux quatre coins ;
+- **`make test-texte`** fait deux démarrages, l'un avec QEMU `-kernel` (aucun écran graphique), l'autre par GRUB avec `ecran=texte`. Les deux restent en mode texte et passent tous les essais. `test-pio`, `test-panne` et `test-wine` démarrent aussi sans écran graphique.
+
+**Contre-épreuves :** avec un pas faux (64 octets de trop par ligne), 4 vérifications des photos tombent : la barre, le texte, le carré et le dégradé. Avec un enclos qui laisse voir `/dev/fb0`, l'essai de l'enclos tombe.
+
+**Deux bogues trouvés en chemin :**
+- La structure Multiboot avait 2 octets de bourrage oubliés avant les couleurs. Les masques étaient donc lus de travers, et l'écran était refusé.
+- Un dessin de la console déjà commencé pouvait finir *après* `KD_GRAPHICS` et effacer le carré du programme. `KDSETMODE` attend maintenant la fin du dessin en cours.
+
+**Limites honnêtes :**
+- seulement 32 bits par pixel, en couleurs directes (pas de 24 ou 16 bits, pas de palette) ;
+- la mémoire vidéo est en mode « sans cache », pas encore en *write-combining* (il faudrait la PAT) ; la tâche d'affichage ne recopie que les lignes changées pour compenser ;
+- pas de changement de mode (`FBIOPUT_VSCREENINFO` refuse tout autre mode), pas de double tampon, pas de souris, pas de serveur graphique : c'est pour la suite ;
+- les essais ne tournent que sous QEMU (carte std-vga) ; aucun vrai PC n'a encore été essayé.
+
+**Police :** Terminus Font, Copyright © 2010 Dimitar Toshkov Zhekov, sous **SIL Open Font License 1.1** (fichier `polices/Uni2-Terminus16.psf`, tiré du paquet `console-setup-linux` de Debian ; licence dans [`polices/LICENCE-OFL.txt`](polices/LICENCE-OFL.txt)).
+
+## v0.39 (une horloge dans le coin, comme sur un Mac)
 
 ![LexCore v0.39 : la barre d'état en haut de l'écran](docs/v0.39-horloge.png)
 
@@ -724,11 +760,12 @@ LexCore est un **logiciel libre** sous licence **GNU GPL version 3 ou ultérieur
 
 Les programmes tiers placés sur le disque de LexCore gardent leur propre licence :
 - **Wine** : GNU LGPL 2.1 ou ultérieure (avis et textes dans `/opt/wine/share/doc/wine/`, sources indiquées dans [`wine/LISEZMOI.md`](wine/LISEZMOI.md)) ;
-- **BusyBox** : GNU GPL version 2.
+- **BusyBox** : GNU GPL version 2 ;
+- **la police Terminus** : SIL Open Font License 1.1 ([`polices/LICENCE-OFL.txt`](polices/LICENCE-OFL.txt)).
 
 ## Construire et lancer
 
-Il faut Linux ou WSL (Debian) avec `gcc`, `gcc-multilib` (glibc 32 bits), `make`, `qemu-system-i386` et `mke2fs` (e2fsprogs), `curl` et `dpkg-deb` (pour récupérer BusyBox).
+Il faut Linux ou WSL (Debian) avec `gcc`, `gcc-multilib` (glibc 32 bits), `make`, `qemu-system-i386` et `mke2fs` (e2fsprogs), `curl` et `dpkg-deb` (pour récupérer BusyBox), `grub-pc-bin`, `xorriso` et `mtools` (pour le CD qui démarre par GRUB), `python3` et `netcat-openbsd` (pour les photos de l'écran).
 Le contenu du dossier `racine/` est copié sur le disque virtuel `build/disque.img`. Sous WSL, la copie de travail se fait dans `~/.cache/lexcore/racine` (système de fichiers Linux) : l'antivirus de Windows retirait parfois un `.exe` de Wine copié sur `C:`.
 
 ```sh

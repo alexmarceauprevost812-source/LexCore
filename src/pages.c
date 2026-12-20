@@ -108,7 +108,6 @@ uint32_t pages_traduire_dans(uint32_t *rep_phys, uint32_t virt) {
 
 uint32_t pages_traduire(uint32_t virt) { return pages_traduire_dans(noyau_rep, virt); }
 
-#define PAGE_SANS_CACHE 0x18                   /* PWT + PCD */
 static uint32_t mmio_suivant = MMIO_DEBUT;
 
 volatile void *pages_mmio(uint32_t phys, uint32_t taille) {

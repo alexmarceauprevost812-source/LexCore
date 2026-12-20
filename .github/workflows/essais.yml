@@ -37,7 +37,7 @@ jobs:
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends \
             build-essential gcc-multilib make git ca-certificates curl xz-utils file gpg gpg-agent \
-            qemu-system-x86 e2fsprogs fakeroot \
+            qemu-system-x86 e2fsprogs fakeroot grub-pc-bin grub-common xorriso mtools python3 netcat-openbsd \
             flex bison pkg-config gcc-mingw-w64-i686 > /dev/null
           gcc --version | head -1; qemu-system-i386 --version | head -1
 

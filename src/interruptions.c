@@ -202,6 +202,7 @@ static uint32_t isr_traiter(struct registres *r) {
     if (r->numero < 32) {
         static int deja;                       /* une faute pendant la panique : on s'arrete net */
         if (deja++) for (;;) __asm__ volatile ("cli; hlt");
+        console_panique();
         console_couleur(BLANC, ROUGE);
         kprintf("\n*** LexCore : PANIQUE ***\nException %u : %s (code %x)\nEIP=%08x CS=%x EFLAGS=%08x\n",
                 r->numero, exceptions[r->numero], r->code_erreur, r->eip, r->cs, r->eflags);

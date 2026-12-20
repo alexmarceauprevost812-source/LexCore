@@ -60,6 +60,7 @@ void terminal_reinitialiser(uint32_t groupe) {
     premier_plan = groupe;
     edition_lg = prete_lg = prete_pos = 0;
     irq_restaurer(f);
+    console_mode_kd(0);                        /* un programme parti en mode graphique : la console revient */
 }
 
 static void echo(char c) {
@@ -224,10 +225,18 @@ int terminal_ioctl(uint32_t commande, uint32_t arg) {
         irq_restaurer(f);
         return 0;
     }
-    case 0x5413:                                           /* TIOCGWINSZ : 24 lignes (25 sans la barre), 80 colonnes */
+    case 0x5413:                                           /* TIOCGWINSZ : la grille de la console, moins la barre */
         if (!memoire_ok(arg, 8)) return -EFAULT;
-        ((uint16_t *)arg)[0] = (uint16_t)console_lignes(); ((uint16_t *)arg)[1] = 80;
+        ((uint16_t *)arg)[0] = (uint16_t)console_lignes(); ((uint16_t *)arg)[1] = (uint16_t)console_largeur();
         ((uint16_t *)arg)[2] = ((uint16_t *)arg)[3] = 0;
+        return 0;
+    case 0x4B3A:                                           /* KDSETMODE : KD_TEXT (0) ou KD_GRAPHICS (1) */
+        if (arg > 1) return -EINVAL;
+        console_mode_kd((int)arg);
+        return 0;
+    case 0x4B3B:                                           /* KDGETMODE */
+        if (!memoire_ok(arg, 4)) return -EFAULT;
+        *(uint32_t *)arg = (uint32_t)console_mode_kd_lire();
         return 0;
     case 0x540F:                                           /* TIOCGPGRP */
         if (!memoire_ok(arg, 4)) return -EFAULT;

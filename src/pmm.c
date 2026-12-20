@@ -93,6 +93,7 @@ uint32_t pmm_autres_proprietaires(uint32_t adresse) {
 
 void pmm_liberer(uint32_t adresse) {
     uint32_t p = adresse / TAILLE_PAGE;
+    if (p >= RAM_MAX / TAILLE_PAGE) return;    /* memoire d'une carte (/dev/fb0) : pas de la RAM */
     if (p < RAM_MAX / TAILLE_PAGE && proprietaires[p]) {
         uint32_t f = irq_couper();
         proprietaires[p]--;                    /* quelqu'un d'autre la garde encore */

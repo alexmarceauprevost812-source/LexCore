@@ -8,7 +8,7 @@ LDFLAGS := -m elf_i386 -T linker.ld -nostdlib
 
 SRC_C := $(wildcard src/*.c)
 SRC_S := $(wildcard src/*.S)
-OBJ   := $(patsubst src/%,build/%.o,$(SRC_C) $(SRC_S))
+OBJ   := $(patsubst src/%,build/%.o,$(SRC_C) $(SRC_S)) build/police.o
 
 NOYAU  := build/lexcore.bin
 DISQUE := build/disque.img
@@ -21,8 +21,17 @@ DISQUE_AHCI := -drive file=$(DISQUE),format=raw,if=none,id=disque \
                -device ahci,id=ahci -device ide-hd,drive=disque,bus=ahci.0
 QEMU     := qemu-system-i386 -m 256 -kernel $(NOYAU) $(DISQUE_AHCI)
 QEMU_IDE := qemu-system-i386 -m 256 -kernel $(NOYAU) -drive file=$(DISQUE),format=raw,if=ide,index=0
+# Demarrage par GRUB (un CD), comme un vrai PC : GRUB prepare l'ecran graphique
+# (VBE ; GOP sur un PC UEFI) et le donne au noyau. QEMU -kernel n'en donne pas :
+# LexCore y reste en mode texte (le repli, essaye par test-texte, test-pio...).
+ISO        := build/lexcore.iso
+QEMU_GRUB  := qemu-system-i386 -m 256 -cdrom $(ISO) -boot d $(DISQUE_AHCI)
+MONITEUR   ?= 45454
 
-all: $(NOYAU) $(DISQUE)
+all: $(NOYAU) $(DISQUE) $(ISO)
+
+$(ISO): $(NOYAU) outils/iso.sh
+	sh outils/iso.sh $(NOYAU) $@
 
 # Programmes (anneau 3) : ELF i386 statiques, appels systeme Linux
 PROG_SRC := $(wildcard programmes/*.c)
@@ -138,20 +147,26 @@ build/%.S.o: src/%.S
 	@mkdir -p build
 	$(CC) -m32 -c $< -o $@
 
+# La police de la console graphique (Terminus, SIL OFL 1.1 : voir polices/LICENCE-OFL.txt),
+# integree telle quelle dans le noyau
+build/police.o: polices/Uni2-Terminus16.psf
+	@mkdir -p build
+	$(LD) -m elf_i386 -r -b binary $< -o $@
+
 $(NOYAU): $(OBJ) linker.ld
 	$(LD) $(LDFLAGS) $(OBJ) -o $@
 	@echo "==> $@ construit"
 
 # Lance LexCore dans une fenetre QEMU
 run: all
-	$(QEMU) -serial stdio
+	$(QEMU_GRUB) -serial stdio
 
 # Test sans ecran : fabrique des fichiers orphelins (LexCore doit les liberer au
 # demarrage), demarre, tape quelques commandes par le port serie, affiche tout.
 # Les commandes partent quand LexCore est pret (au plus ATTENTE secondes) ; DUREE
 # borne tout l'essai. La CI de GitHub, plus lente, les allonge.
 ATTENTE ?= 60
-DUREE   ?= 200
+DUREE   ?= 240
 test: all
 	sh outils/orphelins.sh $(DISQUE)
 	: > build/test.txt
@@ -172,18 +187,31 @@ test: all
 	   "seq 1 99999999 | wc -l" PAUSE=1 "^C" "echo le shell est toujours la" \
 	   "cd /essais && ls -l && cat /etc/hostname" \
 	   "vi vi.txt" PAUSE=1 "iBonjour depuis vi sur LexCore" "\033" ":wq" PAUSE=1 "cat vi.txt && rm vi.txt" \
-	   "ls /bin | wc -l" "exit" "taches" "mem" | \
-	   timeout $(DUREE) $(QEMU) -display none -serial stdio 2>&1 | tee build/test.txt || true
+	   "ls /bin | wc -l" "exit" \
+	   "echo Photo : à é è ç ô É À Ç Œ «LexOS»" PHOTO=build/photo-console.ppm \
+	   "dessin 6" PAUSE=3 PHOTO=build/photo-dessin.ppm PAUSE=5 "taches" "mem" | \
+	   timeout $(DUREE) $(QEMU_GRUB) -display none -serial stdio -monitor tcp:127.0.0.1:$(MONITEUR),server,nowait \
+	   2>&1 | tee build/test.txt || true
 	@echo "==> Verification de ce que LexCore a affiche (build/test.txt)"
 	@tr -d '\r' < build/test.txt > build/test-net.txt
 	@grep -aq "LexCore est pret" build/test-net.txt || { echo "ECHEC : LexCore n'a pas fini de demarrer"; exit 1; }
 	@! grep -aE "\[ECHEC\]|PANIQUE|essai\(s\) en echec" build/test-net.txt || { echo "ECHEC : voir les lignes ci-dessus"; exit 1; }
 	@grep -aq "^le shell est toujours la" build/test-net.txt || { echo "ECHEC : les commandes tapees ne sont pas toutes passees"; exit 1; }
+	@grep -aq "Ecran graphique .* (donne par le chargeur)" build/test-net.txt || { echo "ECHEC : GRUB n'a pas donne d'ecran graphique"; exit 1; }
 	@echo "==> $$(grep -acF '[ OK ]' build/test-net.txt) essais [ OK ], aucun en echec"
+	@echo "==> Les photos de l'ecran (QEMU screendump)"
+	python3 outils/photo.py polices/Uni2-Terminus16.psf build/photo-console.ppm build/photo-dessin.ppm
 	@echo "==> Verification du disque par e2fsck (l'outil officiel de Linux)"
 	e2fsck -fn $(DISQUE)
 	$(MAKE) --no-print-directory test-pio
 	$(MAKE) --no-print-directory test-panne
+	$(MAKE) --no-print-directory test-texte
+
+# Jamais d'ecran noir : sans ecran graphique (QEMU -kernel) et avec ecran=texte (GRUB),
+# LexCore demarre en mode texte VGA et tous ses essais passent encore (disques
+# en -snapshot : rien n'est ecrit sur build/disque.img)
+test-texte: all
+	sh outils/test-texte.sh $(NOYAU) $(DISQUE)
 
 # Le disque refuse une ecriture : ext2 doit passer en lecture seule (sur une copie du disque)
 test-panne: all
@@ -218,10 +246,12 @@ test-pio: all
 MINUTES ?= 20
 test-endurance: all
 	@echo "==> Endurance : $(MINUTES) minute(s) (build/test-endurance.txt)"
-	timeout $$(( $(MINUTES) * 60 + 900 )) $(QEMU) -append "endurance=$(MINUTES) sortie=qemu" \
+	sh outils/iso.sh $(NOYAU) build/endurance.iso endurance=$(MINUTES) sortie=qemu
+	timeout $$(( $(MINUTES) * 60 + 900 )) qemu-system-i386 -m 256 -cdrom build/endurance.iso -boot d $(DISQUE_AHCI) \
 	   -device isa-debug-exit,iobase=0xf4,iosize=1 -display none -serial stdio \
 	   < /dev/null 2>&1 | tr -d '\r' | tee build/test-endurance.txt | grep -aE "^Tour|Endurance|ECHEC|code" || true
 	@grep -aq "Essais d'endurance finis (0 en echec)" build/test-endurance.txt || { echo "ECHEC : l'endurance n'a pas fini juste"; exit 1; }
+	@grep -aq "Ecran graphique .* (donne par le chargeur)" build/test-endurance.txt || { echo "ECHEC : l'endurance n'a pas roule en mode graphique"; exit 1; }
 	e2fsck -fn $(DISQUE)
 
 # Endurance avec Wine : comme test-endurance, mais sur un disque avec le dossier de
@@ -241,4 +271,4 @@ test-wine: all
 clean:
 	rm -rf build
 
-.PHONY: all run test test-pio test-panne test-endurance test-endurance-wine test-wine clean
+.PHONY: all run test test-pio test-panne test-texte test-endurance test-endurance-wine test-wine clean

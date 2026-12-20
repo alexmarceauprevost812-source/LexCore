@@ -21,6 +21,9 @@
 #include "interruptions.h"
 #include "disque.h"
 
+struct objet;
+static int32_t fb_lire_ecrire(struct objet *o, uint32_t tampon, uint32_t taille, int ecrire);
+
 /* Numeros Linux i386 (arch/x86/entry/syscalls/syscall_32.tbl) */
 enum {
     SYS_EXIT = 1, SYS_FORK = 2, SYS_CHDIR = 12, SYS_KILL = 37, SYS_DUP = 41, SYS_PIPE = 42,
@@ -58,7 +61,7 @@ enum {
 
 /* Codes d'erreur Linux */
 enum { EINTR = 4, EIO = 5, EPIPE = 32, ERANGE = 34, ENAMETOOLONG = 36, ESRCH = 3, EPERM = 1, EEXIST = 17, EACCES = 13, ENOENT = 2, E2BIG = 7, ENOEXEC = 8, EBADF = 9, ECHILD = 10, EAGAIN = 11, ENOMEM = 12, EFAULT = 14, ENOTDIR = 20, EISDIR = 21,
-       EINVAL = 22, EMFILE = 24, ENOTTY = 25, EROFS = 30, ESPIPE = 29, ENOSYS = 38, ETIMEDOUT = 110 };
+       EINVAL = 22, EMFILE = 24, ENODEV = 19, ENOSPC = 28, ENOTTY = 25, EROFS = 30, ESPIPE = 29, ENOSYS = 38, ETIMEDOUT = 110 };
 
 #define AT_FDCWD        -100
 #define AT_EMPTY_PATH   0x1000
@@ -180,6 +183,7 @@ static int32_t sys_write(int fd, uint32_t tampon, uint32_t taille) {
         fs_cache_vider();
         return (int32_t)taille;
     }
+    if (o->type == OBJ_PERIPH && o->peripherique == PERIPH_FB) return fb_lire_ecrire(o, tampon, taille, 1);
     if (o->type == OBJ_PERIPH) return (int32_t)taille;        /* tout est jete */
     if (o->type == OBJ_COMPTEUR) {
         if (taille < 8) return -EINVAL;
@@ -306,6 +310,7 @@ static const struct { const char *chemin; int genre; uint32_t numero; } peripher
     { "/dev/zero",    PERIPH_ZERO,   0x0105 },
     { "/dev/random",  PERIPH_HASARD, 0x0108 },
     { "/dev/urandom", PERIPH_HASARD, 0x0109 },
+    { "/dev/fb0",     PERIPH_FB,     0x1D00 },     /* l'ecran graphique : majeur 29, comme Linux */
     { "/proc/meminfo", PERIPH_MEMINFO, 0 },     /* fichiers ordinaires de taille 0, comme sous Linux */
     { "/proc/stat",    PERIPH_STAT,    0 },
     { "/proc/sys/vm/drop_caches", PERIPH_VIDER_CACHE, 0 },   /* echo 3 > ... : vider le cache (root) */
@@ -316,8 +321,11 @@ static const struct { const char *chemin; int genre; uint32_t numero; } peripher
  * ils n'existent pas. Exception voulue : un peripherique caractere (/dev/null, /dev/zero,
  * /dev/random, /dev/urandom) visible s'ecrit meme si /dev est en lecture seule dans
  * l'enclos : ecrire dans /dev/null ne touche aucun fichier. /proc reste en lecture seule. */
+static int peripherique_de(const char *chemin, uint32_t *numero);
+
 static int virtuel_cache(const char *chemin) {
     const struct enclos *e = enclos_courant();
+    if (e && peripherique_de(chemin, 0) == PERIPH_FB && !enclos_ecran_permis(e)) return 1;
     return e && enclos_juger(e, chemin) == ENCLOS_INVISIBLE;
 }
 
@@ -340,6 +348,59 @@ static uint32_t numero_de_genre(int genre) {
 }
 
 static int32_t sys_getrandom(uint32_t tampon, uint32_t taille);
+
+/* ---------- /dev/fb0 : l'ecran graphique, comme le pilote fbdev de Linux ---------- */
+static int32_t fb_lire_ecrire(struct objet *o, uint32_t tampon, uint32_t taille, int ecrire) {
+    const struct console_ecran *e = console_fb();
+    volatile uint8_t *m = console_fb_memoire();
+    uint32_t total = e->pas * e->hauteur;
+    if (o->position >= total) return ecrire && taille ? -ENOSPC : 0;
+    if (taille > total - o->position) taille = total - o->position;
+    for (uint32_t k = 0; k < taille; k++) {
+        if (ecrire) m[o->position + k] = ((const uint8_t *)tampon)[k];
+        else ((uint8_t *)tampon)[k] = m[o->position + k];
+    }
+    o->position += taille;
+    return (int32_t)taille;
+}
+
+static int32_t fb_ioctl(uint32_t commande, uint32_t arg) {
+    const struct console_ecran *e = console_fb();
+    switch (commande) {
+    case 0x4600:                               /* FBIOGET_VSCREENINFO : struct fb_var_screeninfo, 160 octets */
+    case 0x4601: {                             /* FBIOPUT_VSCREENINFO : seul le mode courant est accepte */
+        if (!memoire_ok(arg, 160)) return -EFAULT;
+        uint32_t *v = (uint32_t *)arg;
+        if (commande == 0x4601 && ((v[0] && v[0] != e->largeur) || (v[1] && v[1] != e->hauteur) || (v[6] && v[6] != 32)))
+            return -EINVAL;
+        for (int i = 0; i < 40; i++) v[i] = 0;
+        v[0] = v[2] = e->largeur; v[1] = v[3] = e->hauteur;   /* xres, yres, virtuels */
+        v[6] = 32;                             /* bits par pixel */
+        v[8] = e->rouge; v[9] = 8;             /* rouge : decalage, longueur */
+        v[11] = e->vert; v[12] = 8;
+        v[14] = e->bleu; v[15] = 8;
+        v[22] = v[23] = 0xFFFFFFFFu;           /* taille en mm : inconnue */
+        return 0;
+    }
+    case 0x4602: {                             /* FBIOGET_FSCREENINFO : struct fb_fix_screeninfo, 68 octets */
+        if (!memoire_ok(arg, 68)) return -EFAULT;
+        uint8_t *f = (uint8_t *)arg;
+        for (int i = 0; i < 68; i++) f[i] = 0;
+        const char *nom = "lexcore-efifb";
+        for (int i = 0; nom[i]; i++) f[i] = (uint8_t)nom[i];
+        *(uint32_t *)(f + 16) = e->phys;       /* smem_start */
+        *(uint32_t *)(f + 20) = e->pas * e->hauteur;   /* smem_len */
+        *(uint32_t *)(f + 24) = 0;             /* FB_TYPE_PACKED_PIXELS */
+        *(uint32_t *)(f + 32) = 2;             /* FB_VISUAL_TRUECOLOR */
+        *(uint32_t *)(f + 44) = e->pas;        /* line_length */
+        return 0;
+    }
+    case 0x4606: case 0x4611: return 0;        /* FBIOPAN_DISPLAY, FBIOBLANK : rien a faire */
+    default:
+        journal_manque_nombre("ioctl fb0", commande);
+        return -ENOTTY;
+    }
+}
 
 /* ---------- /proc : le texte est fabrique a chaque lecture ---------- */
 
@@ -392,6 +453,7 @@ static int32_t peripherique_lire(struct objet *o, uint32_t tampon, uint32_t tail
         o->position += taille;
         return (int32_t)taille;
     }
+    if (o->peripherique == PERIPH_FB) return fb_lire_ecrire(o, tampon, taille, 0);
     if (o->peripherique == PERIPH_NUL) return 0;            /* fin de fichier tout de suite */
     if (o->peripherique == PERIPH_HASARD) return sys_getrandom(tampon, taille);
     mettre_zero((void *)tampon, taille);
@@ -408,6 +470,7 @@ static int32_t ouvrir(int dossier_fd, uint32_t chemin_u, int drapeaux, uint32_t 
     if (genre && PERIPH_EST_PROC(genre) && (drapeaux & 3)) return -EACCES;   /* /proc : lecture seule */
     if (genre == PERIPH_VIDER_CACHE && ((drapeaux & 3) != O_WRONLY || identite_courante()->euid != 0))
         return -EACCES;                                                       /* comme Linux : 0200, root */
+    if (genre == PERIPH_FB && !console_fb()) return -ENODEV;                  /* pas d'ecran graphique */
     if (genre) {
         struct objet *o = objet_nouveau(OBJ_PERIPH, drapeaux & ~(O_CREAT | O_EXCL | O_TRUNC | O_CLOEXEC));
         if (!o) return -ENOMEM;
@@ -937,6 +1000,13 @@ static int32_t sys_getdents64(int fd, uint32_t tampon, uint32_t taille) {
 static int64_t deplacer(int fd, int64_t decalage, int depart) {
     struct objet *o = descripteur(fd);
     if (!o) return -EBADF;
+    if (o->type == OBJ_PERIPH && o->peripherique == PERIPH_FB) {       /* l'ecran : pas x hauteur octets */
+        uint32_t total = console_fb()->pas * console_fb()->hauteur;
+        int64_t p = (depart == 1 ? (int64_t)o->position : depart == 2 ? (int64_t)total : 0) + decalage;
+        if (depart < 0 || depart > 2 || p < 0) return -EINVAL;
+        o->position = (uint32_t)p;
+        return p;
+    }
     if (o->type == OBJ_PERIPH && PERIPH_EST_PROC(o->peripherique)) {   /* /proc : on peut relire du debut */
         if (depart != 0 && depart != 1) return -EINVAL;
         int64_t p = (depart == 1 ? (int64_t)o->position : 0) + decalage;
@@ -1081,6 +1151,7 @@ static int32_t sys_ioctl(int fd, uint32_t commande, uint32_t arg) {
         return 0;
     }
     if (o->type == OBJ_CONSOLE) return terminal_ioctl(commande, arg);
+    if (o->type == OBJ_PERIPH && o->peripherique == PERIPH_FB) return fb_ioctl(commande, arg);
     if (commande == 0x541B && o->type == OBJ_PRISE) {  /* FIONREAD */
         if (!memoire_ok(arg, 4)) return -EFAULT;
         *(uint32_t *)arg = prise_octets_en_attente(o->prise);
@@ -1422,6 +1493,8 @@ static uint32_t trouver_trou(struct processus_info *p, uint32_t taille) {
     }
 }
 
+static int32_t fb_mmap(uint32_t adresse, uint32_t taille, int protection, int drapeaux, uint32_t page_fichier);
+
 static int32_t sys_mmap2(uint32_t adresse, uint32_t taille, int protection, int drapeaux, int fd, uint32_t page_fichier) {
     struct processus_info *p = tache_processus();
     if (taille == 0 || taille > 0xFFFFF000u) return -EINVAL;
@@ -1429,6 +1502,10 @@ static int32_t sys_mmap2(uint32_t adresse, uint32_t taille, int protection, int 
     if (!(drapeaux & MAP_ANONYMOUS)) {
         o = descripteur(fd);
         if (!o) return -EBADF;
+        if (o->type == OBJ_PERIPH && o->peripherique == PERIPH_FB) {
+            if (protection & PROT_WRITE && (o->drapeaux & 3) == 0) return -EACCES;
+            return fb_mmap(adresse, taille, protection, drapeaux, page_fichier);
+        }
         if (o->type == OBJ_PERIPH && o->peripherique == PERIPH_ZERO) o = 0;   /* /dev/zero : memoire anonyme */
         else if (o->type != OBJ_FICHIER || o->fichier.dossier) return -EACCES;
         if (o && (drapeaux & MAP_SHARED) && (protection & PROT_WRITE) && (o->drapeaux & 3) == 0) return -EACCES;   /* lecture seule */
@@ -1492,6 +1569,35 @@ static int32_t sys_mmap2(uint32_t adresse, uint32_t taille, int protection, int 
             return -EIO;
         }
     }
+    return (int32_t)debut;
+}
+
+/* /dev/fb0 en memoire : les pages de l'ecran lui-meme, partagees (fork ne les copie
+ * pas) et jamais rendues a la RAM (pmm_liberer ignore ce qui n'est pas de la RAM) */
+static int32_t fb_mmap(uint32_t adresse, uint32_t taille, int protection, int drapeaux, uint32_t page_fichier) {
+    uint32_t phys = console_fb()->phys;
+    if (!(drapeaux & MAP_SHARED)) return -EINVAL;
+    taille = (taille + TAILLE_PAGE - 1) & ~(TAILLE_PAGE - 1);
+    uint32_t total = (console_fb()->pas * console_fb()->hauteur + TAILLE_PAGE - 1) & ~(TAILLE_PAGE - 1);
+    if (page_fichier > total / TAILLE_PAGE || taille > total - page_fichier * TAILLE_PAGE) return -EINVAL;
+    uint32_t debut;
+    if (drapeaux & (MAP_FIXED | MAP_FIXED_NOREPLACE)) {
+        if (adresse & 0xFFF) return -EINVAL;
+        if (adresse < ESPACE_UTILISATEUR_DEBUT) return -EPERM;
+        if (adresse + taille > ESPACE_UTILISATEUR_FIN || adresse + taille < adresse) return -ENOMEM;
+        if (!(drapeaux & MAP_FIXED) && !zone_libre(adresse, taille)) return -EEXIST;
+        debut = adresse;
+        for (uint32_t a = debut; a < debut + taille; a += TAILLE_PAGE) pages_retirer_dans(tache_repertoire(), a);
+    } else {
+        debut = trouver_trou(tache_processus(), taille);
+        if (!debut) return -ENOMEM;
+    }
+    uint32_t dr = PAGE_UTILISATEUR | PAGE_PARTAGEE | PAGE_SANS_CACHE | (protection & PROT_WRITE ? PAGE_ECRITURE : 0);
+    for (uint32_t k = 0; k < taille; k += TAILLE_PAGE)
+        if (pages_associer_dans(tache_repertoire(), debut + k, phys + page_fichier * TAILLE_PAGE + k, dr) < 0) {
+            for (uint32_t b = 0; b < k; b += TAILLE_PAGE) pages_retirer_dans(tache_repertoire(), debut + b);
+            return -ENOMEM;
+        }
     return (int32_t)debut;
 }
 

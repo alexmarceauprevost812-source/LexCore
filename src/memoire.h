@@ -24,6 +24,7 @@ uint32_t pmm_limite(void);             /* fin de la RAM utilisable */
 #define PAGE_PRESENTE   0x1
 #define PAGE_ECRITURE   0x2
 #define PAGE_UTILISATEUR 0x4
+#define PAGE_SANS_CACHE 0x18    /* PWT + PCD : registres et memoire d'une carte */
 #define PAGE_PARTAGEE   0x200   /* bit libre pour le systeme : MAP_SHARED, fork ne copie pas */
 #define PAGE_RESERVEE   0x400   /* page ABSENTE mais promise (mmap anonyme) : creee au premier acces */
 

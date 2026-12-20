@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 # LexCore - point d'entree du noyau (Multiboot 1, x86 32 bits)
 # Le chargeur (GRUB ou QEMU -kernel) saute ici avec :
+# (l'en-tete demande aussi un ecran graphique 1024 x 768 x 32 : GRUB le prepare,
+#  par VBE ou GOP ; QEMU -kernel l'ignore et LexCore reste en mode texte)
 #   eax = 0x2BADB002 (magie Multiboot)   ebx = adresse des infos Multiboot
 # La pagination est encore coupee : ce debut tourne a son adresse physique (1 Mo).
 # Il pose une pagination provisoire (grandes pages de 4 Mo) qui montre la RAM
@@ -8,7 +10,7 @@
 # reste du noyau est lie. pages_init remplace ensuite ce repertoire par le vrai.
 
 .set MB_MAGIC, 0x1BADB002
-.set MB_FLAGS, 0x00000003          # aligner les modules + fournir la carte memoire
+.set MB_FLAGS, 0x00000007          # aligner les modules + carte memoire + ecran graphique
 .set MB_CHECK, -(MB_MAGIC + MB_FLAGS)
 .set BASE_NOYAU, 0xC0000000
 .set GRANDES_PAGES, 192            # 192 x 4 Mo = 768 Mo (RAM_MAX)
@@ -18,6 +20,9 @@
 .long MB_MAGIC
 .long MB_FLAGS
 .long MB_CHECK
+.long 0, 0, 0, 0, 0                # adresses (inutiles : le noyau est un ELF)
+.long 0                            # mode graphique lineaire
+.long 1024, 768, 32                # largeur, hauteur, bits par pixel (souhaites)
 
 .section .bss
 .align 4096

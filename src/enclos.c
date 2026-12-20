@@ -95,3 +95,15 @@ int enclos_wine(struct enclos *e, const char *exe) {   /* 0, ou < 0 si incomplet
     r |= enclos_ajouter(e, exe, 0);            /* le .exe lui-meme, en lecture (pas tout son dossier) */
     return r ? -22 : 0;
 }
+
+/* L'ecran (/dev/fb0) : dans un enclos, seulement s'il est nomme expressement
+ * ("w /dev/fb0") ; "r /dev" ne suffit pas. Sans enclos, il se voit. */
+int enclos_ecran_permis(const struct enclos *e) {
+    if (!e || !e->nb) return 1;
+    for (uint32_t k = 0; k < e->nb && k < ENCLOS_MAX; k++) {
+        const char *a = e->e[k].chemin, *b = "/dev/fb0";
+        while (*a && *a == *b) { a++; b++; }
+        if (!*a && !*b) return 1;
+    }
+    return 0;
+}

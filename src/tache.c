@@ -103,6 +103,7 @@ static uint32_t ordonnancer(uint32_t esp) {
      * de planter plus tard n'importe ou. */
     if (courante->pile && (esp < (uint32_t)courante->pile || esp >= (uint32_t)courante->pile + TAILLE_PILE)) {
         __asm__ volatile ("cli");
+        console_panique();
         kprintf("\n*** LexCore : PANIQUE ***\nLa tache #%u (%s) se sauve hors de sa pile : esp=%08x, pile %08x-%08x\n",
                 courante->id, courante->nom, esp, (uint32_t)courante->pile, (uint32_t)courante->pile + TAILLE_PILE);
         for (;;) __asm__ volatile ("hlt");

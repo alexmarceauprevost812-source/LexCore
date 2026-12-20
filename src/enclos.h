@@ -41,6 +41,7 @@ int enclos_lire_liste(struct enclos *e, const char *texte, uint32_t longueur);
 /* L'enclos du monde Windows : Wine, ses bibliotheques, /home/wine, /tmp... et le .exe lance */
 int enclos_wine(struct enclos *e, const char *exe);
 
+int enclos_ecran_permis(const struct enclos *e);   /* /dev/fb0 : nomme expressement dans l'enclos */
 const struct enclos *enclos_courant(void);   /* celui de l'appelant (0 si aucun) */
 
 /* 1 si "petit" est un enclos qui ne laisse rien voir que "grand" ne laisse deja voir

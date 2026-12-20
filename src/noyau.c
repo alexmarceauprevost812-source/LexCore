@@ -25,7 +25,7 @@
 #include "io.h"
 
 static size_t tas_net(void);
-#define LEXCORE_VERSION "0.39"
+#define LEXCORE_VERSION "0.40"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -74,6 +74,7 @@ static void verifier(int condition, const char *quoi) {
 
 /* Petits essais de la memoire, executes a chaque demarrage */
 static void essais_memoire(void) {
+    size_t tas_depart = tas_net();             /* le tampon de l ecran (3 Mo) est deja pris, pour toujours */
     uint32_t a = pmm_allouer(), b = pmm_allouer();
     pmm_liberer(a);
     uint32_t c = pmm_allouer();
@@ -99,7 +100,7 @@ static void essais_memoire(void) {
     verifier(gros && gros[256 * 1024 - 1] == 0xFF, "Tas : agrandissement a 256 Ko");
 
     kfree(p2); kfree(p3); kfree(gros);
-    verifier(tas_net() == 0, "Tas : tout est libere, rien ne fuit");
+    verifier(tas_net() == tas_depart, "Tas : tout est libere, rien ne fuit");
 }
 
 /* ---------- Essais du multitache ---------- */
@@ -286,20 +287,72 @@ static void essais_heure(void) {
     verifier(!texte_egal(t, t2), "Heure locale : deux lectures a 61 s d'ecart, minutes differentes");
     /* la barre montre l'heure courante (relue si la minute change entre-temps) */
     if (console_barre_active()) {
-        char ecran[81], attendu[81];
+        char ecran[241];
+        uint16_t attendu[241];
+        int L = console_largeur();
         int bon = 0;
         for (int essai = 0; essai < 3 && !bon; essai++) {
             heure_barre_maj();
             heure_texte(temps_unix(), t);
-            int n2 = console_glyphes(t, attendu, 78);
+            int n2 = console_glyphes(t, attendu, L - 2);
             console_lire_ligne(0, ecran);
             bon = commence_par(ecran, " LexCore ");
-            for (int i = 0; i < n2 && bon; i++) bon = ecran[79 - n2 + i] == attendu[i];
+            for (int i = 0; i < n2 && bon; i++) bon = console_case(L - 1 - n2 + i, 0) == attendu[i];
         }
         verifier(bon && console_couleur_a(1, 0) == (BRUN | NOIR << 4),
                  "Barre d'etat : en haut, orange sur noir, la date et l'heure de l'horloge");
         kprintf("       heure locale : %s\n", t);
     }
+}
+
+static int lancer_et_attendre(const char *chemin);
+
+/* ---------- L'ecran graphique (donne par le chargeur : VBE ou GOP) ---------- */
+/* Le pixel (x, y) tel que la console doit le dessiner, d'apres sa case */
+static uint32_t pixel_attendu(int x, int y) {
+    uint8_t a = console_couleur_a(x / 8, y / 16);
+    const uint8_t *g = console_police(console_case(x / 8, y / 16));
+    return console_palette((g[y % 16] & (0x80 >> (x % 8))) ? a & 15 : (a >> 4) & 7);
+}
+
+static void essais_ecran(void) {
+    const struct console_ecran *e = console_fb();
+    verifier((uint32_t)console_largeur() == e->largeur / 8 && (uint32_t)console_lignes() + 1 == e->hauteur / 16,
+             "Ecran : la console couvre tout l'ecran (cases de 8 x 16 pixels)");
+    console_rafraichir();
+    /* la barre : le "L" de LexCore (case 1, ligne 0), point par point, orange sur noir */
+    int bon = 1, allumes = 0;
+    for (int y = 0; y < 16 && bon; y++)
+        for (int x = 8; x < 16 && bon; x++) {
+            uint32_t p = console_pixel(x, y);
+            bon = p == pixel_attendu(x, y);
+            allumes += p == console_palette(BRUN);
+        }
+    verifier(bon && allumes >= 10 && console_palette(BRUN) == 0xFF8C00,
+             "Ecran : la console dessinee en pixels (police Terminus), la barre en orange");
+    kprintf("       %u points orange dans le \"L\" de la barre\n", allumes);
+    /* les accents : chaque lettre a son propre glyphe, pas le "?" */
+    uint16_t g[32], q[2];
+    int n = console_glyphes("\xc3\xa9\xc3\xa8\xc3\xa0\xc3\xa7\xc3\xb4\xc3\xaf\xc3\x89\xc3\x80\xc3\x88\xc3\x8a\xc3\x87\xc5\x93\xc2\xab\xc2\xbb", g, 30);
+    console_glyphes("?", q, 1);
+    int accents = n == 14;
+    for (int i = 0; i < n && accents; i++) accents = g[i] != q[0] && g[i] != g[(i + 1) % n];
+    verifier(accents, "Ecran : les accents francais ont chacun leur glyphe (\xc3\xa9 \xc3\xa8 \xc3\xa0 \xc3\xa7 \xc3\x89 \xc3\x80 \xc3\x87 \xc5\x93 \xc2\xab \xc2\xbb...)");
+
+    verifier(lancer_et_attendre("/bin/dessin") == 0, "Linux : /dev/fb0 (ioctl, mmap, read, write), KDSETMODE, l'enclos");
+    console_rafraichir();                      /* la console est encore en pause (KD_GRAPHICS) */
+    int cx = (int)e->largeur / 2, cy = (int)e->hauteur / 2;
+    int garde = console_pixel(cx, cy) == 0xFF8C00 && console_pixel(cx - 99, cy - 99) == 0xFF8C00;
+    console_mode_kd(0);                        /* ce que fait le shell a la fin d'un programme */
+    int refait = 1;
+    for (int y = cy - 100; y < cy + 100 && refait; y += 7)
+        for (int x = cx - 100; x < cx + 100 && refait; x += 5) refait = console_pixel(x, y) == pixel_attendu(x, y);
+    verifier(garde && refait, "Ecran : en KD_GRAPHICS la console se tait ; en KD_TEXT elle redessine tout");
+}
+
+static void tache_ecran(void *arg) {
+    (void)arg;
+    for (;;) { console_rafraichir(); tache_dormir(4); }   /* 25 images par seconde, seulement ce qui change */
 }
 
 /* La ligne de commande du noyau (Multiboot, ou "-append" de QEMU) : des mots separes par
@@ -628,10 +681,12 @@ static void essais_clavier(void) {
 }
 
 /* Un programme ecrit 1000 lignes : la barre d'etat reste intacte et les lignes
- * 1 a 23 montrent exactement 978 a 1000 (la 24e attend la suite, vide) */
+ * 1 a H-2 montrent exactement les dernieres, jusqu'a 1000 (la derniere attend la
+ * suite, vide). En mode texte (80 x 25) : 978 a 1000 ; en graphique (128 x 48) : 955 a 1000. */
 static void essais_barre_defilement(void) {
     if (!console_barre_active()) return;
-    char avant[81], apres[81], l[81];
+    char avant[241], apres[241], l[241];
+    int L = console_largeur(), H = console_lignes() + 1;
     console_lire_ligne(0, avant);
     char *argv[] = { "seq", "1000", 0 };
     int id = processus_lancer("/bin/seq", argv);
@@ -639,18 +694,19 @@ static void essais_barre_defilement(void) {
     uint32_t f = irq_couper();                 /* la barre peut changer de minute : relue en meme temps */
     console_lire_ligne(0, apres);
     int bon = id > 0 && tache_dernier_code() == 0 && console_couleur_a(1, 0) == (BRUN | NOIR << 4);
-    for (int y = 1; y <= 23 && bon; y++) {
+    for (int y = 1; y <= H - 2 && bon; y++) {
         console_lire_ligne(y, l);
-        uint32_t n = (uint32_t)(977 + y), v = 0, x = 0;
+        uint32_t n = (uint32_t)(1000 - (H - 2) + y), v = 0;
+        int x = 0;
         while (l[x] >= '0' && l[x] <= '9') v = v * 10 + (uint32_t)(l[x++] - '0');
-        while (x < 80 && l[x] == ' ') x++;
-        bon = v == n && x == 80;
+        while (x < L && l[x] == ' ') x++;
+        bon = v == n && x == L;
     }
-    console_lire_ligne(24, l);
-    for (int x = 0; x < 80 && bon; x++) bon = l[x] == ' ';
+    console_lire_ligne(H - 1, l);
+    for (int x = 0; x < L && bon; x++) bon = l[x] == ' ';
     irq_restaurer(f);
     int barre = commence_par(apres, " LexCore ") && commence_par(avant, " LexCore ");
-    verifier(bon && barre, "Barre d'etat : 1000 lignes (seq 1000), la barre reste, les lignes 1-23 montrent 978 a 1000");
+    verifier(bon && barre, "Barre d'etat : 1000 lignes (seq 1000), la barre reste, les dernieres lignes vont jusqu'a 1000");
 }
 
 static void essais_busybox(void) {
@@ -914,6 +970,7 @@ static void essais_linux(void) {
     portail_mode_natif = 0;
     essais_busybox();
     essais_barre_defilement();
+    if (console_fb()) essais_ecran();
     tache_dormir(30);
     lancer_et_attendre("/bin/famille");          /* deuxieme passage : rien ne doit fuir */
     tache_dormir(30);
@@ -974,6 +1031,19 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
             pmm_pages_totales() / 256, pmm_pages_libres());
     pages_init();        ok("Pagination activee (memoire virtuelle)");
     tas_init();          ok("Tas du noyau (kmalloc)");
+    {   /* l'ecran graphique que le chargeur a prepare ; sinon, le mode texte VGA */
+        char raison[192] = "";
+        if (option("ecran=texte")) {
+            kprintf("       Ecran : mode texte VGA (option ecran=texte)\n");
+            if (mbi->drapeaux & MB_DRAPEAU_ECRAN)
+                kprintf("       (le chargeur donnait %u x %u x %u, type %u)\n", mbi->ecran_largeur, mbi->ecran_hauteur,
+                        (uint32_t)mbi->ecran_bpp, (uint32_t)mbi->ecran_type);
+        }
+        else if (console_graphique(mbi, raison))
+            kprintf("[ OK ] Ecran graphique %u x %u (donne par le chargeur), console de %u x %u cases\n",
+                    console_fb()->largeur, console_fb()->hauteur, console_largeur(), console_fb()->hauteur / 16);
+        else kprintf("       Ecran : mode texte VGA (%s)\n", raison);
+    }
     essais_memoire();
 
     horloge_init(100);   ok("Horloge (100 Hz)");
@@ -996,6 +1066,7 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
     tache_init();        ok("Multitache (ordonnanceur tourniquet, 10 ms)");
     essais_multitache();
     tache_creer("horloge", tache_horloge, 0);
+    if (console_fb()) { tache_creer("ecran", tache_ecran, 0); console_tache_prete(); }
 
     tache_fpu_init();
     essais_pci();
