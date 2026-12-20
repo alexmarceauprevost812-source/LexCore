@@ -194,6 +194,18 @@ test-pio: all
 	@! grep -aq "ECHEC" build/test-pio.txt || { echo "ECHEC : un essai du pilote PIO a echoue"; exit 1; }
 	e2fsck -fn $(DISQUE)
 
+# Endurance : LexCore tourne MINUTES minutes, tour apres tour (trois /bin/endurance
+# en meme temps qu'un essai Linux en tournante, le chaos un tour sur dix). Le noyau
+# verifie apres chaque tour que toute la memoire est revenue ; e2fsck a la fin.
+MINUTES ?= 20
+test-endurance: all
+	@echo "==> Endurance : $(MINUTES) minute(s) (build/test-endurance.txt)"
+	timeout $$(( $(MINUTES) * 60 + 900 )) $(QEMU) -append "endurance=$(MINUTES) sortie=qemu" \
+	   -device isa-debug-exit,iobase=0xf4,iosize=1 -display none -serial stdio \
+	   < /dev/null 2>&1 | tr -d '\r' | tee build/test-endurance.txt | grep -aE "^Tour|Endurance|ECHEC|code" || true
+	@grep -aq "Essais d'endurance finis (0 en echec)" build/test-endurance.txt || { echo "ECHEC : l'endurance n'a pas fini juste"; exit 1; }
+	e2fsck -fn $(DISQUE)
+
 # Essai lent du chemin Wine, a rouler avant chaque version : bonjour.exe tape
 # directement (le Portail le confie a Wine) et "wine cmd /c echo". Le dossier de
 # Wine est prepare une fois (wineboot, 10 a 20 minutes) et garde a cote de la racine (prefixe-wine)
@@ -204,4 +216,4 @@ test-wine: all
 clean:
 	rm -rf build
 
-.PHONY: all run test test-wine clean
+.PHONY: all run test test-pio test-endurance test-wine clean

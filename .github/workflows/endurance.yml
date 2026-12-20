@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# LexCore - essais d'endurance, chaque nuit sur GitHub (et a la demande).
+# make test-endurance : LexCore tourne 30 minutes, tour apres tour (trois
+# /bin/endurance en meme temps qu'un essai Linux en tournante, le chaos un tour
+# sur dix). Le noyau verifie apres chaque tour que toute la memoire est revenue,
+# a l'octet pres ; e2fsck verifie le disque a la fin. Wine n'y est pas (2e partie).
+name: Endurance
+
+on:
+  schedule:
+    - cron: "17 7 * * *"          # chaque nuit, vers 2 h ou 3 h du matin au Quebec
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Duree en minutes"
+        default: "30"
+
+permissions:
+  contents: read
+
+jobs:
+  endurance:
+    name: LexCore tourne longtemps
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    container: debian:trixie
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      MINUTES: ${{ github.event.inputs.minutes || '30' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Outils de Debian
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends \
+            build-essential gcc-multilib make git ca-certificates curl xz-utils file \
+            qemu-system-x86 e2fsprogs fakeroot > /dev/null
+
+      - uses: actions/checkout@v4
+
+      - name: Construire LexCore
+        run: make
+
+      - name: make test-endurance
+        run: make test-endurance MINUTES="$MINUTES"
+
+      - name: Journal
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: endurance
+          path: build/test-endurance.txt
+          if-no-files-found: ignore

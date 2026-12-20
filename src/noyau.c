@@ -24,7 +24,7 @@
 #include "io.h"
 
 static size_t tas_net(void);
-#define LEXCORE_VERSION "0.33"
+#define LEXCORE_VERSION "0.34"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -261,6 +261,20 @@ static int option(const char *mot) {
         uint32_t i = 0;
         while (mot[i] && p[i] == mot[i]) i++;
         if (!mot[i] && (p[i] == 0 || p[i] == ' ')) return 1;
+    }
+    return 0;
+}
+
+/* "mot=nombre" sur la ligne du noyau (endurance=30) ; 0 si absent */
+static uint32_t option_nombre(const char *mot) {
+    for (const char *p = ligne_noyau; *p; p++) {
+        if (p != ligne_noyau && p[-1] != ' ') continue;
+        uint32_t i = 0;
+        while (mot[i] && p[i] == mot[i]) i++;
+        if (mot[i]) continue;
+        uint32_t n = 0;
+        while (p[i] >= '0' && p[i] <= '9') n = n * 10 + (uint32_t)(p[i++] - '0');
+        return n;
     }
     return 0;
 }
@@ -583,6 +597,85 @@ static int lancer_et_attendre(const char *chemin) {
     return tache_dernier_code();
 }
 
+/* ---------- Endurance (option endurance=N : N minutes) ----------
+ * Tour apres tour, trois /bin/endurance roulent en meme temps qu'un des essais
+ * Linux ordinaires (chacun son tour) ; un tour sur dix, le chaos. Apres chaque
+ * tour, la memoire doit etre exactement la meme qu'apres le 2e (les premiers
+ * tours remplissent les caches) : le tas a l'octet pres, et les pages libres en
+ * comptant celles que le tas a prises pour grandir (il ne rend jamais les siennes).
+ * Un nom finissant par * roule seul, apres les trois : il compare l'espace libre de
+ * tout le disque avant et apres (statfs), ce que les autres feraient bouger. */
+static const char *const tournante[] = {
+    "/bin/famille", "/bin/fichiers*", "/bin/tubes", "/bin/dynamique", "/bin/peripheriques",
+    "/bin/verrous", "/bin/systeme", "/bin/attente", "/bin/prises", "/bin/partage",
+    "/bin/threads", "/bin/signaux", "/bin/minuteries", "/bin/limites", "/bin/utilisateurs",
+    "/bin/enclos", "/bin/portail", "/bin/course", "/bin/vitesse", "/bin/lire", "/bin/salut",
+};
+#define NB_TOURNANTE (sizeof tournante / sizeof tournante[0])
+#define ENDURANCE_EN_MEME_TEMPS 3
+
+static uint32_t pages_hors_tas(void) { return pmm_pages_libres() + (uint32_t)(tas_taille() / 4096); }
+
+static void essais_endurance(uint32_t minutes) {
+    kprintf("\nEndurance : %u minute(s), %u essais Linux en tournante, le chaos un tour sur dix.\n",
+            minutes, (uint32_t)NB_TOURNANTE);
+    uint32_t depart = horloge_ticks(), fin = depart + minutes * 60 * 100;
+    uint32_t tours = 0, rates = 0, fuites = 0, base_pages = 0, chaos_faits = 0;
+    size_t base_tas = 0;
+    int niveau = journal_niveau;
+    while (horloge_ticks() < fin || tours < 3) {
+        uint32_t t0 = horloge_ticks();
+        tours++;
+        const char *quoi;
+        int rate = 0;
+        if (tours % 10 == 0) {                         /* le chaos, seul : des milliers d'appels au hasard */
+            quoi = "/bin/chaos";
+            journal_niveau = JOURNAL_NON;
+            rate = lancer_et_attendre(quoi) != 0;
+            journal_niveau = niveau;
+            chaos_faits++;
+        } else {
+            int ids[ENDURANCE_EN_MEME_TEMPS + 1];
+            static char chemin[32];
+            const char *nom = tournante[(tours - 1) % NB_TOURNANTE];
+            uint32_t n = 0;
+            while (nom[n] && nom[n] != '*' && n < sizeof chemin - 1) { chemin[n] = nom[n]; n++; }
+            chemin[n] = 0;
+            int seul = nom[n] == '*';
+            quoi = chemin;
+            for (int i = 0; i < ENDURANCE_EN_MEME_TEMPS; i++) ids[i] = processus_lancer("/bin/endurance", 0);
+            if (!seul) ids[ENDURANCE_EN_MEME_TEMPS] = processus_lancer(quoi, 0);
+            for (int i = 0; i <= ENDURANCE_EN_MEME_TEMPS; i++) {
+                if (i == ENDURANCE_EN_MEME_TEMPS && seul) ids[i] = processus_lancer(quoi, 0);
+                if (ids[i] <= 0) { rate = 1; continue; }
+                tache_attendre((uint32_t)ids[i]);
+                if (tache_dernier_code() != 0) {
+                    rate = 1;
+                    kprintf("  tour %u : %s a rendu le code %d\n", tours,
+                            i < ENDURANCE_EN_MEME_TEMPS ? "/bin/endurance" : quoi, tache_dernier_code());
+                }
+            }
+        }
+        tache_dormir(30);                              /* le temps que les derniers soient ramasses */
+        uint32_t pages = pages_hors_tas();
+        size_t tas = tas_net();
+        if (tours == 2) { base_pages = pages; base_tas = tas; }
+        int fuite = tours > 2 && (pages != base_pages || tas != base_tas);
+        rates += rate;
+        fuites += fuite;
+        kprintf("Tour %u (%u s, %s) : %s ; pages libres %u, tas %u octets%s\n", tours,
+                (horloge_ticks() - t0) / 100, quoi, rate ? "ECHEC" : "juste", pages, (uint32_t)tas,
+                fuite ? " <- la memoire a change" : "");
+    }
+    disque_vider();
+    kprintf("\nEndurance finie : %u tours en %u s (%u chaos), %u rate(s), %u fois la memoire a change.\n",
+            tours, (horloge_ticks() - depart) / 100, chaos_faits, rates, fuites);
+    verifier(rates == 0, "Endurance : chaque tour est juste (endurance x3 + un essai Linux, ou le chaos)");
+    verifier(fuites == 0, "Endurance : apres chaque tour, toute la memoire est revenue (pages et tas a l'octet pres)");
+    verifier(objets_morts_touches() == 0, "Endurance : aucun fichier ouvert touche apres sa fermeture (quarantaine)");
+    verifier(partage_nombre() == 0, "Endurance : memoire partagee, tout est rendu");
+}
+
 static void essais_linux(void) {
     verifier(lancer_et_attendre("/bin/salut") == 0,
              "Linux : programme gcc + glibc (printf, malloc, uname, virgule flottante)");
@@ -735,6 +828,11 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
             disque_vider();
             kprintf("\nEssais du disque finis (%d en echec).\n", echecs);
             if (option("sortie=qemu")) outb(0xF4, echecs ? 1 : 0);   /* QEMU (isa-debug-exit) s'arrete la */
+        }
+        else if (option_nombre("endurance=")) {
+            essais_endurance(option_nombre("endurance="));
+            kprintf("\nEssais d'endurance finis (%d en echec).\n", echecs);
+            if (option("sortie=qemu")) outb(0xF4, echecs ? 1 : 0);
         }
         else { essais_programmes(); essais_linux(); }
     }

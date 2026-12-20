@@ -39,7 +39,39 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.33 (le disque prévient par interruption ; les autres tournent pendant qu'il travaille)
+## État actuel : v0.34 (essais d'endurance : LexCore tourne longtemps, et sa mémoire ne bouge pas d'un octet)
+
+**La question :** les essais ordinaires lancent chaque programme une fois. Une fuite de 48 octets par processus, ou un oubli qui arrive une fois sur cent, passerait inaperçue. Un vrai système tourne des jours.
+
+**L'essai :** `make test-endurance MINUTES=20` démarre LexCore avec l'option `endurance=20`. Il roule tour après tour, pendant le temps demandé :
+- **Trois `/bin/endurance` en même temps** (nouveau programme Linux, gcc + glibc). Chacun mélange, dans son propre dossier `/tmp/endurance-<pid>` :
+  - 24 fichiers de tailles au hasard, écrits en morceaux pas alignés, relus octet par octet, puis allongés, coupés, réécrits au milieu, renommés et supprimés ;
+  - 8 enfants (`fork`, `waitpid`, le bon code) et un `execve` de `/bin/true` ;
+  - 1 Mo par un tube ;
+  - 4 threads avec mutex et `malloc` ;
+  - `mmap` anonyme de 2 à 7 Mo, et `MAP_SHARED` sur un fichier avec `msync` ;
+  - 200 allers-retours par une paire de sockets.
+- **En même temps, un des 21 essais Linux ordinaires**, chacun son tour (fork, tubes, signaux, limites, enclos, Portail, course...). `/bin/fichiers` roule seul après les trois : il compare l'espace libre de tout le disque avant et après, ce que les autres feraient bouger.
+- **Un tour sur dix, le chaos** : des milliers d'appels système au hasard.
+
+**Après chaque tour, le noyau mesure sa mémoire.** Elle doit être exactement celle d'après le 2e tour : le tas à l'octet près, et les pages libres (en comptant celles que le tas a prises pour grandir). À la fin, e2fsck vérifie le disque.
+
+**Mesuré** (10 minutes, QEMU) : **85 tours**, 255 `/bin/endurance` et 8 chaos, **aucun raté**, la mémoire **identique à chaque tour**, le disque propre.
+
+**Contre-épreuves :**
+- une fuite injectée dans le noyau, 48 octets une fin de thread sur 500 : vue à l'octet près (le tas passe de 16 888 480 à 16 888 528), l'essai échoue ;
+- `ftruncate` qui « oublie » son travail une fois sur 37 : `/bin/endurance` le voit en relisant, l'essai échoue.
+
+**Une erreur trouvée :** au premier essai, `/bin/fichiers` a échoué au 23e tour. Ce n'était pas le noyau : il compte l'espace libre de tout le disque, et les trois `/bin/endurance` écrivaient pendant ce temps. Il roule maintenant seul.
+
+**Sur GitHub :** l'endurance roule **chaque nuit**, 30 minutes (`.github/workflows/endurance.yml`), et à la demande avec la durée voulue. Elle ne ralentit pas les envois ordinaires.
+
+**Limites honnêtes :**
+- **Wine n'y est pas encore** : un seul `cmd.exe` prend quelques minutes sous QEMU. Ce sera la 2e partie.
+- **Un seul processeur** (QEMU sans KVM) : les courses entre processeurs ne sont pas éprouvées, LexCore n'en utilise qu'un.
+- **Un « tour juste » ne prouve pas qu'il n'y a aucun bogue rare** : seulement qu'il n'est pas sorti pendant ces tours.
+
+### v0.33 : le disque prévient par interruption, les autres tournent pendant qu'il travaille
 
 **Avant :** quand un programme lisait le disque, le processeur tournait en rond en attendant la fin de chaque commande AHCI, interruptions coupées. Personne d'autre ne pouvait travailler pendant ce temps.
 
@@ -533,7 +565,7 @@ code=130
 | `src/processus.c` | Chargeur ELF (statique, PIE, interpréteur `ld-linux.so.2`), pile de démarrage Linux (argc, argv, envp, auxv), anneau 3 | ✅ |
 | `src/appels.c` | **Couche de compatibilité Linux** : ~100 appels système i386 (`fork`/`clone`, `execve`, `waitpid`/`wait4`, `pipe`, `dup2`, `fcntl`, `chdir`, `open`/`write`/`unlink`/`mkdir`/`rename`/`getdents64`, `brk`, `mmap2`, TLS, `uname`, `stat64`, horloge…) | ✅ |
 | `programmes/` | Programmes LexCore d'essai : `bonjour`, `compte`, `crash` | ✅ |
-| `linux/` | Programmes Linux ordinaires (gcc + glibc) : `salut`, `lire`, `args`, `famille`, `fichiers`, `tubes`, `signaux`, `threads` (pthread), `dynamique` (sans `-static`), `lsh` (mini-shell) | ✅ |
+| `linux/` | Programmes Linux ordinaires (gcc + glibc) : `salut`, `lire`, `args`, `famille`, `fichiers`, `tubes`, `signaux`, `threads` (pthread), `dynamique` (sans `-static`), `lsh` (mini-shell), `endurance` (un tour d'endurance) | ✅ |
 | `src/noyau.c` | `kmain` : démarre chaque pièce et lance les essais | ✅ |
 
 ## Licence
@@ -556,6 +588,7 @@ make        # construit build/lexcore.bin
 make run    # ouvre LexCore dans QEMU
 make test   # démarre sans écran, tape des commandes, puis vérifie le disque avec e2fsck
 make test-wine  # plus lent : bonjour.exe et cmd.exe par Wine (à rouler avant chaque version)
+make test-endurance MINUTES=20  # LexCore tourne 20 minutes, tour après tour ; la mémoire ne doit pas bouger
 ```
 
 `make test` échoue tout seul (code différent de 0) si LexCore ne finit pas de démarrer, si un essai affiche `[ECHEC]` ou `PANIQUE`, ou si les commandes tapées ne sont pas toutes passées. Il attend que LexCore soit prêt avant de taper : `make test ATTENTE=240 DUREE=600` laisse plus de temps à une machine lente.
@@ -568,6 +601,7 @@ make test-wine  # plus lent : bonjour.exe et cmd.exe par Wine (à rouler avant c
 - **Étapes :** construction sans avertissement, `make test` (avec le pilote PIO et e2fsck), puis `make test-wine`.
 - **Wine** est compilé par GitHub depuis ses sources officielles, signature GPG et SHA-256 vérifiées (`wine/construire.sh`). Aucun fichier de Microsoft, aucun Wine tout fait. Wine et son dossier préparé (`wineboot`) sont gardés en cache : seule la première fois est longue (environ une heure), ensuite le cache sert tant que `wine/construire.sh` ne change pas.
 - **Les journaux** (`test.txt`, `test-pio.txt`, `test-wine.txt`) sont joints à chaque exécution, pour comprendre un échec.
+- **Chaque nuit**, un deuxième fichier ([`.github/workflows/endurance.yml`](.github/workflows/endurance.yml)) fait tourner `make test-endurance` pendant 30 minutes.
 - **Limite honnête :** les machines de GitHub sont plus lentes et partagées. Les essais ont des délais plus longs là-bas, mais un essai qui dépend du temps peut un jour échouer par hasard : on relance, et si ça revient, c'est un vrai problème à chercher.
 
 Depuis Windows (PowerShell) :
