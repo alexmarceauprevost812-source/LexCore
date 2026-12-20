@@ -603,12 +603,13 @@ static int lancer_et_attendre(const char *chemin) {
  * tour, la memoire doit etre exactement la meme qu'apres le 2e (les premiers
  * tours remplissent les caches) : le tas a l'octet pres, et les pages libres en
  * comptant celles que le tas a prises pour grandir (il ne rend jamais les siennes).
- * Un nom finissant par * roule seul, apres les trois : il compare l'espace libre de
- * tout le disque avant et apres (statfs), ce que les autres feraient bouger. */
+ * Un nom finissant par * roule seul, apres les trois : /bin/fichiers compare l'espace
+ * libre de tout le disque (les autres le feraient bouger), /bin/minuteries mesure des
+ * delais de reveil (sous charge, une tache reveillee attend son tour au tourniquet). */
 static const char *const tournante[] = {
     "/bin/famille", "/bin/fichiers*", "/bin/tubes", "/bin/dynamique", "/bin/peripheriques",
     "/bin/verrous", "/bin/systeme", "/bin/attente", "/bin/prises", "/bin/partage",
-    "/bin/threads", "/bin/signaux", "/bin/minuteries", "/bin/limites", "/bin/utilisateurs",
+    "/bin/threads", "/bin/signaux", "/bin/minuteries*", "/bin/limites", "/bin/utilisateurs",
     "/bin/enclos", "/bin/portail", "/bin/course", "/bin/vitesse", "/bin/lire", "/bin/salut",
 };
 #define NB_TOURNANTE (sizeof tournante / sizeof tournante[0])

@@ -57,7 +57,11 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 
 **Le deuxième bogue trouvé n'était pas dans le noyau :** une instance restait bloquée dans `/bin/signaux`. L'essai attendait son signal avec `while (!recu) pause();`. Si le signal arrive entre le test et `pause()`, il est déjà traité, et `pause()` attend pour toujours. Linux ferait pareil : c'est la course classique. L'essai utilise maintenant `sigsuspend`, et la même course est corrigée dans `/bin/minuteries`.
 
-**Limite honnête :** il n'y a pas encore d'essai court et sûr qui reproduise ce bogue dans `make test`. Il faut de la charge et du temps : c'est l'endurance de chaque nuit qui le garde.
+**Sur GitHub ensuite :** 30 minutes, 1 195 tours, **aucun plantage**, la mémoire identique (avant : planté au 162e tour). Mais 7 tours ont raté au même essai de temps de `/bin/minuteries` : un `nanosleep` de 25 ms réveillé après plus de 80 ms. Là-bas, le disque est rapide, donc les trois `/bin/endurance` calculent sans arrêt. `/bin/minuteries` roule maintenant seul après eux, comme `/bin/fichiers`.
+
+**Limites honnêtes :**
+- Il n'y a pas encore d'essai court et sûr qui reproduise ce bogue dans `make test`. Il faut de la charge et du temps : c'est l'endurance de chaque nuit qui le garde.
+- **L'ordonnanceur est un simple tourniquet :** une tâche qui se réveille (fin d'un `sleep`, d'une attente) passe après toutes les tâches prêtes, 10 ms chacune. Sous forte charge, son retard grandit avec le nombre de tâches. Linux favorise les tâches qui se réveillent ; LexCore le fait seulement pour le disque (v0.33). À améliorer plus tard.
 
 ### v0.34 : essais d'endurance, LexCore tourne longtemps et sa mémoire ne bouge pas d'un octet
 
@@ -71,7 +75,7 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
   - 4 threads avec mutex et `malloc` ;
   - `mmap` anonyme de 2 à 7 Mo, et `MAP_SHARED` sur un fichier avec `msync` ;
   - 200 allers-retours par une paire de sockets.
-- **En même temps, un des 21 essais Linux ordinaires**, chacun son tour (fork, tubes, signaux, limites, enclos, Portail, course...). `/bin/fichiers` roule seul après les trois : il compare l'espace libre de tout le disque avant et après, ce que les autres feraient bouger.
+- **En même temps, un des 21 essais Linux ordinaires**, chacun son tour (fork, tubes, signaux, limites, enclos, Portail, course...). `/bin/fichiers` roule seul après les trois : il compare l'espace libre de tout le disque avant et après, ce que les autres feraient bouger. `/bin/minuteries` aussi (depuis la v0.35) : il mesure des délais de réveil.
 - **Un tour sur dix, le chaos** : des milliers d'appels système au hasard.
 
 **Après chaque tour, le noyau mesure sa mémoire.** Elle doit être exactement celle d'après le 2e tour : le tas à l'octet près, et les pages libres (en comptant celles que le tas a prises pour grandir). À la fin, e2fsck vérifie le disque.
