@@ -1247,6 +1247,34 @@ static int fs_renommer_seul(const char *ancien, const char *nouveau) {
     return 0;
 }
 
+/* link : un deuxieme nom pour le meme inode (pas pour un dossier, comme Linux).
+ * suivre = 0 : si ancien est un lien symbolique, c'est le lien lui-meme qui gagne un nom. */
+static int fs_lier_seul(const char *ancien, const char *nouveau, int suivre) {
+    if (!monte) return -E_IO;
+    char pn[256];
+    const char *nn;
+    int ln = separer(nouveau, pn, &nn);
+    if (ln < 0) return ln;
+    struct fichier_info f, dpn, deja;
+    int e = suivre ? fs_chercher(ancien, &f) : fs_chercher_lien(ancien, &f);
+    if (e < 0) return e == -E_ACCES ? e : -E_NOENT;
+    if (f.dossier) return -E_PERM;
+    e = fs_chercher(pn, &dpn);
+    if (e < 0) return e == -E_ACCES ? e : -E_NOENT;
+    if (!dpn.dossier) return -E_NOTDIR;
+    if (fs_chercher_lien(nouveau, &deja) == 0) return -E_EXIST;
+    if (fs_droit(&dpn, DROIT_ECRIRE | DROIT_EXEC) < 0) return -E_ACCES;
+    struct inode ino;
+    if (lire_inode(f.inode, &ino) < 0) return -E_IO;
+    if (ino.liens >= 65000) return -31;                    /* EMLINK */
+    int r = ajouter_entree(dpn.inode, nn, ln, f.inode, f.lien ? TYPE_LIEN : f.prise ? TYPE_PRISE : TYPE_FICHIER);
+    if (r < 0) return r;
+    ino.liens++;
+    ecrire_inode(f.inode, &ino);
+    ecrire_meta();
+    return 0;
+}
+
 /* Lecture des entrees d'un dossier une a une (pour getdents64) */
 static int fs_entree_suivante_seul(const struct fichier_info *dossier, uint32_t *pos, char *nom,
                        uint32_t *inode, uint8_t *type) {
@@ -1440,6 +1468,13 @@ int fs_supprimer(const char *chemin, int dossier) {
 int fs_renommer(const char *ancien, const char *nouveau) {
     disque_prendre();
     int r = lecture_seule ? -E_ROFS : fs_renommer_seul(ancien, nouveau);
+    disque_rendre();
+    return r;
+}
+
+int fs_lier(const char *ancien, const char *nouveau, int suivre) {
+    disque_prendre();
+    int r = lecture_seule ? -E_ROFS : fs_lier_seul(ancien, nouveau, suivre);
     disque_rendre();
     return r;
 }

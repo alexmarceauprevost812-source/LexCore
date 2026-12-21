@@ -31,6 +31,7 @@ int  fs_lien_lire(const struct fichier_info *f, char *cible, uint32_t taille);  
 void fs_ouvert_prendre(uint32_t inode);   /* un objet ouvert de plus sur ce fichier */
 void fs_ouvert_lacher(uint32_t inode);    /* derniere fermeture d'un fichier efface : liberer */
 int  fs_lien_creer(const char *cible, const char *chemin);              /* symlink */
+int  fs_lier(const char *ancien, const char *nouveau, int suivre);      /* link (lien dur) */
 int  fs_prise_creer(const char *chemin, uint16_t permissions);          /* bind d'une socket Unix */
 int  fs_permissions(struct fichier_info *f, uint16_t permissions);   /* chmod (sans verification de droits) */
 int  fs_proprietaire(struct fichier_info *f, uint32_t uid, uint32_t gid);   /* chown ; -1 = garder */

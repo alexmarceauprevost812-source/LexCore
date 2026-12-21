@@ -138,7 +138,7 @@ static void souris_irq(struct registres *r) {
     if (!(s & 1)) return;
     uint8_t o = inb(0x60);
     if (s & 0x20) souris_octet(o);
-    else clavier_decoder(o);                     /* un octet du clavier arrive par ici : on le rend */
+    else clavier_materiel(o);                     /* un octet du clavier arrive par ici : on le rend */
 }
 
 static int essayer(void) {

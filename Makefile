@@ -85,6 +85,32 @@ $(BUSYBOX):
 	dpkg-deb --fsys-tarfile externe/$(BUSYBOX_DEB) | tar -xO ./usr/bin/busybox > $@
 	chmod +x $@
 
+# Le serveur X : les vrais paquets Debian trixie i386 (Xorg, fbdev, evdev, xterm,
+# polices...), liste fixee dans xorg/paquets.txt par outils/xorg-paquets.py (index
+# signe par Debian). Chaque paquet est retelecharge chez snapshot.debian.org, a la
+# meme date, et verifie par son empreinte SHA-256 et sa taille. glibc reste celle
+# de /lib32 ; les autres bibliotheques vont dans /usr/lib/i386-linux-gnu, que le lien
+# /usr/lib32 rend visible au ld.so de LexCore.
+XORG_LISTE  := xorg/paquets.txt
+XORG_RACINE := externe/xorg-racine
+XORG_FAIT   := $(XORG_RACINE)/.fait
+XORG_DATE   := $(shell sed -n 's/.*snapshot \([0-9TZ]*\).*/\1/p' $(XORG_LISTE))
+
+$(XORG_FAIT): $(XORG_LISTE)
+	@mkdir -p externe/xorg-debs
+	rm -rf $(XORG_RACINE) && mkdir -p $(XORG_RACINE)
+	grep -v '^#' $(XORG_LISTE) | while read archive chemin sha taille; do \
+	  deb=externe/xorg-debs/$${chemin##*/}; \
+	  [ -f $$deb ] && echo "$$sha  $$deb" | sha256sum -c --quiet 2>/dev/null || \
+	    curl -sfL --retry 3 -o $$deb https://snapshot.debian.org/archive/$$archive/$(XORG_DATE)/$$chemin; \
+	  [ "$$(stat -c %s $$deb)" = "$$taille" ] && echo "$$sha  $$deb" | sha256sum -c --quiet || \
+	    { echo "ECHEC : $$deb (empreinte ou taille)"; exit 1; }; \
+	  dpkg-deb -x $$deb $(XORG_RACINE) || exit 1; \
+	done
+	ln -sfn lib/i386-linux-gnu $(XORG_RACINE)/usr/lib32
+	sh xorg/preparer.sh $(XORG_RACINE)
+	touch $@
+
 # Monde Windows : de vrais .exe (PE 32 bits) compiles par mingw-w64.
 # On prend le mingw du systeme s'il est installe, sinon les paquets officiels
 # Debian (verifies par leur empreinte) sont extraits dans externe/, sans sudo.
@@ -111,11 +137,12 @@ build/windows/%.exe: windows/%.c $(if $(findstring externe/,$(MINGW_CC)),$(MINGW
 	@mkdir -p build/windows
 	$(MINGW_CC) -O2 -Wall -Wextra -nostdlib -ffreestanding -e _debut -s $< -o $@ -lkernel32
 
-$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
+$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) $(XORG_FAIT) xorg/xorg.conf Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
 	@mkdir -p build
 	rm -rf $(RACINE) && mkdir -p $(dir $(RACINE)) && cp -r racine $(RACINE)
 	mkdir -p $(RACINE)/bin && cp $(PROGS) $(LINUX) $(RACINE)/bin/
 	cp $(BUSYBOX) $(RACINE)/bin/busybox
+	cp -a $(XORG_RACINE)/etc $(XORG_RACINE)/usr $(XORG_RACINE)/var $(RACINE)/ && rm -f $(RACINE)/.fait && cp xorg/xorg.conf $(RACINE)/etc/X11/xorg.conf
 	cp $(WINDOWS) $(RACINE)/bin/
 	mkdir -p $(RACINE)/lib $(RACINE)/lib32
 	for l in $(LIBS_I386); do cp -L $$($(CC) -m32 -print-file-name=$$l) $(RACINE)/lib32/$$l; done
@@ -123,7 +150,14 @@ $(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) 
 	for outil in $$($(BUSYBOX) --list); do \
 	  [ -e $(RACINE)/bin/$$outil ] || ln $(RACINE)/bin/busybox $(RACINE)/bin/$$outil; done
 	mkdir -p $(RACINE)/essais && seq 1 10000 > $(RACINE)/essais/grand.txt
-	mkdir -p $(RACINE)/tmp $(RACINE)/dev/shm && chmod 1777 $(RACINE)/tmp $(RACINE)/dev/shm
+	# l'ecran donne par le chargeur, comme efifb sous Linux : fbdevhw de Xorg lit
+	# /sys/class/graphics/fb0/device/subsystem et refuse un /dev/fb0 qui n'a pas ce
+	# lien (ou dont le lien mene a bus/pci : une vraie carte, qu'il laisse a d'autres)
+	mkdir -p $(RACINE)/sys/class/graphics $(RACINE)/sys/devices/platform/efi-framebuffer.0/graphics/fb0 $(RACINE)/sys/bus/platform
+	ln -sfn ../../devices/platform/efi-framebuffer.0/graphics/fb0 $(RACINE)/sys/class/graphics/fb0
+	ln -sfn ../../../efi-framebuffer.0 $(RACINE)/sys/devices/platform/efi-framebuffer.0/graphics/fb0/device
+	ln -sfn ../../../bus/platform $(RACINE)/sys/devices/platform/efi-framebuffer.0/subsystem
+	mkdir -p $(RACINE)/tmp $(RACINE)/dev/shm $(RACINE)/tmp/.X11-unix && chmod 1777 $(RACINE)/tmp $(RACINE)/dev/shm $(RACINE)/tmp/.X11-unix
 	touch $(RACINE)/dev/null $(RACINE)/dev/zero $(RACINE)/dev/random $(RACINE)/dev/urandom
 	if [ -d "$(WINE_INSTALLE)" ]; then mkdir -p $(RACINE)/opt && cp -a "$(WINE_INSTALLE)" $(RACINE)/opt/wine && \
 	  mkdir -p $(RACINE)/opt/wine/share/doc/wine && \
@@ -131,10 +165,10 @@ $(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) 
 	  mkdir -p $(RACINE)/home/wine/.wine && cp racine/etc/wine/user.reg $(RACINE)/home/wine/.wine/; fi
 	mkdir -p $(RACINE)/root $(RACINE)/home/wine
 	# Des modes normaux (sous WSL, ce qui vient de C: est en 777) ; /opt/wine garde les siens
-	find $(RACINE) -path $(RACINE)/opt -prune -o -type d -exec chmod 755 {} +
-	find $(RACINE) -path $(RACINE)/opt -prune -o -type f -exec chmod 644 {} +
+	find $(RACINE) -path $(RACINE)/opt -prune -o -path $(RACINE)/usr -prune -o -type d -exec chmod 755 {} +
+	find $(RACINE) -path $(RACINE)/opt -prune -o -path $(RACINE)/usr -prune -o -type f -exec chmod 644 {} +
 	chmod 755 $(RACINE)/bin/* $(RACINE)/lib/* $(RACINE)/lib32/*
-	chmod 1777 $(RACINE)/tmp $(RACINE)/dev/shm
+	chmod 1777 $(RACINE)/tmp $(RACINE)/dev/shm $(RACINE)/tmp/.X11-unix
 	chmod 700 $(RACINE)/root
 	sh outils/disque.sh $(RACINE) $@
 	@echo "==> $@ construit"
@@ -191,7 +225,7 @@ test: all
 	   "echo Photo : à é è ç ô É À Ç Œ «LexOS»" PHOTO=build/photo-console.ppm \
 	   "dessin 6" PAUSE=3 PHOTO=build/photo-dessin.ppm PAUSE=5 \
 	   "souris 30" PAUSE=3 QEMU="mouse_move 10 20" QEMU="mouse_move 20 0" QEMU="mouse_button 1" \
-	   QEMU="mouse_button 0" QEMU="mouse_move 0 0 1" PAUSE=3 "taches" "mem" | \
+	   QEMU="mouse_button 0" QEMU="mouse_move 0 0 1" PAUSE=3 "pty" PAUSE=5 "taches" "mem" | \
 	   timeout $(DUREE) $(QEMU_GRUB) -display none -serial stdio -monitor tcp:127.0.0.1:$(MONITEUR),server,nowait \
 	   2>&1 | tee build/test.txt || true
 	@echo "==> Verification de ce que LexCore a affiche (build/test.txt)"
@@ -202,6 +236,7 @@ test: all
 	@grep -aq "Ecran graphique .* (donne par le chargeur)" build/test-net.txt || { echo "ECHEC : GRUB n'a pas donne d'ecran graphique"; exit 1; }
 	@grep -aq "Souris PS/2 : trouvee, avec roulette" build/test-net.txt || { echo "ECHEC : pas de souris PS/2 avec roulette"; exit 1; }
 	@grep -aq "^souris : tout est juste" build/test-net.txt || { echo "ECHEC : /bin/souris (les mouvements de QEMU)"; exit 1; }
+	@grep -aq "^pty : tout est juste" build/test-net.txt || { echo "ECHEC : /bin/pty (les pseudo-terminaux)"; exit 1; }
 	@echo "==> $$(grep -acF '[ OK ]' build/test-net.txt) essais [ OK ], aucun en echec"
 	@echo "==> Les photos de l'ecran (QEMU screendump)"
 	python3 outils/photo.py polices/Uni2-Terminus16.psf build/photo-console.ppm build/photo-dessin.ppm
@@ -210,12 +245,17 @@ test: all
 	$(MAKE) --no-print-directory test-pio
 	$(MAKE) --no-print-directory test-panne
 	$(MAKE) --no-print-directory test-texte
+	$(MAKE) --no-print-directory test-x
 
 # Jamais d'ecran noir : sans ecran graphique (QEMU -kernel) et avec ecran=texte (GRUB),
 # LexCore demarre en mode texte VGA et tous ses essais passent encore (disques
 # en -snapshot : rien n'est ecrit sur build/disque.img)
 test-texte: all
 	sh outils/test-texte.sh $(NOYAU) $(DISQUE)
+
+# Le serveur X (Xorg de Debian) : xterm, la souris, et une ligne tapee au clavier
+test-x: all
+	sh outils/test-x.sh $(DISQUE) $(MONITEUR)
 
 # Le disque refuse une ecriture : ext2 doit passer en lecture seule (sur une copie du disque)
 test-panne: all

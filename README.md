@@ -39,7 +39,71 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.41 (la souris : PS/2, /dev/input/mice et evdev)
+## État actuel : v0.42 (le serveur X : Xorg, xterm, la souris et le clavier)
+
+**LexCore fait tourner le vrai serveur X.** C'est Xorg 21.1 de Debian 13 (trixie, i386), sans une ligne changée. Il dessine sur `/dev/fb0`, lit la souris sur `/dev/input/event0` et le clavier sur `/dev/input/event1`. Dans sa fenêtre, **xterm** ouvre un shell BusyBox sur un pseudo-terminal. Le pointeur suit la souris, et ce qu'on tape au clavier s'écrit dans xterm.
+
+![Xorg et xterm sur LexCore](docs/v0.42-xterm.png)
+
+- **Les paquets viennent de Debian, vérifiés** (`outils/xorg-paquets.py`, `xorg/paquets.txt`) :
+  - l'index est pris sur snapshot.debian.org à une date fixe, et sa signature est vérifiée par `gpgv` avec la clé des archives Debian ;
+  - les dépendances sont résolues, ce qui donne 102 paquets (Xorg, fbdev, evdev, xkb, xterm, polices…). Chacun est vérifié par sa taille et son empreinte SHA-256 avant d'être ouvert par `dpkg-deb` ;
+  - la glibc reste celle de l'hôte (`libc6-i386`, dans `/lib32`). Les autres bibliothèques vont dans `/usr/lib/i386-linux-gnu`, que le lien `/usr/lib32` rend visible au `ld.so` ;
+  - `xorg/preparer.sh` indexe les polices (`fonts.dir`, `fonts.alias`) et pose la configuration `xorg/xorg.conf` : écran fbdev, souris et clavier evdev, disposition canadienne-française (`ca`).
+- **Ce que le noyau a appris pour X :**
+  - **les terminaux virtuels** : `/dev/tty0`, `/dev/tty1`, `/dev/tty` et `/dev/console`, avec `VT_OPENQRY`, `VT_GETSTATE`, `VT_ACTIVATE`, `VT_WAITACTIVE`, `VT_GETMODE`, `VT_SETMODE`, `KDGKBMODE` et `KDSKBMODE`. Sans `/dev/tty0`, Xorg ne prenait jamais l'écran ;
+  - **le clavier cède sa place** : quand X met le clavier en `K_OFF`, la console ne reçoit plus rien. Quand X s'arrête, elle le reprend ;
+  - **`FBIOPUTCMAP`** est accepté, comme sous Linux en couleurs vraies ;
+  - **`epoll` accepte la souris et le clavier.** Avant, le fil de lecture de Xorg se faisait refuser `/dev/input/event0` (`EPERM`), et le pointeur ne bougeait pas ;
+  - **`link` et `linkat`** (les liens durs) : Xorg en fait un pour son verrou `/tmp/.X0-lock` ;
+  - **un faux `/sys`** pour `fbdevhw`, qui refuse un `/dev/fb0` sans `/sys/class/graphics/fb0/device/subsystem` (comme sur une machine EFI : `platform`, pas PCI).
+- **Les pseudo-terminaux** (`src/pty.c`) : `/dev/ptmx` et `/dev/pts/N`, comme Linux. Ils marchent avec `posix_openpt`, `grantpt`, `unlockpt` et `ptsname` (`TIOCGPTN`, `TIOCSPTLCK`, verrouillé à la création). Entre les deux bouts, une discipline de ligne :
+  - `ICRNL`, l'écho, le mode ligne avec l'effacement (`VERASE`, `VKILL`, `VWERASE`) et Ctrl+D. En mode ligne, une lecture rend au plus une ligne ;
+  - Ctrl+C, Ctrl+\ et Ctrl+Z envoient leur signal au groupe au premier plan ;
+  - `ONLCR` à la sortie ;
+  - la taille de fenêtre (`TIOCSWINSZ` envoie `SIGWINCH`), et le terminal de contrôle (`TIOCSCTTY`, `TIOCSPGRP`, `TIOCGSID`) ;
+  - sous xterm, `/dev/tty` est le pseudo-terminal de la session. Sans ça, le shell de xterm se serait mis en pause tout seul (`SIGTTIN`) ;
+  - quand le maître se ferme, l'esclave lit la fin et reçoit `SIGHUP`. Quand le dernier esclave se ferme, le maître lit `EIO`.
+- **Le clavier en evdev** (`src/touches.c`, `/dev/input/event1`, 13:65) :
+  - les codes PS/2 (jeu 1) deviennent des codes de touche Linux : enfoncée (1), répétée (2) ou relâchée (0), puis `SYN_REPORT` ;
+  - les touches précédées de `E0` ont leur table : flèches, pavé de navigation, Ctrl et AltGr de droite, touches Windows, menu ;
+  - il répond aux questions d'evdev (`EVIOCGBIT`, `EVIOCGKEY`, `EVIOCGREP`…) ;
+  - seules les touches venues du vrai clavier y passent : les essais du démarrage n'y laissent pas de touche « enfoncée ». Comme la souris, il est invisible dans un enclos qui ne le nomme pas.
+
+**Essais :**
+- **`make test-x`** (dans `make test`) démarre Xorg et xterm dans QEMU (512 Mo), puis :
+  - il photographie l'écran : le fond tramé de X couvre l'écran, la fenêtre de xterm est ouverte, et le pointeur est au centre ;
+  - il fait bouger la souris de QEMU : sur la photo suivante, le pointeur a quitté le centre ;
+  - il tape `touch quebec` + Entrée avec le clavier de QEMU (`sendkey`) : la ligne est dessinée dans xterm, et le shell de xterm a vraiment créé `/quebec` ;
+  - le journal de Xorg ne doit avoir aucune erreur de fbdev ou d'evdev.
+- **`/bin/pty`** (gcc + glibc, comme xterm) fait 14 vérifications : `ptsname`, le verrou, `stat` (majeur 136), l'écho, `ONLCR`, le mode ligne et l'effacement, Ctrl+C, `/dev/tty`, `TIOCGWINSZ`, `EIO` et la disparition de `/dev/pts/N`. Il roule aussi dans l'endurance.
+- **Dans le noyau**, le clavier evdev reçoit une touche enfoncée, répétée et relâchée, une flèche (`E0`), et des octets à ignorer.
+- **`/bin/fichiers`** essaie les liens durs : même inode, 2 liens, `EEXIST`, `EPERM` pour un dossier, et 1 lien après `unlink`.
+
+**Contre-épreuves :**
+- sans `ONLCR` dans le pty, 3 vérifications de `/bin/pty` tombent ;
+- quand une lecture en mode ligne peut rendre plusieurs lignes, 3 vérifications de `/bin/pty` tombent ;
+- avec un mauvais code pour la flèche du haut, l'essai du clavier evdev tombe ;
+- quand `epoll` refuse de nouveau la souris et le clavier, `make test-x` tombe sur 3 points : le pointeur ne bouge plus, la ligne n'est pas dessinée, et `/quebec` n'est pas créé ;
+- quand `link` n'augmente pas le compte de liens, `/bin/fichiers` tombe.
+
+**Erreurs trouvées en chemin :**
+- le disque gardait l'ancien `xorg.conf`, qui n'était copié qu'une fois. Le Makefile le recopie maintenant à chaque construction du disque ;
+- les essais du clavier au démarrage laissaient des touches « enfoncées » dans `/dev/input/event1`, et X prenait ensuite la vraie frappe pour une répétition : il manquait des lettres. Seul le vrai clavier va maintenant à evdev ;
+- ma première version du pty rendait plusieurs lignes d'un coup en mode ligne. `/bin/pty` a passé seul, puis il est tombé dans `make test`, sous la charge. L'essai envoie maintenant les deux lignes d'un seul coup, pour que le défaut se voie à chaque fois, et la lecture s'arrête au premier saut de ligne, comme sous Linux ;
+- mon essai photo supposait un tramé de 2 pixels, alors que celui de X fait 4 × 4 pixels. C'est l'essai qui a été corrigé.
+
+**Limites honnêtes :**
+- pas de gestionnaire de fenêtres : les fenêtres n'ont ni bordure ni barre de titre, et le clavier va à la fenêtre sous le pointeur ;
+- pas d'accélération (ni DRI ni GLX) : Xorg dessine en mémoire (ShadowFB), puis recopie sur `/dev/fb0` ;
+- pas de D-Bus, de udev ni de logind : les périphériques sont écrits dans `xorg.conf` (`AutoAddDevices` désactivé) ;
+- un seul terminal virtuel : pas de Ctrl+Alt+F2 ;
+- les pseudo-terminaux ne connaissent ni `VMIN`/`VTIME` ni le mode paquet (`TIOCPKT`) ;
+- xterm prévient « locale not supported » : la glibc de LexCore n'a pas de locales ;
+- Xorg démarre en environ une minute sous QEMU (TCG, sans KVM) ;
+- les paquets de Debian gardent leurs licences, dans `/usr/share/doc/*/copyright` sur le disque de LexCore.
+
+## v0.41 (la souris : PS/2, /dev/input/mice et evdev)
 
 **LexCore a maintenant une souris.** C'est la souris PS/2 : le port auxiliaire du contrôleur clavier i8042, sur l'IRQ 12. QEMU en a une, et la plupart des PC l'imitent, même avec une souris USB. Le noyau ne dessine pas de pointeur : il donne les mouvements aux programmes, comme Linux. Le pointeur viendra avec le serveur X.
 

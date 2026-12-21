@@ -4,6 +4,7 @@
  *   \x01 a \x06 = touches mortes (circonflexe, trema, grave, aigu, cedille, tilde)
  *   \x0F        = rien sur cette touche
  * Les tables sont construites au premier usage. */
+#include "touches.h"
 #include "clavier.h"
 #include "terminal.h"
 
@@ -127,7 +128,13 @@ static int lettre_minuscule(uint32_t c) {
     return (c >= 'a' && c <= 'z') || (c >= 0xE0 && c <= 0xFE && c != 0xF7);
 }
 
+void clavier_materiel(uint8_t code) {         /* un octet venu du clavier lui-meme */
+    touches_scancode(code);                    /* /dev/input/event1 (X) le voit d'abord */
+    clavier_decoder(code);
+}
+
 void clavier_decoder(uint8_t code) {
+    if (terminal_clavier_coupe()) return;      /* X a pris le clavier (KDSKBMODE K_OFF) */
     preparer(active);
     if (code == 0xE0) { etendu = 1; return; }
     int prefixe = etendu;

@@ -54,11 +54,21 @@ static uint32_t edition_lg;
 static char prete[512];
 static uint32_t prete_lg, prete_pos;
 
+/* Les terminaux virtuels (VT) : LexCore n'en a qu'un, le numero 1. Xorg les demande
+ * quand /dev/tty0 existe ; il prend alors l'ecran (KD_GRAPHICS) et le clavier (KDSKBMODE). */
+struct vt_mode { int8_t mode, waitv; int16_t relsig, acqsig, frsig; };
+static struct vt_mode vt_mode;
+static uint32_t clavier_mode = 3;              /* K_UNICODE */
+
+int terminal_clavier_coupe(void) { return clavier_mode != 1 && clavier_mode != 3; }   /* ni K_XLATE ni K_UNICODE */
+
 void terminal_reinitialiser(uint32_t groupe) {
     uint32_t f = irq_couper();
     reglages = defaut;
     premier_plan = groupe;
     edition_lg = prete_lg = prete_pos = 0;
+    vt_mode = (struct vt_mode){ 0 };
+    clavier_mode = 3;
     irq_restaurer(f);
     console_mode_kd(0);                        /* un programme parti en mode graphique : la console revient */
 }
@@ -260,6 +270,34 @@ int terminal_ioctl(uint32_t commande, uint32_t arg) {
         return 0;
     case 0x5414: case 0x540E: case 0x5422: case 0x540A: case 0x5409: case 0x5425:
         return 0;               /* TIOCSWINSZ, TIOCSCTTY, TIOCNOTTY, TCXONC, TCSBRK, TCSBRKP */
+    case 0x5600:                                           /* VT_OPENQRY : le seul VT, le 1 */
+        if (!memoire_ok(arg, 4)) return -EFAULT;
+        *(int32_t *)arg = 1;
+        return 0;
+    case 0x5603:                                           /* VT_GETSTATE : actif 1, ouverts : 1 */
+        if (!memoire_ok(arg, 6)) return -EFAULT;
+        ((uint16_t *)arg)[0] = 1; ((uint16_t *)arg)[1] = 0; ((uint16_t *)arg)[2] = 1 << 1;
+        return 0;
+    case 0x5606: case 0x5607:                              /* VT_ACTIVATE, VT_WAITACTIVE */
+        return arg == 1 ? 0 : -6;                          /* ENXIO : pas d'autre VT */
+    case 0x5605: return 0;                                 /* VT_RELDISP */
+    case 0x5601:                                           /* VT_GETMODE */
+        if (!memoire_ok(arg, sizeof vt_mode)) return -EFAULT;
+        *(struct vt_mode *)arg = vt_mode;
+        return 0;
+    case 0x5602:                                           /* VT_SETMODE (VT_AUTO ou VT_PROCESS) */
+        if (!memoire_ok(arg, sizeof vt_mode)) return -EFAULT;
+        if ((uint8_t)((struct vt_mode *)arg)->mode > 1) return -EINVAL;
+        vt_mode = *(struct vt_mode *)arg;
+        return 0;
+    case 0x4B44:                                           /* KDGKBMODE */
+        if (!memoire_ok(arg, 4)) return -EFAULT;
+        *(uint32_t *)arg = clavier_mode;
+        return 0;
+    case 0x4B45:                                           /* KDSKBMODE : K_RAW, K_XLATE, K_MEDIUMRAW, K_UNICODE, K_OFF */
+        if (arg > 4) return -EINVAL;
+        clavier_mode = arg;
+        return 0;
     default:
         return -ENOTTY;
     }

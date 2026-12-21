@@ -359,7 +359,7 @@ static void clavier_touche(struct registres *r) {
     (void)r;
     uint8_t s = inb(0x64);
     if ((s & 0x21) == 0x21) return;            /* un octet de la souris : l'IRQ 12 le prendra */
-    clavier_decoder(inb(0x60));
+    clavier_materiel(inb(0x60));
 }
 
 void clavier_init(void) {

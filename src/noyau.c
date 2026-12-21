@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - le coeur de LexOS
  * kmain : premier code C execute apres boot.S */
+#include "touches.h"
 #include "heure.h"
 #include <stdint.h>
 #include "console.h"
@@ -26,7 +27,7 @@
 #include "io.h"
 
 static size_t tas_net(void);
-#define LEXCORE_VERSION "0.41"
+#define LEXCORE_VERSION "0.42"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -770,6 +771,26 @@ static void essais_souris(void) {
     verifier(souris_lire(SOURIS_EVDEV, &pe, vide, sizeof vide, 1) == -11, "Souris : plus rien a lire (EAGAIN)");
 }
 
+/* Le clavier en evdev (/dev/input/event1) : des codes du jeu 1 donnes directement */
+static void essais_touches(void) {
+    uint32_t pos = touches_position_depart();
+    /* A enfoncee, repetee, relachee ; fleche haut (E0 48) enfoncee et relachee ;
+     * Maj gauche relachee sans avoir ete enfoncee, faux Maj (E0 2A) et accuse FA : ignores */
+    static const uint8_t codes[] = { 0x1E, 0x1E, 0x9E, 0xE0, 0x48, 0xAA, 0xE0, 0x2A, 0xFA, 0xE0, 0xC8 };
+    for (uint32_t i = 0; i < sizeof codes; i++) touches_scancode(codes[i]);
+    struct ev_souris e[16];
+    int n = touches_lire(&pos, (uint8_t *)e, sizeof e, 1) / (int)sizeof e[0];
+    static const struct { uint16_t type, code; int32_t valeur; } attendu[] = {
+        { 1, 30, 1 }, { 0, 0, 0 }, { 1, 30, 2 }, { 0, 0, 0 }, { 1, 30, 0 }, { 0, 0, 0 },
+        { 1, 103, 1 }, { 0, 0, 0 }, { 1, 103, 0 }, { 0, 0, 0 } };
+    int bon = n == (int)(sizeof attendu / sizeof attendu[0]);
+    for (int i = 0; bon && i < n; i++)
+        bon = e[i].type == attendu[i].type && e[i].code == attendu[i].code && e[i].valeur == attendu[i].valeur;
+    verifier(bon, "Clavier : /dev/input/event1 (evdev) : KEY_A 1, 2 (repetition), 0 ; KEY_UP (E0) ; le reste ignore");
+    uint8_t vide[16];
+    verifier(touches_lire(&pos, vide, sizeof vide, 1) == -11, "Clavier : evdev, plus rien a lire (EAGAIN)");
+}
+
 static int lancer_et_attendre(const char *chemin) {
     int id = processus_lancer(chemin, 0);
     if (id <= 0) return -1;
@@ -791,7 +812,7 @@ static const char *const tournante[] = {
     "/bin/verrous", "/bin/systeme", "/bin/attente", "/bin/prises", "/bin/partage",
     "/bin/threads", "/bin/signaux", "/bin/minuteries*", "/bin/limites", "/bin/utilisateurs",
     "/bin/enclos", "/bin/portail", "/bin/course", "/bin/vitesse", "/bin/lire", "/bin/salut",
-    "/bin/reveil*",
+    "/bin/reveil*", "/bin/pty",
 };
 #define NB_TOURNANTE (sizeof tournante / sizeof tournante[0])
 #define ENDURANCE_EN_MEME_TEMPS 3
@@ -1018,6 +1039,7 @@ static void essais_linux(void) {
     essais_barre_defilement();
     if (console_fb()) essais_ecran();
     if (souris_presente()) essais_souris();
+    essais_touches();
     tache_dormir(30);
     lancer_et_attendre("/bin/famille");          /* deuxieme passage : rien ne doit fuir */
     tache_dormir(30);

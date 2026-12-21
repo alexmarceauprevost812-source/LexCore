@@ -2,6 +2,8 @@
 /* LexCore - couche de compatibilite Linux : appels systeme i386
  * Les numeros, les structures et les codes d'erreur sont ceux de Linux,
  * pour qu'un programme compile pour Linux (gcc + glibc) tourne tel quel. */
+#include "touches.h"
+#include "pty.h"
 #include "appels.h"
 #include "journal.h"
 #include "partage.h"
@@ -41,7 +43,7 @@ enum {
     SYS_WAIT4 = 114, SYS_CLONE = 120, SYS_VFORK = 190, SYS_READ = 3, SYS_WRITE = 4, SYS_OPEN = 5, SYS_CLOSE = 6,
     SYS_LSEEK = 19, SYS_GETPID = 20, SYS_GETUID = 24, SYS_ACCESS = 33, SYS_BRK = 45,
     SYS_GETGID = 47, SYS_GETEUID = 49, SYS_GETEGID = 50, SYS_IOCTL = 54,
-    SYS_READLINK = 85, SYS_SYSINFO = 116, SYS_GETRUSAGE = 77, SYS_SETXATTR = 226, SYS_LSETXATTR = 227, SYS_FSETXATTR = 228, SYS_GETXATTR = 229, SYS_LGETXATTR = 230, SYS_FGETXATTR = 231, SYS_LISTXATTR = 232, SYS_LLISTXATTR = 233, SYS_FLISTXATTR = 234, SYS_SYMLINK = 83, SYS_SYMLINKAT = 304, SYS_STATFS = 99, SYS_FSTATFS = 100, SYS_STATFS64 = 268, SYS_FSTATFS64 = 269, SYS_CHMOD = 15, SYS_FCHMOD = 94, SYS_FCHMODAT = 306, SYS_MUNMAP = 91, SYS_UNAME = 122, SYS_MPROTECT = 125,
+    SYS_READLINK = 85, SYS_SYSINFO = 116, SYS_GETRUSAGE = 77, SYS_SETXATTR = 226, SYS_LSETXATTR = 227, SYS_FSETXATTR = 228, SYS_GETXATTR = 229, SYS_LGETXATTR = 230, SYS_FGETXATTR = 231, SYS_LISTXATTR = 232, SYS_LLISTXATTR = 233, SYS_FLISTXATTR = 234, SYS_SYMLINK = 83, SYS_SYMLINKAT = 304, SYS_LINK = 9, SYS_LINKAT = 303, SYS_STATFS = 99, SYS_FSTATFS = 100, SYS_STATFS64 = 268, SYS_FSTATFS64 = 269, SYS_CHMOD = 15, SYS_FCHMOD = 94, SYS_FCHMODAT = 306, SYS_MUNMAP = 91, SYS_UNAME = 122, SYS_MPROTECT = 125,
     SYS_LLSEEK = 140, SYS_PSELECT6 = 308, SYS_PSELECT6_TIME64 = 413, SYS_EPOLL_CREATE = 254, SYS_EPOLL_CTL = 255, SYS_EPOLL_WAIT = 256, SYS_EPOLL_PWAIT = 319, SYS_EPOLL_CREATE1 = 329, SYS_EPOLL_PWAIT2 = 441, SYS_EVENTFD = 323, SYS_EVENTFD2 = 328, SYS_SOCKETCALL = 102, SYS_SOCKET = 359, SYS_SOCKETPAIR = 360, SYS_BIND = 361, SYS_CONNECT = 362, SYS_LISTEN = 363, SYS_ACCEPT4 = 364, SYS_GETSOCKOPT = 365, SYS_SETSOCKOPT = 366, SYS_GETSOCKNAME = 367, SYS_GETPEERNAME = 368, SYS_SENDTO = 369, SYS_SENDMSG = 370, SYS_RECVFROM = 371, SYS_RECVMSG = 372, SYS_SHUTDOWN = 373, SYS_UTIMENSAT = 320, SYS_UTIMENSAT_TIME64 = 412, SYS_PREAD64 = 180, SYS_PWRITE64 = 181, SYS_WRITEV = 146, SYS_SCHED_YIELD = 158, SYS_NANOSLEEP = 162, SYS_ALARM = 27, SYS_SETITIMER = 104, SYS_GETITIMER = 105, SYS_CLOCK_GETRES = 266, SYS_CLOCK_GETRES64 = 406,
     SYS_RT_SIGACTION = 174, SYS_RT_SIGPROCMASK = 175, SYS_GETCWD = 183,
     SYS_UGETRLIMIT = 191, SYS_SETRLIMIT = 75, SYS_GETRLIMIT = 76,
@@ -171,6 +173,7 @@ static int32_t sys_write(int fd, uint32_t tampon, uint32_t taille) {
     if (!o) return -EBADF;
     if (!memoire_ok(tampon, taille)) return -EFAULT;
     if ((o->drapeaux & O_ACCMODE) == 0) return -EBADF;
+    if (o->type == OBJ_PTY) return pty_ecrire(o, (const uint8_t *)tampon, taille);
     if (o->type == OBJ_CONSOLE) {
         const char *p = (const char *)tampon;
         if (fd == 2) console_couleur(ROUGE_CLAIR, NOIR);
@@ -233,6 +236,7 @@ static int32_t sys_read(int fd, uint32_t tampon, uint32_t taille) {
     if ((o->drapeaux & O_ACCMODE) == O_WRONLY) return -EBADF;
     if (taille == 0) return 0;
     if (o->type == OBJ_CONSOLE) return terminal_lire((char *)tampon, taille, o->drapeaux & O_NONBLOCK);
+    if (o->type == OBJ_PTY) return pty_lire(o, (uint8_t *)tampon, taille);
     if (o->type == OBJ_TUBE) return tube_lire(o->tube, (uint8_t *)tampon, taille, o->drapeaux & O_NONBLOCK);
     if (o->type == OBJ_PERIPH) return peripherique_lire(o, tampon, taille);
     if (o->type == OBJ_COMPTEUR) {
@@ -314,7 +318,13 @@ static const struct { const char *chemin; int genre; uint32_t numero; } peripher
     { "/dev/urandom", PERIPH_HASARD, 0x0109 },
     { "/dev/fb0",     PERIPH_FB,     0x1D00 },     /* l'ecran graphique : majeur 29, comme Linux */
     { "/dev/input/mice",   PERIPH_SOURIS, 0x0D3F },   /* la souris : majeur 13, mineurs 63 et 64 */
+    { "/dev/tty",     PERIPH_TTY,    0x0500 },     /* la console : un seul terminal virtuel, le 1 */
+    { "/dev/console", PERIPH_TTY,    0x0501 },
+    { "/dev/tty0",    PERIPH_TTY,    0x0400 },
+    { "/dev/tty1",    PERIPH_TTY,    0x0401 },
+    { "/dev/ptmx",    PERIPH_PTMX,   0x0502 },     /* les pseudo-terminaux (pty.c) ; /dev/pts/N plus bas */
     { "/dev/input/event0", PERIPH_EVDEV,  0x0D40 },
+    { "/dev/input/event1", PERIPH_TOUCHES, 0x0D41 },   /* le clavier en evdev (touches.c) */
     { "/proc/meminfo", PERIPH_MEMINFO, 0 },     /* fichiers ordinaires de taille 0, comme sous Linux */
     { "/proc/stat",    PERIPH_STAT,    0 },
     { "/proc/sys/vm/drop_caches", PERIPH_VIDER_CACHE, 0 },   /* echo 3 > ... : vider le cache (root) */
@@ -330,11 +340,17 @@ static int peripherique_de(const char *chemin, uint32_t *numero);
 static int virtuel_cache(const char *chemin) {
     const struct enclos *e = enclos_courant();
     int g = e ? peripherique_de(chemin, 0) : 0;   /* l'ecran et la souris : seulement si l'enclos les nomme */
-    if ((g == PERIPH_FB || g == PERIPH_SOURIS || g == PERIPH_EVDEV) && !enclos_nomme(e, chemin)) return 1;
+    if ((g == PERIPH_FB || g == PERIPH_SOURIS || g == PERIPH_EVDEV || g == PERIPH_TTY || g == PERIPH_TOUCHES) && !enclos_nomme(e, chemin)) return 1;
     return e && enclos_juger(e, chemin) == ENCLOS_INVISIBLE;
 }
 
 static int peripherique_de(const char *chemin, uint32_t *numero) {
+    int n = pty_numero_chemin(chemin);         /* /dev/pts/N : seulement s'il existe */
+    if (n >= 0) {
+        if (!pty_existe((uint32_t)n)) return 0;
+        if (numero) *numero = 0x8800 | (uint32_t)n;   /* majeur 136, comme Linux */
+        return PERIPH_PTS;
+    }
     for (uint32_t i = 0; i < sizeof peripheriques / sizeof peripheriques[0]; i++) {
         const char *a = chemin, *b = peripheriques[i].chemin;
         while (*a && *a == *b) { a++; b++; }
@@ -401,6 +417,8 @@ static int32_t fb_ioctl(uint32_t commande, uint32_t arg) {
         return 0;
     }
     case 0x4606: case 0x4611: return 0;        /* FBIOPAN_DISPLAY, FBIOBLANK : rien a faire */
+    case 0x4605:                               /* FBIOPUTCMAP : en couleurs vraies, Linux l'accepte sans rien en faire */
+        return memoire_ok(arg, 24) ? 0 : -EFAULT;
     default:
         journal_manque_nombre("ioctl fb0", commande);
         return -ENOTTY;
@@ -459,6 +477,8 @@ static int32_t peripherique_lire(struct objet *o, uint32_t tampon, uint32_t tail
         return (int32_t)taille;
     }
     if (o->peripherique == PERIPH_FB) return fb_lire_ecrire(o, tampon, taille, 0);
+    if (o->peripherique == PERIPH_TOUCHES)
+        return touches_lire(&o->position, (uint8_t *)tampon, taille, o->drapeaux & O_NONBLOCK);
     if (o->peripherique == PERIPH_SOURIS || o->peripherique == PERIPH_EVDEV)
         return souris_lire(o->peripherique == PERIPH_SOURIS ? SOURIS_MICE : SOURIS_EVDEV, &o->position,
                            (uint8_t *)tampon, taille, o->drapeaux & O_NONBLOCK);
@@ -480,10 +500,30 @@ static int32_t ouvrir(int dossier_fd, uint32_t chemin_u, int drapeaux, uint32_t 
         return -EACCES;                                                       /* comme Linux : 0200, root */
     if (genre == PERIPH_FB && !console_fb()) return -ENODEV;                  /* pas d'ecran graphique */
     if ((genre == PERIPH_SOURIS || genre == PERIPH_EVDEV) && !souris_presente()) return -ENODEV;
+    if (genre == PERIPH_TTY && chemin[8] == 0 && pty_de_session(tache_processus()->sid) >= 0)
+        genre = PERIPH_PTS;                    /* /dev/tty sous xterm : le pseudo-terminal de la session */
+    if (genre == PERIPH_PTMX || genre == PERIPH_PTS) {
+        int err = 0;
+        struct objet *o = genre == PERIPH_PTMX ? pty_ouvrir_maitre(drapeaux & (3 | O_NONBLOCK), &err)
+            : pty_ouvrir_esclave(genre == PERIPH_PTS && chemin[5] == 'p' ? (uint32_t)pty_numero_chemin(chemin)
+                                 : (uint32_t)pty_de_session(tache_processus()->sid), drapeaux & (3 | O_NONBLOCK | 0400), &err);
+        if (!o) return err;
+        int fd = installer(o, 0, drapeaux & O_CLOEXEC);
+        if (fd < 0) objet_lacher(o);
+        return fd;
+    }
+    if (genre == PERIPH_TTY) {                                                /* la console elle-meme */
+        struct objet *o = objet_nouveau(OBJ_CONSOLE, drapeaux & (3 | O_NONBLOCK));
+        if (!o) return -ENOMEM;
+        int fd = installer(o, 0, drapeaux & O_CLOEXEC);
+        if (fd < 0) objet_lacher(o);
+        return fd;
+    }
     if (genre) {
         struct objet *o = objet_nouveau(OBJ_PERIPH, drapeaux & ~(O_CREAT | O_EXCL | O_TRUNC | O_CLOEXEC));
         if (!o) return -ENOMEM;
         o->peripherique = genre;
+        if (genre == PERIPH_TOUCHES) o->position = touches_position_depart();
         if (genre == PERIPH_SOURIS || genre == PERIPH_EVDEV)      /* rien de vieux : a partir de maintenant */
             o->position = souris_position_depart(genre == PERIPH_SOURIS ? SOURIS_MICE : SOURIS_EVDEV);
         copier_chaine(o->chemin, chemin);
@@ -1040,7 +1080,7 @@ static void remplir_stat(uint32_t tampon, int type, const struct fichier_info *f
     uint8_t *s = (uint8_t *)tampon;
     mettre_zero(s, 96);
     int fichier = type == OBJ_FICHIER;
-    uint32_t mode = type == OBJ_CONSOLE ? 0020620 : type == OBJ_TUBE ? 0010600
+    uint32_t mode = type == OBJ_CONSOLE || type == OBJ_PTY ? 0020620 : type == OBJ_TUBE ? 0010600
                   : type == OBJ_PERIPH ? (numero_periph ? 0020666 : 0100444)   /* /proc : fichier ordinaire en lecture */
                   : type == OBJ_PRISE ? 0140777
                   : (f->dossier ? 0040000 : f->lien ? 0120000 : f->prise ? 0140000 : 0100000) | f->permissions;
@@ -1066,7 +1106,8 @@ static int32_t sys_fstat64(int fd, uint32_t tampon) {
     if (!o) return -EBADF;
     if (!memoire_ok(tampon, 96)) return -EFAULT;
     if (o->type == OBJ_FICHIER) fs_actualiser(&o->fichier);
-    remplir_stat(tampon, o->type, &o->fichier, o->type == OBJ_PERIPH ? numero_de_genre(o->peripherique) : 0);
+    remplir_stat(tampon, o->type, &o->fichier, o->type == OBJ_PERIPH ? numero_de_genre(o->peripherique)
+                                              : o->type == OBJ_PTY ? pty_numero_periph(o) : 0);
     return 0;
 }
 
@@ -1077,6 +1118,19 @@ static int32_t sys_symlink(uint32_t cible_u, int dossier_fd, uint32_t chemin_u) 
     e = chaine_utilisateur(cible_u, cible, sizeof cible);
     if (e < 0) return e == -EINVAL ? -ENAMETOOLONG : e;
     return fs_lien_creer(cible, chemin);
+}
+
+/* link, linkat : un deuxieme nom (lien dur). Les fichiers du noyau (/dev, /proc) n'en ont pas. */
+static int32_t sys_link(int dossier_a, uint32_t ancien_u, int dossier_n, uint32_t nouveau_u, int drapeaux) {
+    char ancien[256], nouveau[256];
+    if (drapeaux & ~0x400) return -EINVAL;             /* seul AT_SYMLINK_FOLLOW */
+    int e = chemin_utilisateur(dossier_a, ancien_u, ancien);
+    if (e < 0) return e;
+    e = chemin_utilisateur(dossier_n, nouveau_u, nouveau);
+    if (e < 0) return e;
+    if (peripherique_de(ancien, 0)) return virtuel_cache(ancien) ? -ENOENT : -EPERM;
+    if (peripherique_de(nouveau, 0)) return virtuel_cache(nouveau) ? -ENOENT : -EEXIST;
+    return fs_lier(ancien, nouveau, drapeaux & 0x400);
 }
 
 static int32_t sys_stat64(int dossier_fd, uint32_t chemin_u, uint32_t tampon, int drapeaux) {
@@ -1162,8 +1216,10 @@ static int32_t sys_ioctl(int fd, uint32_t commande, uint32_t arg) {
         return 0;
     }
     if (o->type == OBJ_CONSOLE) return terminal_ioctl(commande, arg);
+    if (o->type == OBJ_PTY) return pty_ioctl(o, commande, arg);
     if (o->type == OBJ_PERIPH && o->peripherique == PERIPH_FB) return fb_ioctl(commande, arg);
     if (o->type == OBJ_PERIPH && o->peripherique == PERIPH_EVDEV) return souris_ioctl(commande, arg);
+    if (o->type == OBJ_PERIPH && o->peripherique == PERIPH_TOUCHES) return touches_ioctl(commande, arg);
     if (commande == 0x541B && o->type == OBJ_PRISE) {  /* FIONREAD */
         if (!memoire_ok(arg, 4)) return -EFAULT;
         *(uint32_t *)arg = prise_octets_en_attente(o->prise);
@@ -1312,7 +1368,9 @@ static int32_t sys_epoll_ctl(int epfd, int op, int fd, uint32_t evenement) {
     struct objet *e = descripteur(epfd), *o = descripteur(fd);
     if (!e || !o) return -EBADF;
     if (e->type != OBJ_VEILLE) return -EINVAL;
-    if (o->type == OBJ_FICHIER || o->type == OBJ_PERIPH) return -EPERM;   /* comme Linux : jamais en attente */
+    if (o->type == OBJ_FICHIER || (o->type == OBJ_PERIPH && o->peripherique != PERIPH_SOURIS
+                                   && o->peripherique != PERIPH_EVDEV && o->peripherique != PERIPH_TOUCHES))
+        return -EPERM;                         /* comme Linux : fichiers, /dev/null, /dev/fb0 n'attendent jamais */
     uint32_t quoi = 0;
     uint64_t donnee = 0;
     if (op != 2) {
@@ -2610,6 +2668,8 @@ uint32_t appel_systeme(struct registres *r) {
     case SYS_STAT64:        res = sys_stat64(AT_FDCWD, b, c, 0); break;
     case SYS_LSTAT64:       res = sys_stat64(AT_FDCWD, b, c, AT_SYMLINK_NOFOLLOW); break;
     case SYS_SYMLINK:       res = sys_symlink(b, AT_FDCWD, c); break;
+    case SYS_LINK:          res = sys_link(AT_FDCWD, b, AT_FDCWD, c, 0); break;
+    case SYS_LINKAT:        res = sys_link((int)b, c, (int)d, s, (int)di); break;
     case SYS_SYMLINKAT:     res = sys_symlink(b, (int)c, d); break;
     case SYS_FSTATAT64:     res = sys_stat64((int)b, c, d, (int)s); break;
     case SYS_ACCESS:        res = sys_access(AT_FDCWD, b, c); break;

@@ -5,6 +5,7 @@
 #pragma once
 #include <stdint.h>
 
+void clavier_materiel(uint8_t code);   /* IRQ : evdev (/dev/input/event1) puis la console */
 void clavier_decoder(uint8_t code);        /* un code de touche (jeu 1) recu du clavier */
 int  clavier_choisir(const char *nom);     /* "ca", "fr" ou "us" ; 0 si connu, -1 sinon */
 const char *clavier_nom(void);             /* disposition en cours */

@@ -69,12 +69,20 @@ jobs:
             ~/wine-lexcore/wine-10.0/AUTHORS
           key: wine-trixie-${{ hashFiles('wine/construire.sh') }}
 
+      # Xorg : les paquets officiels de Debian (snapshot.debian.org, date fixe), chacun
+      # verifie par son empreinte SHA-256 (xorg/paquets.txt) ; gardes en cache
+      - name: Paquets de Xorg en cache
+        uses: actions/cache@v4
+        with:
+          path: externe/xorg-debs
+          key: xorg-debs-${{ hashFiles('xorg/paquets.txt') }}
+
       - name: Construire LexCore (sans avertissement)
         run: |
           make 2>&1 | tee build-make.txt
           if grep -iE 'warning|avertissement' build-make.txt; then echo "ECHEC : avertissement du compilateur"; exit 1; fi
 
-      - name: make test (essais, pilote PIO, e2fsck)
+      - name: make test (essais, pilote PIO, e2fsck, mode texte, serveur X)
         run: make test ATTENTE=240 DUREE=600
 
       - name: Dossier de Wine prepare, en cache

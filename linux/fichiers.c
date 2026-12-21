@@ -68,6 +68,15 @@ int main(void) {
 
     verifier(open("/essais/linux/nouveau.txt", O_CREAT | O_EXCL | O_WRONLY, 0644) == -1 && errno == EEXIST,
              "O_CREAT | O_EXCL sur un fichier existant : EEXIST");
+    /* Les liens durs (link) : Xorg en fait un pour son verrou /tmp/.X0-lock */
+    verifier(link("/essais/linux/nouveau.txt", "/essais/linux/lien.txt") == 0, "link : un deuxieme nom");
+    struct stat sa, sb;
+    verifier(stat("/essais/linux/nouveau.txt", &sa) == 0 && stat("/essais/linux/lien.txt", &sb) == 0
+             && sa.st_ino == sb.st_ino && sa.st_nlink == 2, "  meme inode, 2 liens");
+    verifier(link("/essais/linux/nouveau.txt", "/essais/linux/lien.txt") == -1 && errno == EEXIST, "  link vers un nom pris : EEXIST");
+    verifier(link("/essais/linux", "/essais/dossier-lie") == -1 && errno == EPERM, "  link d'un dossier : EPERM");
+    verifier(unlink("/essais/linux/lien.txt") == 0 && stat("/essais/linux/nouveau.txt", &sa) == 0 && sa.st_nlink == 1,
+             "  unlink d'un nom : l'autre reste, 1 lien");
     verifier(rmdir("/essais/linux") == -1 && errno == ENOTEMPTY, "rmdir d'un dossier non vide : ENOTEMPTY");
     verifier(unlink("/essais/linux/nouveau.txt") == 0 && rmdir("/essais/linux") == 0, "unlink + rmdir");
     verifier(open("/essais/linux/nouveau.txt", O_RDONLY) == -1 && errno == ENOENT, "le fichier supprime est introuvable");

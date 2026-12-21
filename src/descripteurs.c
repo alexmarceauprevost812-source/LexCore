@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - descripteurs de fichiers partages : console, fichiers, tubes */
+#include "touches.h"
+#include "pty.h"
 #include "descripteurs.h"
 #include "processus.h"
 #include "memoire.h"
@@ -29,6 +31,7 @@ uint16_t objet_etat(struct objet *o) {
     case OBJ_PRISE:    return prise_etat_poll(o->prise);
     case OBJ_VEILLE:   return veille_etat(o->veille);
     case OBJ_COMPTEUR: return compteur_etat(o->compteur);
+    case OBJ_PTY:      return pty_etat(o);
     case OBJ_TUBE: {
         struct tube *t = o->tube;
         if ((o->drapeaux & 3) == 0) {
@@ -41,6 +44,7 @@ uint16_t objet_etat(struct objet *o) {
         return pret;
     }
     case OBJ_PERIPH:                           /* la souris : pret si un evenement attend */
+        if (o->peripherique == PERIPH_TOUCHES) return (touches_prete(o->position) ? 0x001 : 0) | 0x004;
         if (o->peripherique == PERIPH_SOURIS || o->peripherique == PERIPH_EVDEV)
             return (souris_prete(o->peripherique == PERIPH_SOURIS ? SOURIS_MICE : SOURIS_EVDEV, o->position) ? 0x001 : 0) | 0x004;
         return 0x001 | 0x004;
@@ -55,8 +59,10 @@ uint32_t objet_evenements(struct objet *o, int sortie) {
     case OBJ_TUBE:     return sortie ? o->tube->departs : o->tube->arrivees;
     case OBJ_PRISE:    return prise_evenements(o->prise, sortie);
     case OBJ_COMPTEUR: return compteur_evenements(o->compteur, sortie);
+    case OBJ_PTY:      return pty_evenements(o, sortie);
     case OBJ_VEILLE:   return sortie ? 0 : veille_evenements(o->veille);
     case OBJ_PERIPH:
+        if (!sortie && o->peripherique == PERIPH_TOUCHES) return touches_evenements();
         if (!sortie && (o->peripherique == PERIPH_SOURIS || o->peripherique == PERIPH_EVDEV))
             return souris_evenements(o->peripherique == PERIPH_SOURIS ? SOURIS_MICE : SOURIS_EVDEV);
         return 0;
@@ -149,6 +155,7 @@ void objet_lacher(struct objet *o) {
     if (o->type == OBJ_PRISE) prise_detruire(o->prise);   /* peut lacher des descripteurs en vol */
     if (o->type == OBJ_VEILLE) veille_detruire(o->veille);
     if (o->type == OBJ_COMPTEUR) kfree(o->compteur);
+    if (o->type == OBJ_PTY) pty_fermer(o);
     if (o->type == OBJ_FICHIER) fs_ouvert_lacher(o->fichier.inode);
     quarantaine_mettre(o);
 }

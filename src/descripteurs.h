@@ -9,11 +9,11 @@
 #define FD_MAX       1024   /* comme la limite habituelle de Linux (ulimit -n) ; Wine en ouvre beaucoup */
 #define TUBE_TAILLE  4096
 
-enum { OBJ_CONSOLE = 1, OBJ_FICHIER, OBJ_TUBE, OBJ_PERIPH, OBJ_PRISE, OBJ_VEILLE, OBJ_COMPTEUR };
+enum { OBJ_CONSOLE = 1, OBJ_FICHIER, OBJ_TUBE, OBJ_PERIPH, OBJ_PRISE, OBJ_VEILLE, OBJ_COMPTEUR, OBJ_PTY };
 
 /* Peripheriques faits par le noyau : /dev/null, /dev/zero, /dev/urandom,
  * et les fichiers de /proc dont le texte est fabrique a la lecture */
-enum { PERIPH_NUL = 1, PERIPH_ZERO, PERIPH_HASARD, PERIPH_MEMINFO, PERIPH_STAT, PERIPH_VIDER_CACHE, PERIPH_FB, PERIPH_SOURIS, PERIPH_EVDEV };
+enum { PERIPH_NUL = 1, PERIPH_ZERO, PERIPH_HASARD, PERIPH_MEMINFO, PERIPH_STAT, PERIPH_VIDER_CACHE, PERIPH_FB, PERIPH_SOURIS, PERIPH_EVDEV, PERIPH_TTY, PERIPH_PTMX, PERIPH_PTS, PERIPH_TOUCHES };
 #define PERIPH_EST_PROC(g) ((g) >= PERIPH_MEMINFO && (g) <= PERIPH_STAT)   /* /proc en lecture seule */
 
 struct tube {
@@ -33,6 +33,8 @@ struct objet {
     struct prise *prise;              /* OBJ_PRISE (prises.c) */
     struct veille *veille;            /* OBJ_VEILLE : epoll (veille.c) */
     struct compteur_ev *compteur;     /* OBJ_COMPTEUR : eventfd (veille.c) */
+    struct pty *pty;                  /* OBJ_PTY : pseudo-terminal (pty.c) */
+    int pty_maitre;                   /* 1 : /dev/ptmx, 0 : /dev/pts/N */
     char chemin[256];                 /* chemin complet (pour openat sur un dossier, fchdir) */
 };
 
