@@ -17,6 +17,7 @@ VOULUS = [
     "xserver-xorg-core", "xserver-xorg-video-fbdev", "xserver-xorg-input-evdev",
     "xkb-data", "x11-xkb-utils", "xterm", "xfonts-base", "xfonts-utils",
     "x11-apps",          # ico, xclock, xeyes : la charge des gros essais d endurance
+    "twm",               # le gestionnaire de fenetres : barres de titre, deplacer, focus au clic
 ]
 # Les outils de l'installation Debian (dpkg, debconf, perl...) : LexCore n'en a pas
 # besoin pour faire tourner X. keyboard-configuration ne sert qu'a debconf.
@@ -24,6 +25,7 @@ IGNORES = {"dpkg", "debconf", "perl-base", "perl", "adduser", "init-system-helpe
            "keyboard-configuration", "debconf-2.0", "libc-bin", "sensible-utils",
            "lsb-base", "sysvinit-utils", "ucf", "xserver-xorg-legacy", "systemd", "udev",
            "install-info", "x11-common", "man-db",   # man-db : les pages de manuel (x11-apps le demande)
+           "menu",   # menu : les menus automatiques de Debian (twm le demande ; LexOS a sa twmrc)
            "libc6"}   # glibc : celle de libc6-i386 (2.41, comme Debian i386) est deja dans /lib32
 CLE = "/usr/share/keyrings/debian-archive-keyring.gpg"
 

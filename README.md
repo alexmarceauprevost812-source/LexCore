@@ -39,7 +39,46 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.44 (les gros essais d'endurance)
+## État actuel : v0.45 (le gestionnaire de fenêtres : twm)
+
+**Les fenêtres de LexOS ont maintenant une barre de titre.** C'est twm, le gestionnaire de fenêtres classique de X, tel que Debian le livre. On tire une fenêtre par sa barre de titre pour la déplacer. Un clic sur la barre de titre la fait passer devant et lui donne le clavier, qu'elle garde même quand la souris s'en va.
+
+![twm sur LexCore : le Bloc-notes, ico, xclock, xeyes et deux xterm, chacun avec sa barre de titre](docs/v0.45-twm.png)
+
+- **twm de Debian** (`twm` 1.0.10, 123 Ko), vérifié comme Xorg (SHA-256). La liste passe à 109 paquets. Le paquet `menu` de Debian, qui fabrique des menus automatiques, est ignoré : LexOS a sa propre configuration.
+- **La configuration de LexOS** (`xorg/twmrc`, copiée dans `/etc/X11/twm/system.twmrc`) :
+  - des barres de titre bleues. Celle de la fenêtre qui a le clavier est marquée d'un tramé ;
+  - **clic sur la barre de titre** : la fenêtre passe devant, prend le clavier et le garde, puis suit la souris si on tire. `f.focus` de twm bascule (un deuxième clic rendrait le clavier à la souris) : ma fonction fait donc `f.unfocus` d'abord, pour qu'un clic donne toujours le clavier ;
+  - clic droit sur la barre de titre : la fenêtre passe derrière ;
+  - **clic sur le fond d'écran** : un petit menu LexOS (Terminal, Horloge, Rafraîchir) ;
+  - `RandomPlacement` : une fenêtre sans position est placée seule. Sans ça, twm attend qu'on la place à la souris, et le Bloc-notes ne s'ouvrirait jamais tout seul.
+- **La souris sans accélération** (`xorg.conf`) : le pointeur suit la souris pas à pas. Dans QEMU, la souris suit la main, et les essais visent une barre de titre au pixel près.
+- **Les autres essais graphiques tournent sous twm** : le Bloc-notes de `test-wine` (qui doit avoir sa barre de titre, « Untitled - Notepad ») et les gros essais d'endurance.
+
+**Essais :**
+- **`make test-x`** (dans `make test`) démarre Xorg, twm et deux xterm, l'un dans `/tmp/a`, l'autre dans `/tmp/b`. Ensuite :
+  - photo : le fond tramé, les deux fenêtres avec leur barre de titre, et le pointeur au centre ;
+  - la souris de QEMU va sur la barre de titre de A et la tire de 60 × 40 pixels : sur la photo, A a suivi, et le fond est revenu là où elle était ;
+  - le pointeur posé sur **B**, le clavier tape `touch quebec` : le texte est dessiné dans A, et c'est le shell de **A** qui crée `/tmp/a/quebec` ;
+  - clic sur le titre de B, pointeur posé sur **A**, `touch beta` : c'est le shell de **B** qui crée `/tmp/b/beta` ;
+  - le journal de Xorg ne doit avoir aucune erreur de fbdev ou d'evdev.
+- **`make test-wine`** : le Bloc-notes s'ouvre sous twm, avec sa barre de titre.
+
+**Contre-épreuves :**
+- sans `f.focus` dans la configuration, twm donne le clavier à la fenêtre sous le pointeur : `quebec` tombe dans B et `beta` dans A, le texte n'est pas dessiné dans A, et `make test-x` tombe sur ces deux points ;
+- quand la fenêtre ne bouge pas (la photo d'avant à la place de celle d'après), la vérification du déplacement tombe.
+
+**Erreurs trouvées en chemin :**
+- mon premier essai envoyait le pointeur au coin d'un seul grand saut (`mouse_move -2000 -2000`). QEMU découpe ce saut en paquets PS/2 dans une petite file, et il ne vide le reste qu'au mouvement suivant. Le déplacement suivant s'est donc perdu dans ce reste. Le pointeur est resté au coin, et mon clic est tombé sur le fond d'écran : le menu LexOS s'est ouvert, puis le relâchement sur « Terminal » a lancé un troisième xterm. L'essai bouge maintenant la souris par pas de 100 au plus ;
+- mon script tapait `sendkey touch` (un mot entier) au lieu d'une touche par lettre : seules les Entrée arrivaient. Le focus était pourtant déjà juste : chaque Entrée est allée à la bonne fenêtre.
+- sous twm, le gros essai d'endurance est tombé à chaque tour : « ico tourne » ne voyait plus rien changer. ico ne dit à twm que la **taille** demandée par `-geometry`, pas sa **position** : twm le plaçait au hasard (`RandomPlacement`), en haut à gauche, derrière le Bloc-notes. xclock, xeyes et xterm, eux, la disent. L'essai lance maintenant ico avant twm : twm prend les fenêtres déjà affichées là où elles sont.
+
+**Limites honnêtes :**
+- **le focus au clic ne marche que sur la barre de titre.** twm 1.0.10 ne sait pas donner le clavier sur un clic dans le contenu sans voler ce clic à l'application (on ne pourrait plus cliquer dans les menus du Bloc-notes). Un clic dans le contenu va à l'application, sans changer le focus. C'est le choix d'Alex ;
+- c'est le look de twm (1988) : pas de thème, pas de barre des tâches, et les boutons de la barre de titre (réduire, redimensionner) sont ceux de twm ;
+- la fermeture d'une fenêtre n'a pas de bouton : on la ferme depuis l'application.
+
+## v0.44 (les gros essais d'endurance)
 
 **LexCore tient sous une charge graphique, avec des allers-retours par le Portail.** C'est l'idée d'Alex. Six programmes sont à l'écran en même temps : Xorg, ico, xclock, xeyes, deux xterm qui travaillent sans arrêt, et le Bloc-notes de Wine. Pendant ce temps, l'essai lance des `.exe` par le Portail, tour après tour. À chaque retour, il photographie l'écran et vérifie qu'il n'est ni noir ni figé.
 
@@ -981,7 +1020,7 @@ Depuis Windows (PowerShell) :
    - étape 2 : un côté Linux assez fort pour Wine — a. bibliothèques dynamiques ✅ ; b. threads (`clone`, `futex`, TLS) ✅ ; c. mémoire partagée ✅, journal `trace` ✅, sockets Unix avec `SCM_RIGHTS` ✅, `poll`/`select`/`epoll`/`eventfd` ✅, minuteries et `MAP_FIXED` bas ✅ ; d. ce que Wine demande : verrous, permissions, `/proc/self/exe` ✅, `wine --version` et `wineserver` ✅ ;
    - étape 3 ✅ Wine en mode console, branché au Portail : `wineboot -i` ✅, `bonjour.exe` et `cmd /c echo` par Wine ✅, le Portail confie les `.exe` à Wine ✅ (le chargeur maison reste en secours) ;
    - étape 3b, blindage (en cours : Portail strict ✅, audit des pointeurs ✅, copie qui rend `EFAULT` ✅, orphelins libérés au démarrage ✅, limites par processus ✅, vrais utilisateurs et Wine sous l'utilisateur `wine` ✅, l'enclos ✅, l'essai chaos ✅) : que les deux mondes ne puissent pas se nuire. Limites par processus (mémoire, processeur, fichiers ouverts) que LexCore fait respecter ; permissions de fichiers appliquées et un utilisateur à part pour Wine ; un Portail qui refuse proprement tout fichier douteux (ELF ou `.exe` tronqué, invalide, piégé), avec un essai pour chaque cas; au démarrage, libérer les fichiers « orphelins » (effacés mais encore ouverts quand la machine a été coupée), comme Linux ;
-   - étape 4 ✅ graphisme : l'écran graphique et `/dev/fb0` ✅, la souris ✅, le serveur X ✅, le Bloc-notes de Wine sous X ✅ ;
+   - étape 4 ✅ graphisme : l'écran graphique et `/dev/fb0` ✅, la souris ✅, le serveur X ✅, le Bloc-notes de Wine sous X ✅, le gestionnaire de fenêtres (twm) ✅ ;
    - les **gros essais d'endurance** ✅ (idée d'Alex) : plein d'applications animées et le Bloc-notes de Wine ouverts, des allers-retours par le Portail sous cette charge, et une photo de l'écran à chaque retour (ni noir, ni figé) ; le film viendra plus tard. À refaire sur un vrai PC (étape 4b) : un écran noir vient souvent du pilote graphique de la vraie carte, que QEMU ne simule pas ;
    - étape 4b, vrai PC : démarrer LexCore depuis une **clé USB**, sans toucher au disque de l'ordinateur. Il faut le démarrage UEFI (GRUB), un pilote de disque moderne (AHCI, puis NVMe) et le clavier USB. Une partition sur le disque, seulement quand tout marche sur la clé ;
    - étape 5 : vers les jeux (64 bits, souris, son, réseau, Vulkan, DXVK), à discuter avant de commencer.

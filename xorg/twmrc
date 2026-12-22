@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# LexOS - configuration du gestionnaire de fenetres twm (/etc/X11/twm/system.twmrc).
+# Le clavier va a la fenetre dont on a clique la barre de titre, et il y reste quand
+# la souris s'en va (twm ne sait pas donner le clavier sur un clic dans le contenu
+# sans voler ce clic a l'application). Tirer la barre de titre deplace la fenetre.
+
+NoGrabServer                # ne bloque pas les autres programmes pendant un deplacement
+DecorateTransients          # les boites de dialogue ont aussi leur barre de titre
+RandomPlacement             # une fenetre sans position est placee seule (sinon twm attend la souris)
+UsePPosition "on"           # la position demandee par le programme est respectee (Wine)
+DontMoveOff                 # une fenetre ne sort pas de l'ecran
+BorderWidth 2
+TitleFont       "-misc-fixed-bold-r-normal--13-*-*-*-*-*-iso10646-1"
+MenuFont        "fixed"
+ResizeFont      "fixed"
+IconFont        "fixed"
+IconManagerFont "fixed"
+
+Color
+{
+    BorderColor          "#1f4e79"
+    BorderTileBackground "#1f4e79"
+    BorderTileForeground "#1f4e79"
+    DefaultBackground    "#dfe6ee"
+    DefaultForeground    "black"
+    TitleBackground      "#1f4e79"
+    TitleForeground      "white"
+    MenuTitleBackground  "#1f4e79"
+    MenuTitleForeground  "white"
+    MenuBackground       "#dfe6ee"
+    MenuForeground       "black"
+    IconBackground       "#1f4e79"
+    IconForeground       "white"
+    IconBorderColor      "#1f4e79"
+}
+
+# Clic sur la barre de titre : la fenetre passe devant et prend le clavier, puis la
+# suit si on tire. f.focus bascule (un 2e clic rendrait le clavier a la souris) :
+# f.unfocus d'abord, pour qu'un clic donne toujours le clavier.
+Function "devant-et-clavier"
+{
+    f.unfocus
+    f.focus
+    f.raise
+    f.move
+}
+
+Button1 = : title : f.function "devant-et-clavier"
+Button3 = : title : f.lower
+Button1 = : root  : f.menu "LexOS"
+Button1 = : icon  : f.iconify
+
+Menu "LexOS"
+{
+    "LexOS"         f.title
+    "Terminal"      f.exec "exec xterm &"
+    "Horloge"       f.exec "exec xclock &"
+    ""              f.nop
+    "Rafraichir"    f.refresh
+}

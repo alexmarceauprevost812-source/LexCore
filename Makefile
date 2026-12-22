@@ -137,12 +137,12 @@ build/windows/%.exe: windows/%.c $(if $(findstring externe/,$(MINGW_CC)),$(MINGW
 	@mkdir -p build/windows
 	$(MINGW_CC) -O2 -Wall -Wextra -nostdlib -ffreestanding -e _debut -s $< -o $@ -lkernel32
 
-$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) $(XORG_FAIT) xorg/xorg.conf Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
+$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) $(XORG_FAIT) xorg/xorg.conf xorg/twmrc Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
 	@mkdir -p build
 	rm -rf $(RACINE) && mkdir -p $(dir $(RACINE)) && cp -r racine $(RACINE)
 	mkdir -p $(RACINE)/bin && cp $(PROGS) $(LINUX) $(RACINE)/bin/
 	cp $(BUSYBOX) $(RACINE)/bin/busybox
-	cp -a $(XORG_RACINE)/etc $(XORG_RACINE)/usr $(XORG_RACINE)/var $(RACINE)/ && rm -f $(RACINE)/.fait && cp xorg/xorg.conf $(RACINE)/etc/X11/xorg.conf
+	cp -a $(XORG_RACINE)/etc $(XORG_RACINE)/usr $(XORG_RACINE)/var $(RACINE)/ && rm -f $(RACINE)/.fait && cp xorg/xorg.conf $(RACINE)/etc/X11/xorg.conf && mkdir -p $(RACINE)/etc/X11/twm && cp xorg/twmrc $(RACINE)/etc/X11/twm/system.twmrc
 	cp $(WINDOWS) $(RACINE)/bin/
 	mkdir -p $(RACINE)/lib $(RACINE)/lib32
 	for l in $(LIBS_I386); do cp -L $$($(CC) -m32 -print-file-name=$$l) $(RACINE)/lib32/$$l; done

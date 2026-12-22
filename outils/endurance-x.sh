@@ -5,9 +5,9 @@
 # Usage : outils/endurance-x.sh <iso> <racine du disque> <dossier de Wine prepare> <minutes> <journal>
 #  1. Un disque neuf, fait comme pour test-wine (la racine du jour plus le dossier de
 #     Wine prepare). LexCore demarre par GRUB (ecran graphique).
-#  2. La charge : Xorg, puis ico (un polyedre qui tourne sans arret), xclock (une
-#     aiguille par seconde), xeyes, deux xterm qui travaillent sans arret, et le
-#     Bloc-notes de Wine.
+#  2. La charge : Xorg et le gestionnaire de fenetres twm, puis ico (un polyedre qui
+#     tourne sans arret), xclock (une aiguille par seconde), xeyes, deux xterm qui
+#     travaillent sans arret, et le Bloc-notes de Wine.
 #  3. Pendant <minutes> minutes, tour apres tour : bonjour.exe par le Portail (et
 #     cmd.exe un tour sur cinq), puis MemFree (/proc/meminfo) et une photo de l'ecran.
 #     A chaque retour, outils/photo-endurance-x.py verifie que l'ecran n'est pas noir,
@@ -66,18 +66,23 @@ taper "export PATH=/bin:/usr/bin"
 taper "/usr/lib/xorg/Xorg :0 -retro -logfile /tmp/xorg.log > /tmp/xorg.err 2>&1 & XORG=\$!"
 sleep 60
 taper "export DISPLAY=:0 WINEDEBUG=-all"
-taper "/opt/wine/lib/wine/i386-windows/notepad.exe > /tmp/notepad.err 2>&1 & PIDS=\"\$PIDS \$!\""
+# ico ne demande pas sa position a twm (seulement sa taille) : lance avant twm, il
+# garde sa place (twm prend les fenetres deja la ou elles sont)
 taper "ico -geometry 270x250+745+10 > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
+sleep 5
+taper "twm > /tmp/twm.err 2>&1 & PIDS=\"\$PIDS \$!\""
+sleep 15
+taper "/opt/wine/lib/wine/i386-windows/notepad.exe > /tmp/notepad.err 2>&1 & PIDS=\"\$PIDS \$!\""
 taper "xclock -update 1 -geometry 130x130+745+290 > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
 taper "xeyes -geometry 120x100+890+290 > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
-taper "xterm -geometry 80x12+10+575 -e sh -c 'while :; do ls -R /usr/share/X11; done' > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
-taper "xterm -geometry 40x12+745+575 -e sh -c 'while :; do cat /proc/meminfo; sleep 1; done' > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
+taper "xterm -geometry 80x12+10+560 -e sh -c 'while :; do ls -R /usr/share/X11; done' > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
+taper "xterm -geometry 40x12+745+560 -e sh -c 'while :; do cat /proc/meminfo; sleep 1; done' > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
 t=0                                     # le Bloc-notes vient apres le demarrage de Wine sous TCG
 until photo "$PHOTOS/depart.ppm"; python3 "$OUTILS/photo-blocnotes.py" fenetre "$PHOTOS/depart.ppm"; do
     sleep 15; t=$((t + 15))
     if [ $t -ge 1200 ]; then echo "  [ECHEC] la fenetre du Bloc-notes n'est pas venue"; finir; exit 1; fi
 done
-echo "  [ok] la charge est en place : Xorg, ico, xclock, xeyes, deux xterm et le Bloc-notes"
+echo "  [ok] la charge est en place : Xorg, twm, ico, xclock, xeyes, deux xterm et le Bloc-notes"
 cp "$PHOTOS/depart.ppm" "$PHOTOS/avant.ppm"
 
 fin=$(( $(date +%s) + MINUTES * 60 ))
