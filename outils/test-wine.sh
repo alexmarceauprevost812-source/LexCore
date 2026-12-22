@@ -9,6 +9,10 @@
 #     programmes) plus ce dossier. bonjour.exe tape directement (le Portail le
 #     confie a Wine), puis "wine cmd /c echo". On verifie les reponses, l'absence
 #     de plantage, puis le disque avec e2fsck.
+#  3. Le Bloc-notes sous X : sur ce disque (en -snapshot), Xorg demarre, puis
+#     notepad.exe par le Portail et Wine (winex11). On attend sa fenetre (photos de
+#     l'ecran par le moniteur de QEMU), le clavier de QEMU y tape "bonjour quebec",
+#     et une photo montre le texte dessine (outils/photo-blocnotes.py).
 # Les commandes sont envoyees au port serie quand LexCore a fini la precedente
 # (on attend une marque dans ce qu'il affiche), pas apres un delai fixe.
 set -u
@@ -22,9 +26,11 @@ JOURNAL=$(dirname "$RACINE")/test-wine.txt          # ce que LexCore a affiche, 
 trap 'kill $QEMU_PID 2>/dev/null; [ -n "${SORTIE:-}" ] && cp "$SORTIE" "$JOURNAL"; rm -rf "$TRAVAIL"' EXIT
 QEMU_PID=0
 
-demarrer() {   # $1 = disque, $2 = fichier de sortie
+DEMARRAGE="-m 256 -kernel $NOYAU"       # la partie 3 demarre par GRUB (ecran graphique)
+demarrer() {   # $1 = disque (et ses options), $2 = fichier de sortie
     mkfifo "$TRAVAIL/clavier"
-    qemu-system-i386 -m 256 -kernel "$NOYAU" -drive file="$1",format=raw,if=none,id=disque \
+    # shellcheck disable=SC2086
+    qemu-system-i386 $DEMARRAGE -drive file="$1",format=raw,if=none,id=disque \
         -device ahci,id=ahci -device ide-hd,drive=disque,bus=ahci.0 \
         -display none -serial stdio < "$TRAVAIL/clavier" > "$2" 2>&1 &
     QEMU_PID=$!
@@ -138,6 +144,43 @@ if e2fsck -fn "$TRAVAIL/essai.img" > "$TRAVAIL/fsck.txt" 2>&1; then
     echo "  [ok] e2fsck : le disque est propre apres Wine"
 else
     echo "  [ECHEC] e2fsck :"; tail -5 "$TRAVAIL/fsck.txt"; echecs=$((echecs + 1))
+fi
+
+# ---- 3. Le Bloc-notes de Wine sous X ----
+echo "==> Le Bloc-notes de Wine sous X (quelques minutes, photos dans build/)"
+MONITEUR=${MONITEUR_WINE:-45460}
+DEMARRAGE="-m 512 -cdrom $(dirname "$NOYAU")/lexcore.iso -boot d -monitor tcp:127.0.0.1:$MONITEUR,server,nowait"
+AVANT=$PWD/build/blocnotes-avant.ppm
+APRES=$PWD/build/blocnotes-apres.ppm
+moniteur() { printf '%s\n' "$1" | nc -q 1 127.0.0.1 "$MONITEUR" > /dev/null; }
+photo() { rm -f "$1"; printf 'screendump %s\n' "$1" | nc -q 2 127.0.0.1 "$MONITEUR" > /dev/null; sleep 1; }
+rm -f "$AVANT" "$APRES"
+demarrer "$TRAVAIL/essai.img,snapshot=on" "$TRAVAIL/x.txt"
+if attendre 'LexCore est pret' 300; then
+    taper "sh -i"
+    taper "export PATH=/bin:/usr/bin"
+    taper "/usr/lib/xorg/Xorg :0 -retro -logfile /tmp/xorg.log > /tmp/xorg.err 2>&1 &"
+    sleep 60
+    taper "export DISPLAY=:0 WINEDEBUG=-all"
+    taper "/opt/wine/lib/wine/i386-windows/notepad.exe > /tmp/notepad.err 2>&1 &"
+    t=0                                     # la fenetre vient apres le demarrage de Wine sous TCG
+    until photo "$AVANT"; python3 "$(dirname "$0")/photo-blocnotes.py" fenetre "$AVANT"; do
+        sleep 15; t=$((t + 15)); [ $t -ge 1200 ] && break
+    done
+    sleep 10; photo "$AVANT"                # le curseur de texte est pose
+    for t in b o n j o u r spc q u e b e c; do moniteur "sendkey $t"; sleep 0.5; done
+    sleep 20; photo "$APRES"
+fi
+arreter
+cp "$TRAVAIL/x.txt" "$(dirname "$RACINE")/test-blocnotes.txt"
+SORTIE=$TRAVAIL/essai.txt                   # le journal garde (test-wine.txt) reste celui des .exe
+python3 "$(dirname "$0")/photo-blocnotes.py" "$AVANT" "$APRES" || echecs=$((echecs + 1))
+if tr -d '\r' < "$TRAVAIL/x.txt" | sed -n '/sh -i/,$p' | grep -aqE 'Programme arrete|PANIQUE'; then
+    echo "  [ECHEC] un programme ou le noyau a plante sous X :"
+    tr -d '\r' < "$TRAVAIL/x.txt" | sed -n '/sh -i/,$p' | grep -aE -A1 'Programme arrete|PANIQUE' | head -8
+    echecs=$((echecs + 1))
+else
+    echo "  [ok] aucun plantage sous X (ni Xorg, ni Wine, ni le noyau)"
 fi
 
 if [ $echecs -eq 0 ]; then echo "==> test-wine : tout est juste"; else echo "==> test-wine : $echecs echec(s)"; fi

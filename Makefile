@@ -57,7 +57,7 @@ build/linux/%: linux/%.c
 	strip $@
 
 # Programmes Linux dynamiques (sans -static) : la glibc partagee de Debian
-# (paquet libc6-i386, deja necessaire a gcc -m32) est copiee sur le disque,
+# (libc6-i386 ou libc6:i386, celle que prend gcc -m32) est copiee sur le disque,
 # avec l'interpreteur ld-linux.so.2 qui la charge au demarrage.
 build/linux/dynamique: linux/dynamique.c
 	@mkdir -p build/linux
@@ -147,6 +147,9 @@ $(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) 
 	mkdir -p $(RACINE)/lib $(RACINE)/lib32
 	for l in $(LIBS_I386); do cp -L $$($(CC) -m32 -print-file-name=$$l) $(RACINE)/lib32/$$l; done
 	cp $(RACINE)/lib32/ld-linux.so.2 $(RACINE)/lib/ld-linux.so.2
+	# le chargeur de libc6-i386 cherche dans /lib32, celui de libc6:i386 dans /lib/i386-linux-gnu :
+	# gcc -m32 prend l'un ou l'autre selon les paquets de l'hote ; les deux trouvent la meme glibc
+	rm -rf $(RACINE)/lib/i386-linux-gnu && ln -s ../lib32 $(RACINE)/lib/i386-linux-gnu
 	for outil in $$($(BUSYBOX) --list); do \
 	  [ -e $(RACINE)/bin/$$outil ] || ln $(RACINE)/bin/busybox $(RACINE)/bin/$$outil; done
 	mkdir -p $(RACINE)/essais && seq 1 10000 > $(RACINE)/essais/grand.txt

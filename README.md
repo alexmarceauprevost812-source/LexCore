@@ -39,7 +39,46 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.42 (le serveur X : Xorg, xterm, la souris et le clavier)
+## État actuel : v0.43 (le Bloc-notes de Wine sous X)
+
+**Le Bloc-notes de Windows s'ouvre sous X, sur LexCore.** C'est `notepad.exe`, le Bloc-notes de Wine, lancé par le Portail. Wine dessine sa fenêtre par son pilote X11 (`winex11`), Xorg l'affiche sur `/dev/fb0`, et ce qu'on tape au clavier s'y écrit. Wine tourne toujours sous l'utilisateur `wine`, dans son enclos.
+
+![Le Bloc-notes de Wine sous X, sur LexCore](docs/v0.43-bloc-notes.png)
+
+- **Un seul Wine, avec X** (`wine/construire.sh`) : Wine 10.0 est recompilé avec X11 et FreeType. Le reste ne change pas : pas de son, pas d'OpenGL, ni Vulkan.
+  - FreeType est le seul moteur de polices de Wine 10, même pour ses propres polices bitmap (`.fon`). Sans lui, Wine ne mesure pas le texte, et la barre d'état du bureau sortait haute de 6 750 345 pixels ;
+  - le script recommence la configuration quand ses options changent, et il s'arrête si X11 ou FreeType manquent (`config.h`) ;
+  - il faut maintenant `libx11-dev:i386`, `libxext-dev:i386` et `libfreetype-dev:i386` sur la machine qui construit. Les bibliothèques elles-mêmes (`libX11`, `libXext`, `libfreetype`) étaient déjà sur le disque, avec Xorg.
+- **Le pilote graphique de Wine** (`/etc/wine/user.reg`) : `"Graphics"="x11,null"`. Avec un `DISPLAY`, Wine prend X. Sans X, il prend le pilote vide, et `bonjour.exe` et `cmd.exe` marchent comme avant.
+- **L'enclos s'ouvre juste assez** (`src/enclos.c`) : Wine peut lire `/usr/lib32`, `/usr/lib/i386-linux-gnu` et `/usr/share/X11`, pour charger `libX11` et lire la description du clavier. Tout le reste de `/usr` lui reste invisible, et il ne peut écrire nulle part hors de son dossier.
+- **La glibc du disque ne dépend plus de l'hôte** : `gcc -m32` prend le chargeur de `libc6-i386` (qui cherche dans `/lib32`) ou celui de `libc6:i386` (qui cherche dans `/lib/i386-linux-gnu`), selon les paquets installés. Le lien `/lib/i386-linux-gnu → /lib32` leur fait trouver la même glibc.
+
+**Essais :**
+- **`make test-wine`** a une troisième partie. Sur le disque avec le dossier de Wine, en `-snapshot` :
+  - Xorg démarre, puis `notepad.exe` par le Portail ;
+  - l'essai photographie l'écran jusqu'à voir la fenêtre (au plus 20 minutes) : la barre de menus grise, et dessous une zone de texte blanche et vide, d'au moins 570 × 300 pixels (`outils/photo-blocnotes.py`) ;
+  - le clavier de QEMU tape `bonjour quebec` : sur la photo suivante, le texte est dessiné dans le Bloc-notes ;
+  - aucun programme ni le noyau ne doit planter.
+- Les deux premières parties (`bonjour.exe`, `cmd.exe`, l'enclos) roulent toujours sans X : elles vérifient que Wine marche encore sans `DISPLAY`.
+
+**Contre-épreuves :**
+- quand l'enclos ne laisse plus lire `/usr/lib32` ni `/usr/lib/i386-linux-gnu`, Wine ne trouve plus `libX11` et prend le pilote vide : la fenêtre du Bloc-notes ne vient pas, et `make test-wine` tombe ;
+- sans frappe au clavier (deux fois la même photo), la vérification du texte tombe (20 → 20 pixels sombres) ;
+- sur la photo de xterm (`make test-x`), la vérification de la fenêtre du Bloc-notes tombe : elle ne prend pas n'importe quelle fenêtre blanche ;
+- sans le lien `/lib/i386-linux-gnu`, `wine` ne trouve plus `libc.so.6` et `wineboot` ne démarre pas. C'est la panne vue en chemin (voir plus bas).
+
+**Erreurs trouvées en chemin :**
+- en installant les en-têtes 32 bits, apt a changé le chargeur que prend `gcc -m32`. Le nouveau cherchait la glibc dans `/lib/i386-linux-gnu`, absent du disque, et `wineboot` ne démarrait plus : `test-wine` est tombé tout de suite. Le lien vers `/lib32` règle les deux cas ;
+- j'avais choisi « les polices bitmap de Wine, sans FreeType ». En suivant la hauteur folle de la barre d'état dans le code de Wine (`systray.c`, puis `GetSystemMetrics`, puis `font.c`), j'ai trouvé que Wine 10 n'a aucun moteur de polices sans FreeType. J'ai demandé à Alex avant de l'ajouter.
+
+**Limites honnêtes :**
+- pas de gestionnaire de fenêtres : le Bloc-notes n'a pas de barre de titre, on ne peut pas déplacer sa fenêtre, et le clavier va à la fenêtre sous le pointeur ;
+- les polices sont celles de Wine (bitmap et ses polices de remplacement) : pas de fontconfig, donc Wine ne voit pas les polices de X ;
+- le Bloc-notes met plusieurs minutes à s'ouvrir sous QEMU (TCG, sans KVM), parce que Wine démarre ses services ;
+- Wine prévient qu'il ne trouve ni son nom d'hôte (pas de réseau) ni le service RPC (`RpcSs`) : le Bloc-notes s'en passe ;
+- enregistrer un fichier n'a pas encore d'essai.
+
+## v0.42 (le serveur X : Xorg, xterm, la souris et le clavier)
 
 **LexCore fait tourner le vrai serveur X.** C'est Xorg 21.1 de Debian 13 (trixie, i386), sans une ligne changée. Il dessine sur `/dev/fb0`, lit la souris sur `/dev/input/event0` et le clavier sur `/dev/input/event1`. Dans sa fenêtre, **xterm** ouvre un shell BusyBox sur un pseudo-terminal. Le pointeur suit la souris, et ce qu'on tape au clavier s'écrit dans xterm.
 
@@ -862,7 +901,7 @@ Le contenu du dossier `racine/` est copié sur le disque virtuel `build/disque.i
 make        # construit build/lexcore.bin
 make run    # ouvre LexCore dans QEMU
 make test   # démarre sans écran, tape des commandes, puis vérifie le disque avec e2fsck (et test-pio, test-panne)
-make test-wine  # plus lent : bonjour.exe et cmd.exe par Wine (à rouler avant chaque version)
+make test-wine  # plus lent : bonjour.exe et cmd.exe par Wine, puis le Bloc-notes sous X (à rouler avant chaque version)
 make test-endurance MINUTES=20  # LexCore tourne 20 minutes, tour après tour ; la mémoire ne doit pas bouger
 make test-endurance-wine MINUTES=20  # pareil, avec bonjour.exe et cmd.exe par Wine un tour sur cinq
 ```
@@ -876,7 +915,7 @@ make test-endurance-wine MINUTES=20  # pareil, avec bonjour.exe et cmd.exe par W
 - Tout roule dans **Debian 13** (trixie), la même que sous WSL.
 - **Étapes :** construction sans avertissement, `make test` (avec le pilote PIO et e2fsck), puis `make test-wine`.
 - **Wine** est compilé par GitHub depuis ses sources officielles, signature GPG et SHA-256 vérifiées (`wine/construire.sh`). Aucun fichier de Microsoft, aucun Wine tout fait. Wine et son dossier préparé (`wineboot`) sont gardés en cache : seule la première fois est longue (environ une heure), ensuite le cache sert tant que `wine/construire.sh` ne change pas.
-- **Les journaux** (`test.txt`, `test-pio.txt`, `test-wine.txt`) sont joints à chaque exécution, pour comprendre un échec.
+- **Les journaux** (`test.txt`, `test-pio.txt`, `test-wine.txt`, `test-blocnotes.txt`) et les photos du Bloc-notes sont joints à chaque exécution, pour comprendre un échec.
 - **Chaque nuit**, un deuxième fichier ([`.github/workflows/endurance.yml`](.github/workflows/endurance.yml)) fait tourner, sur deux machines en même temps, `make test-endurance` et `make test-endurance-wine` pendant 30 minutes.
 - **Limite honnête :** les machines de GitHub sont plus lentes et partagées. Les essais ont des délais plus longs là-bas, mais un essai qui dépend du temps peut un jour échouer par hasard : on relance, et si ça revient, c'est un vrai problème à chercher.
 
@@ -901,7 +940,7 @@ Depuis Windows (PowerShell) :
    - étape 2 : un côté Linux assez fort pour Wine — a. bibliothèques dynamiques ✅ ; b. threads (`clone`, `futex`, TLS) ✅ ; c. mémoire partagée ✅, journal `trace` ✅, sockets Unix avec `SCM_RIGHTS` ✅, `poll`/`select`/`epoll`/`eventfd` ✅, minuteries et `MAP_FIXED` bas ✅ ; d. ce que Wine demande : verrous, permissions, `/proc/self/exe` ✅, `wine --version` et `wineserver` ✅ ;
    - étape 3 ✅ Wine en mode console, branché au Portail : `wineboot -i` ✅, `bonjour.exe` et `cmd /c echo` par Wine ✅, le Portail confie les `.exe` à Wine ✅ (le chargeur maison reste en secours) ;
    - étape 3b, blindage (en cours : Portail strict ✅, audit des pointeurs ✅, copie qui rend `EFAULT` ✅, orphelins libérés au démarrage ✅, limites par processus ✅, vrais utilisateurs et Wine sous l'utilisateur `wine` ✅, l'enclos ✅, l'essai chaos ✅) : que les deux mondes ne puissent pas se nuire. Limites par processus (mémoire, processeur, fichiers ouverts) que LexCore fait respecter ; permissions de fichiers appliquées et un utilisateur à part pour Wine ; un Portail qui refuse proprement tout fichier douteux (ELF ou `.exe` tronqué, invalide, piégé), avec un essai pour chaque cas; au démarrage, libérer les fichiers « orphelins » (effacés mais encore ouverts quand la machine a été coupée), comme Linux ;
-   - étape 4 : graphisme (framebuffer, serveur d'affichage), le Bloc-notes de Wine ;
+   - étape 4 ✅ graphisme : l'écran graphique et `/dev/fb0` ✅, la souris ✅, le serveur X ✅, le Bloc-notes de Wine sous X ✅ ;
    - les **gros essais d'endurance** (idée d'Alex), une fois le graphisme là : fond d'écran animé, interface lourde, plein d'applications et un film ouverts, puis des allers-retours par le Portail sous cette charge ; QEMU prend une photo de l'écran à chaque retour et l'essai vérifie qu'il n'est **pas noir**. À refaire sur un vrai PC (étape 4b) : un écran noir vient souvent du pilote graphique de la vraie carte, que QEMU ne simule pas ;
    - étape 4b, vrai PC : démarrer LexCore depuis une **clé USB**, sans toucher au disque de l'ordinateur. Il faut le démarrage UEFI (GRUB), un pilote de disque moderne (AHCI, puis NVMe) et le clavier USB. Une partition sur le disque, seulement quand tout marche sur la clé ;
    - étape 5 : vers les jeux (64 bits, souris, son, réseau, Vulkan, DXVK), à discuter avant de commencer.

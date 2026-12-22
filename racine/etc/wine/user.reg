@@ -5,4 +5,4 @@ WINE REGISTRY Version 2
 
 [Software\\Wine\\Drivers] 1797600000
 #time=1db6f0000000000
-"Graphics"="null"
+"Graphics"="x11,null"

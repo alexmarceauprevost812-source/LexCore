@@ -34,11 +34,13 @@ jobs:
     steps:
       - name: Outils de Debian
         run: |
+          dpkg --add-architecture i386     # les en-tetes 32 bits de X11 et FreeType, pour Wine
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends \
             build-essential gcc-multilib make git ca-certificates curl xz-utils file gpg gpg-agent \
             qemu-system-x86 e2fsprogs fakeroot grub-pc-bin grub-common xorriso mtools python3 netcat-openbsd \
-            flex bison pkg-config gcc-mingw-w64-i686 > /dev/null
+            flex bison pkg-config gcc-mingw-w64-i686 \
+            libx11-dev:i386 libxext-dev:i386 libfreetype-dev:i386 > /dev/null
           gcc --version | head -1; qemu-system-i386 --version | head -1
 
       - uses: actions/checkout@v4
@@ -92,7 +94,7 @@ jobs:
           path: build/prefixe-wine
           key: prefixe-wine-${{ hashFiles('wine/construire.sh') }}
 
-      - name: make test-wine (bonjour.exe et cmd.exe par Wine)
+      - name: make test-wine (bonjour.exe et cmd.exe par Wine, le Bloc-notes sous X)
         run: make test-wine
 
       # Garde le dossier prepare (20 minutes de wineboot) meme si un essai de Wine a echoue
@@ -112,5 +114,8 @@ jobs:
             build/test.txt
             build/test-pio.txt
             build/test-wine.txt
+            build/test-blocnotes.txt
+            build/blocnotes-avant.ppm
+            build/blocnotes-apres.ppm
             build-make.txt
           if-no-files-found: ignore

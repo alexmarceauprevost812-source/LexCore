@@ -1,5 +1,6 @@
 Registre de depart pour un nouveau dossier Wine (WINEPREFIX), sous LexCore.
-"Graphics"="null" : LexCore n'a pas encore d'affichage graphique ; Wine utilise
-alors son pilote d'affichage vide (prevu pour les machines sans ecran) au lieu
-d'echouer a chaque creation de fenetre. A copier dans le dossier avant wineboot :
+"Graphics"="x11,null" : Wine essaie d'abord le serveur X (winex11.drv, si DISPLAY
+est donne et que X tourne) ; sinon, il prend son pilote d'affichage vide (prevu
+pour les machines sans ecran) au lieu d'echouer a chaque creation de fenetre.
+A copier dans le dossier avant wineboot :
     cp /etc/wine/user.reg "$WINEPREFIX/"

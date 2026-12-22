@@ -15,7 +15,7 @@
 #define ENCLOS_H
 #include <stdint.h>
 
-#define ENCLOS_MAX     32                  /* Wine en prend 11 ; le reste : les .exe que voit wineserver */
+#define ENCLOS_MAX     32                  /* Wine en prend 14 ; le reste : les .exe que voit wineserver */
 #define ENCLOS_CHEMIN  128
 
 struct enclos_entree {

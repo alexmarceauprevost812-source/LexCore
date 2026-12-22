@@ -86,7 +86,10 @@ int enclos_lire_liste(struct enclos *e, const char *texte, uint32_t longueur) {
 
 int enclos_wine(struct enclos *e, const char *exe) {   /* 0, ou < 0 si incomplet */
     /* /proc : Wine y lit /proc/self/exe pour trouver ses bibliotheques */
-    static const char *const lecture[] = { "/opt/wine", "/lib", "/lib32", "/etc", "/dev", "/sys", "/proc" };
+    /* /usr/lib32 (lien vers /usr/lib/i386-linux-gnu) et /usr/share/X11 : libX11 et ses donnees,
+     * pour winex11.drv sous le serveur X ; le reste de /usr reste invisible */
+    static const char *const lecture[] = { "/opt/wine", "/lib", "/lib32", "/etc", "/dev", "/sys", "/proc",
+                                           "/usr/lib32", "/usr/lib/i386-linux-gnu", "/usr/share/X11" };
     static const char *const ecriture[] = { "/home/wine", "/tmp", "/dev/shm" };
     int r = 0;
     e->nb = 0;
