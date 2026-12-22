@@ -64,6 +64,7 @@ debian pool/main/libx/libx11/libx11-data_1.8.12-1_all.deb c54f87069888f80ba4da58
 debian pool/main/libx/libx11/libx11-xcb1_1.8.12-1_i386.deb c17ba14a5a1c8b5733eef8eb54e640df27816d5fa6636c512d75374ca5305029 247136
 debian pool/main/libx/libxau/libxau6_1.0.11-1_i386.deb 1645415b2ea8b64268f87944b733b9f9a2f243f89eb73555120eaf459fa06a57 20744
 debian pool/main/libx/libxaw/libxaw7_1.0.16-1_i386.deb 084f8899f679377ea7fcdd8e8031e36a71b3e2bde28cdcba1b102a5b212b6e99 220260
+debian pool/main/libx/libxcb/libxcb-damage0_1.17.0-2+b1_i386.deb e131b48e13d0f01322abafc0aa0a974bad9d388ab0bb40f7ce510bf67386a3cc 104628
 debian pool/main/libx/libxcb/libxcb-dri3-0_1.17.0-2+b1_i386.deb 8ec62578b10cdf0b85e5298563ac16fe69bfdc1c1a87c5be35140343f3dc8927 107196
 debian pool/main/libx/libxcb/libxcb-glx0_1.17.0-2+b1_i386.deb eec799cf9a756f8b8ec5357d21ae973e526ce2ccce8be2e141695f7337df0902 123664
 debian pool/main/libx/libxcb/libxcb-present0_1.17.0-2+b1_i386.deb d3453767790b2ef25a546e3c3ecd4545945a588c9dd95221fd0ecd9fded054f1 105712
@@ -72,15 +73,19 @@ debian pool/main/libx/libxcb/libxcb-shm0_1.17.0-2+b1_i386.deb c96eb689f88d25e284
 debian pool/main/libx/libxcb/libxcb-sync1_1.17.0-2+b1_i386.deb 5d18a7856f73baaa192d51ef6e8b3f03b4268837c9769a508a04067274446aff 108924
 debian pool/main/libx/libxcb/libxcb-xfixes0_1.17.0-2+b1_i386.deb b715b1a5d5f41632b5c5592f1c413401cf1538d9788f8e8ab91448522f26b123 109700
 debian pool/main/libx/libxcb/libxcb1_1.17.0-2+b1_i386.deb a4c421cf27ef4f66b32f650e3ac8bbd12bc8ec28b70a3be5dcc56dc3453e8d3e 148068
+debian pool/main/libx/libxcursor/libxcursor1_1.2.3-1_i386.deb 730d69855b63ad950143bd3b1a4629b25633eaa691148e9fde1dfe38495da809 41240
 debian pool/main/libx/libxcvt/libxcvt0_0.1.3-1_i386.deb aed32c9c98aa81cd5eb977dce343db7978624659ae44a04f1638c22fb02a03f0 5732
 debian pool/main/libx/libxdmcp/libxdmcp6_1.1.5-1_i386.deb 06b3a5d82fd69b1ff66e4e68fd4cf55f616864a29f456609a1f92b275b6126f7 28200
 debian pool/main/libx/libxext/libxext6_1.3.4-1+b3_i386.deb 9e15d0b7f325c70081acb33e21bf019a1bb7c9f0df262ece49bef91d072705a1 52480
+debian pool/main/libx/libxfixes/libxfixes3_6.0.0-2+b4_i386.deb 5ab7a33e21647a5398d422eff7426595c1bcbb8a58574c0cc8aa1a4f0a44c6cc 20652
 debian-security pool/updates/main/libx/libxfont/libxfont2_2.0.6-1+deb13u1_i386.deb 9a94176c67e7a0dd880f56da0b3e04b50905bca902e0093805536c950ea421da 136120
 debian pool/main/x/xft/libxft2_2.3.6-1+b4_i386.deb ea9289b494cc6c678f8690c10f31906c228c0f9745c663fade90f60cfb28b713 55276
+debian pool/main/libx/libxi/libxi6_1.8.2-1_i386.deb 5a423e684387b8595cd9de0496279cef5a2bf54afd6a5c165d92b6e692e5a0fe 81176
 debian pool/main/libx/libxinerama/libxinerama1_1.1.4-3+b4_i386.deb 53618c19fc1f95d814e57a67b81d079ef6afef35f9fdc017193b3834b602ed00 16240
 debian pool/main/libx/libxkbfile/libxkbfile1_1.1.0-1+b4_i386.deb 716ff22db080226e480d91ad14fedaf49f1e8c30a9c4f15664b3102c8a10f1ac 79912
 debian-security pool/updates/main/libx/libxml2/libxml2_2.12.7+dfsg+really2.9.14-2.1+deb13u1_i386.deb 1e5865a5d72fb7855cf5582f1ebb141390f4e078d972ffacb7b0f3302e465d1d 733128
 debian pool/main/libx/libxmu/libxmu6_1.1.3-3+b4_i386.deb 62db5029b9518bf162e94b8934e28b104441f3daed268704d34173908257ee43 60848
+debian pool/main/libx/libxmu/libxmuu1_1.1.3-3+b4_i386.deb 408f1a69de0b83e97fd33ed942de491fb5e7333189729d087fd5095e2765e642 22004
 debian pool/main/libx/libxpm/libxpm4_3.5.17-1+deb13u1_i386.deb e066c060a404d9a9cbc3d8965072eafcb1fcedb0ed631e23d7116d7b7fe200c4 57896
 debian pool/main/libx/libxrandr/libxrandr2_1.5.4-1+b3_i386.deb b3940d28cd51c5fb295737085bcca24064f3288a3b98cea3f9f92a4dfa757c72 37888
 debian pool/main/libx/libxrender/libxrender1_0.9.12-1_i386.deb c1666fddcb0ded151fbe3a2569264761b4e8a18e862bcc2bce156aa0f06d3473 28996
@@ -90,6 +95,7 @@ debian pool/main/libx/libxxf86vm/libxxf86vm1_1.1.4-1+b4_i386.deb b3f612262c335fd
 debian pool/main/z/z3/libz3-4_4.13.3-1_i386.deb 9d2e21a41837b7d3dbb97cebf38a7f14b5d4dc1e12a14c0cc3a10c99b198b66d 9210568
 debian-security pool/updates/main/libz/libzstd/libzstd1_1.5.7+dfsg-1+deb13u1_i386.deb 69f0fdd4f8ccaa30569006a56ad19e962d4faf49bfb7a39b20afa32a3f59b78b 309576
 debian pool/main/m/mesa/mesa-libgallium_25.0.7-2+deb13u1_i386.deb 981a6f758f1ac3b838c9d09c40e75b6e5788df300972ae4d79aab325a9ea7882 9848040
+debian pool/main/x/x11-apps/x11-apps_7.7+11+b1_i386.deb 7e77ecf5356f979dd21c1a45bd6e6c6cb08d12ee78dbc9a59595ad7367023451 675104
 debian pool/main/x/x11-xkb-utils/x11-xkb-utils_7.7+9_i386.deb ac82e15440875c82bcf04ae0e3f711785ca6b7249b3680ee585b188069d8e8a5 163420
 debian pool/main/x/xbitmaps/xbitmaps_1.1.1-2.2_all.deb 734fe116a1f5c3fef110f3a2926619ce13ae4c9f7804fedf1d1cf9452fd35310 25096
 debian pool/main/x/xfonts-base/xfonts-base_1.0.5+nmu1_all.deb 24446137c63de94283dc808eef438918e243f518629844289a5af50a8e0aec23 5895292

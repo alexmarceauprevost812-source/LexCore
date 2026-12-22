@@ -39,7 +39,47 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.43 (le Bloc-notes de Wine sous X)
+## État actuel : v0.44 (les gros essais d'endurance)
+
+**LexCore tient sous une charge graphique, avec des allers-retours par le Portail.** C'est l'idée d'Alex. Six programmes sont à l'écran en même temps : Xorg, ico, xclock, xeyes, deux xterm qui travaillent sans arrêt, et le Bloc-notes de Wine. Pendant ce temps, l'essai lance des `.exe` par le Portail, tour après tour. À chaque retour, il photographie l'écran et vérifie qu'il n'est ni noir ni figé.
+
+![Le gros essai d'endurance : le Bloc-notes, ico, xclock, xeyes et deux xterm](docs/v0.44-endurance-x.png)
+
+- **La charge** (`make test-endurance-x MINUTES=…`, `outils/endurance-x.sh`) :
+  - **ico**, un polyèdre qui tourne sans arrêt, **xclock** (une aiguille par seconde) et **xeyes**. Ils viennent du paquet `x11-apps` de Debian, vérifié comme Xorg (SHA-256). Avec lui, la liste passe de 102 à 108 paquets ; `man-db`, qui ne sert qu'aux pages de manuel, est ignoré ;
+  - **deux xterm** : l'un liste `/usr/share/X11` en boucle, l'autre affiche `/proc/meminfo` chaque seconde. Ils lancent des processus sans arrêt ;
+  - **le Bloc-notes de Wine**, ouvert pendant tout l'essai.
+- **Les allers-retours par le Portail** : à chaque tour, `bonjour.exe` (et `cmd.exe` un tour sur cinq) part par le Portail vers Wine, sous l'utilisateur `wine`, et doit revenir avec le code 0.
+- **À chaque retour, une photo de l'écran** (`outils/photo-endurance-x.py`) doit montrer :
+  - un écran **pas noir** : plus d'un quart des points allumés ;
+  - un écran **qui bouge** : ico et l'aiguille de xclock ont changé depuis la photo d'avant ;
+  - le **Bloc-notes toujours là**.
+- **La mémoire libre** (`MemFree`, lue dans `/proc/meminfo` à chaque tour) baisse un peu au début : les xterm remplissent leur historique et Wine s'installe. Ensuite, elle ne doit plus bouger : sur la deuxième moitié des tours, au plus 1 Mo de baisse. Une fuite, elle, la fait baisser à chaque tour.
+- **La fin est propre**, comme on éteint une machine : les applications s'arrêtent, puis Wine, puis Xorg, puis `sync`. e2fsck vérifie ensuite le disque, et aucun programme ni le noyau ne doit avoir planté.
+- **Sur GitHub**, l'endurance de nuit a un troisième travail : `make test-endurance-x`, 30 minutes. Les photos sont jointes au journal.
+- **Le film est remis à plus tard** : un lecteur vidéo serait trop lourd sous QEMU sans KVM. L'animation continue d'ico joue ce rôle pour l'instant.
+
+**Résultat (5 minutes, sous WSL, dernier essai avant la version) :** 16 allers-retours par le Portail (dont 4 fois `cmd.exe`), tous avec le code 0, et 16 photos justes. La mémoire libre est passée de 553 456 Ko à 553 060 Ko, par marches de 132 Ko, puis n'a plus bougé du tour 9 au tour 16. Sur la deuxième moitié, la baisse est de 132 Ko. Aucun plantage, et e2fsck est propre.
+
+**Contre-épreuves :**
+- **une vraie fuite dans le noyau** : `pages_detruire_espace` ne rend plus le répertoire de pages d'un processus (4 Ko perdus par processus). La mémoire libre baisse alors à chaque tour, de 2 288 Ko sur la deuxième moitié, et l'essai tombe. Les essais du noyau au démarrage la voient aussi ;
+- une fuite plus grosse (les tables de pages aussi) : le Bloc-notes ne s'ouvre plus du tout, et l'essai tombe ;
+- un écran figé (deux fois la même photo) : ico et xclock tombent ;
+- un écran noir : « pas noir » et le Bloc-notes tombent ;
+- une photo sans Bloc-notes (celle de xterm) : la vérification du Bloc-notes tombe.
+
+**Erreurs trouvées en chemin :**
+- au premier essai, QEMU était coupé pendant que Xorg, les applications et Wine avaient encore des fichiers ouverts, et e2fsck trouvait des erreurs. C'est comme débrancher un vrai PC (LexCore libère ces fichiers au démarrage suivant). L'essai arrête maintenant chaque programme, puis fait `sync`, et e2fsck est propre ;
+- ma première règle pour la mémoire comparait le tour 2 et le dernier, à 4 Mo près. La fuite d'une page par processus la faisait tomber de justesse (4 616 Ko), et c'était trop fragile. La règle sur la deuxième moitié donne une marge nette : de 0 à 132 Ko sans fuite, 2 288 Ko avec, pour un seuil de 1 Mo.
+
+**Limites honnêtes :**
+- pas de film pour l'instant (voir plus haut) ;
+- sous QEMU sans KVM, un tour prend environ 18 secondes : 5 minutes font une quinzaine d'allers-retours, 30 minutes une centaine ;
+- `ps` et `killall` ne marchent pas encore : le `/proc` de LexCore ne liste pas les processus. L'essai garde donc le numéro de chaque programme qu'il lance ;
+- la mémoire est suivie par `MemFree`, à 4 Ko près, mais seulement au bout de chaque tour, pas à l'octet près comme l'endurance du noyau ;
+- c'est l'écran de QEMU. Sur un vrai PC, un écran noir vient souvent du pilote de la vraie carte graphique : c'est pour l'étape 4b.
+
+## v0.43 (le Bloc-notes de Wine sous X)
 
 **Le Bloc-notes de Windows s'ouvre sous X, sur LexCore.** C'est `notepad.exe`, le Bloc-notes de Wine, lancé par le Portail. Wine dessine sa fenêtre par son pilote X11 (`winex11`), Xorg l'affiche sur `/dev/fb0`, et ce qu'on tape au clavier s'y écrit. Wine tourne toujours sous l'utilisateur `wine`, dans son enclos.
 
@@ -904,6 +944,7 @@ make test   # démarre sans écran, tape des commandes, puis vérifie le disque 
 make test-wine  # plus lent : bonjour.exe et cmd.exe par Wine, puis le Bloc-notes sous X (à rouler avant chaque version)
 make test-endurance MINUTES=20  # LexCore tourne 20 minutes, tour après tour ; la mémoire ne doit pas bouger
 make test-endurance-wine MINUTES=20  # pareil, avec bonjour.exe et cmd.exe par Wine un tour sur cinq
+make test-endurance-x MINUTES=20  # les gros essais : charge graphique, Portail, une photo par tour
 ```
 
 `make test` échoue tout seul (code différent de 0) si LexCore ne finit pas de démarrer, si un essai affiche `[ECHEC]` ou `PANIQUE`, ou si les commandes tapées ne sont pas toutes passées. Il attend que LexCore soit prêt avant de taper : `make test ATTENTE=240 DUREE=600` laisse plus de temps à une machine lente.
@@ -916,7 +957,7 @@ make test-endurance-wine MINUTES=20  # pareil, avec bonjour.exe et cmd.exe par W
 - **Étapes :** construction sans avertissement, `make test` (avec le pilote PIO et e2fsck), puis `make test-wine`.
 - **Wine** est compilé par GitHub depuis ses sources officielles, signature GPG et SHA-256 vérifiées (`wine/construire.sh`). Aucun fichier de Microsoft, aucun Wine tout fait. Wine et son dossier préparé (`wineboot`) sont gardés en cache : seule la première fois est longue (environ une heure), ensuite le cache sert tant que `wine/construire.sh` ne change pas.
 - **Les journaux** (`test.txt`, `test-pio.txt`, `test-wine.txt`, `test-blocnotes.txt`) et les photos du Bloc-notes sont joints à chaque exécution, pour comprendre un échec.
-- **Chaque nuit**, un deuxième fichier ([`.github/workflows/endurance.yml`](.github/workflows/endurance.yml)) fait tourner, sur deux machines en même temps, `make test-endurance` et `make test-endurance-wine` pendant 30 minutes.
+- **Chaque nuit**, un deuxième fichier ([`.github/workflows/endurance.yml`](.github/workflows/endurance.yml)) fait tourner, sur trois machines en même temps, `make test-endurance`, `make test-endurance-wine` et `make test-endurance-x` pendant 30 minutes.
 - **Limite honnête :** les machines de GitHub sont plus lentes et partagées. Les essais ont des délais plus longs là-bas, mais un essai qui dépend du temps peut un jour échouer par hasard : on relance, et si ça revient, c'est un vrai problème à chercher.
 
 Depuis Windows (PowerShell) :
@@ -941,7 +982,7 @@ Depuis Windows (PowerShell) :
    - étape 3 ✅ Wine en mode console, branché au Portail : `wineboot -i` ✅, `bonjour.exe` et `cmd /c echo` par Wine ✅, le Portail confie les `.exe` à Wine ✅ (le chargeur maison reste en secours) ;
    - étape 3b, blindage (en cours : Portail strict ✅, audit des pointeurs ✅, copie qui rend `EFAULT` ✅, orphelins libérés au démarrage ✅, limites par processus ✅, vrais utilisateurs et Wine sous l'utilisateur `wine` ✅, l'enclos ✅, l'essai chaos ✅) : que les deux mondes ne puissent pas se nuire. Limites par processus (mémoire, processeur, fichiers ouverts) que LexCore fait respecter ; permissions de fichiers appliquées et un utilisateur à part pour Wine ; un Portail qui refuse proprement tout fichier douteux (ELF ou `.exe` tronqué, invalide, piégé), avec un essai pour chaque cas; au démarrage, libérer les fichiers « orphelins » (effacés mais encore ouverts quand la machine a été coupée), comme Linux ;
    - étape 4 ✅ graphisme : l'écran graphique et `/dev/fb0` ✅, la souris ✅, le serveur X ✅, le Bloc-notes de Wine sous X ✅ ;
-   - les **gros essais d'endurance** (idée d'Alex), une fois le graphisme là : fond d'écran animé, interface lourde, plein d'applications et un film ouverts, puis des allers-retours par le Portail sous cette charge ; QEMU prend une photo de l'écran à chaque retour et l'essai vérifie qu'il n'est **pas noir**. À refaire sur un vrai PC (étape 4b) : un écran noir vient souvent du pilote graphique de la vraie carte, que QEMU ne simule pas ;
+   - les **gros essais d'endurance** ✅ (idée d'Alex) : plein d'applications animées et le Bloc-notes de Wine ouverts, des allers-retours par le Portail sous cette charge, et une photo de l'écran à chaque retour (ni noir, ni figé) ; le film viendra plus tard. À refaire sur un vrai PC (étape 4b) : un écran noir vient souvent du pilote graphique de la vraie carte, que QEMU ne simule pas ;
    - étape 4b, vrai PC : démarrer LexCore depuis une **clé USB**, sans toucher au disque de l'ordinateur. Il faut le démarrage UEFI (GRUB), un pilote de disque moderne (AHCI, puis NVMe) et le clavier USB. Une partition sur le disque, seulement quand tout marche sur la clé ;
    - étape 5 : vers les jeux (64 bits, souris, son, réseau, Vulkan, DXVK), à discuter avant de commencer.
 8. ⬜ Habillage LexOS-pro

@@ -308,6 +308,13 @@ test-endurance-wine: all
 	@[ -f $(dir $(RACINE))prefixe-wine/.pret-wine ] || $(MAKE) --no-print-directory test-wine
 	sh outils/endurance-wine.sh $(NOYAU) $(RACINE) $(dir $(RACINE))prefixe-wine $(MINUTES) build/test-endurance-wine.txt
 
+# Les gros essais d'endurance : Xorg, ico, xclock, xeyes, deux xterm et le Bloc-notes
+# de Wine a l'ecran, puis des allers-retours par le Portail (bonjour.exe, cmd.exe)
+# pendant MINUTES minutes ; une photo de l'ecran a chaque retour (ni noir, ni fige).
+test-endurance-x: all
+	@[ -f $(dir $(RACINE))prefixe-wine/.pret-wine ] || $(MAKE) --no-print-directory test-wine
+	sh outils/endurance-x.sh $(ISO) $(RACINE) $(dir $(RACINE))prefixe-wine $(MINUTES) build/test-endurance-x.txt
+
 # Essai lent du chemin Wine, a rouler avant chaque version : bonjour.exe tape
 # directement (le Portail le confie a Wine) et "wine cmd /c echo". Le dossier de
 # Wine est prepare une fois (wineboot, 10 a 20 minutes) et garde a cote de la racine (prefixe-wine)
@@ -318,4 +325,4 @@ test-wine: all
 clean:
 	rm -rf build
 
-.PHONY: all run test test-pio test-panne test-texte test-endurance test-endurance-wine test-wine clean
+.PHONY: all run test test-pio test-panne test-texte test-endurance test-endurance-wine test-endurance-x test-wine clean

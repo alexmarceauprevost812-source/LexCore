@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # LexCore - essais d'endurance, chaque nuit sur GitHub (et a la demande).
-# Deux machines en meme temps :
+# Trois machines en meme temps :
 #  - Linux : make test-endurance, LexCore tourne 30 minutes, tour apres tour (trois
 #    /bin/endurance en meme temps qu'un essai Linux en tournante, le chaos un tour
 #    sur dix).
 #  - Wine : make test-endurance-wine, pareil sur un disque avec Wine ; le 1er tour
 #    puis un sur cinq lancent bonjour.exe et cmd.exe par Wine, pendant les trois
 #    /bin/endurance (Wine et son dossier prepare viennent du cache de "Essais").
+#  - X : make test-endurance-x, les gros essais : Xorg, ico, xclock, xeyes, deux
+#    xterm et le Bloc-notes de Wine a l'ecran, et des allers-retours par le Portail ;
+#    une photo de l'ecran a chaque retour (ni noire, ni figee), la memoire libre suivie.
 # Le noyau verifie apres chaque tour que toute la memoire est revenue, a l'octet
 # pres, et que tous les processus sont partis ; e2fsck verifie le disque a la fin.
 name: Endurance
@@ -117,5 +120,67 @@ jobs:
           name: endurance-wine
           path: |
             build/test-endurance-wine.txt
+            build/test-wine.txt
+          if-no-files-found: ignore
+
+  endurance-x:
+    name: LexCore tourne longtemps (charge graphique et Portail)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    container: debian:trixie
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      MINUTES: ${{ github.event.inputs.minutes || '30' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Outils de Debian
+        run: |
+          dpkg --add-architecture i386     # les en-tetes 32 bits de X11 et FreeType, pour Wine
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends \
+            build-essential gcc-multilib make git ca-certificates curl xz-utils file gpg gpg-agent \
+            qemu-system-x86 e2fsprogs fakeroot grub-pc-bin grub-common xorriso mtools python3 netcat-openbsd \
+            flex bison pkg-config gcc-mingw-w64-i686 \
+            libx11-dev:i386 libxext-dev:i386 libfreetype-dev:i386 > /dev/null
+
+      - uses: actions/checkout@v4
+
+      - name: Wine en cache
+        id: wine
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/wine-lexcore/installe
+            ~/wine-lexcore/wine-10.0/LICENSE
+            ~/wine-lexcore/wine-10.0/COPYING.LIB
+            ~/wine-lexcore/wine-10.0/AUTHORS
+          key: wine-trixie-${{ hashFiles('wine/construire.sh') }}
+
+      - name: Construire Wine (sources officielles signees), s'il n'est pas en cache
+        if: steps.wine.outputs.cache-hit != 'true'
+        run: bash wine/construire.sh > ~/wine-construction.txt 2>&1 || { tail -40 ~/wine-construction.txt; exit 1; }
+
+      - name: Construire LexCore
+        run: make
+
+      - name: Dossier de Wine prepare, en cache
+        uses: actions/cache/restore@v4
+        with:
+          path: build/prefixe-wine
+          key: prefixe-wine-${{ hashFiles('wine/construire.sh') }}
+
+      - name: make test-endurance-x
+        run: make test-endurance-x MINUTES="$MINUTES"
+
+      - name: Journal
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: endurance-x
+          path: |
+            build/test-endurance-x.txt
+            build/endurance-x
             build/test-wine.txt
           if-no-files-found: ignore
