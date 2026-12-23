@@ -82,7 +82,7 @@ jobs:
             build-essential gcc-multilib make git ca-certificates curl xz-utils file gpg gpg-agent \
             qemu-system-x86 e2fsprogs fakeroot grub-pc-bin grub-common xorriso mtools python3 netcat-openbsd \
             flex bison pkg-config gcc-mingw-w64-i686 \
-            libx11-dev:i386 libxext-dev:i386 libfreetype-dev:i386 > /dev/null
+            libx11-dev:i386 libxext-dev:i386 libfreetype-dev:i386 libxft-dev:i386 > /dev/null
 
       - uses: actions/checkout@v4
 
@@ -143,7 +143,7 @@ jobs:
             build-essential gcc-multilib make git ca-certificates curl xz-utils file gpg gpg-agent \
             qemu-system-x86 e2fsprogs fakeroot grub-pc-bin grub-common xorriso mtools python3 netcat-openbsd \
             flex bison pkg-config gcc-mingw-w64-i686 \
-            libx11-dev:i386 libxext-dev:i386 libfreetype-dev:i386 > /dev/null
+            libx11-dev:i386 libxext-dev:i386 libfreetype-dev:i386 libxft-dev:i386 > /dev/null
 
       - uses: actions/checkout@v4
 

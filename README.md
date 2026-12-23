@@ -39,7 +39,53 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.45 (le gestionnaire de fenêtres : twm)
+## État actuel : v0.46 (le bureau de LexOS : le fond d'écran et le gestionnaire de fenêtres)
+
+**LexOS a maintenant son propre bureau.** Le fond d'écran et le gestionnaire de fenêtres sont écrits pour LexOS, en C (GPL), avec libX11 et Xft. C'est le premier morceau de l'habillage LexOS-pro, choisi par Alex : notre gestionnaire de fenêtres, notre barre des tâches, une image LexOS, les polices DejaVu lisses.
+
+![Le bureau de LexOS : le dégradé bleu, le Bloc-notes, ico, xclock, xeyes et deux xterm, chacun avec sa barre de titre et ses boutons](docs/v0.46-bureau.png)
+
+- **`lexos-fond`** (`bureau/fond.c`) dessine un dégradé du bleu nuit au bleu LexOS, avec « LexOS » au centre en DejaVu Sans lisse. L'image devient le fond de l'écran. Le programme s'arrête ensuite : X garde l'image (`RetainPermanent`), et la note dans `_XROOTPMAP_ID`, où les programmes la cherchent.
+- **`lexos-fenetres`** (`bureau/fenetres.c`, environ 450 lignes), le gestionnaire de fenêtres :
+  - chaque fenêtre reçoit un cadre : une barre de titre bleue (grise pour les fenêtres qui n'ont pas le clavier), le titre en DejaVu lisse, et deux boutons, **Agrandir** et **Fermer** ;
+  - **un clic n'importe où dans une fenêtre** la fait passer devant et lui donne le clavier. Le clic arrive quand même à l'application : le cadre l'attrape en mode synchrone, puis le rejoue (`XAllowEvents(ReplayPointer)`). Un clic dans le menu du Bloc-notes marche donc du premier coup ;
+  - on tire une fenêtre par sa barre de titre ;
+  - **Fermer** demande poliment à l'application de se fermer (`WM_DELETE_WINDOW`), et coupe la connexion de celles qui ne le savent pas ;
+  - **Agrandir** fait couvrir tout l'écran à la fenêtre ; un deuxième clic la remet à sa place ;
+  - ce que l'ICCCM demande à un gestionnaire : `WM_STATE`, `WM_TAKE_FOCUS`, le titre en UTF-8 (`_NET_WM_NAME`), et un `ConfigureNotify` envoyé au programme quand son cadre bouge. Wine en a besoin pour savoir où sont ses fenêtres à l'écran ;
+  - les fenêtres sont posées là où elles le demandent. Celles qui ne demandent rien sont posées en cascade.
+- Les deux programmes sont construits avec la glibc et les bibliothèques de Debian déjà sur le disque (libXft, fontconfig, FreeType, et DejaVu, qui étaient déjà là avec Xorg). Il faut seulement les en-têtes 32 bits pour les construire : `libxft-dev:i386`, ajouté à la CI.
+- **twm reste sur le disque, en secours.** Les essais tournent maintenant sous le bureau de LexOS. Le gros essai d'endurance n'a plus besoin de lancer ico avant le gestionnaire : `lexos-fenetres` respecte la position de toutes les fenêtres.
+
+**Essais :**
+- **`make test-x`** (dans `make test`) démarre Xorg, `lexos-fond`, `lexos-fenetres` et deux xterm, l'un dans `/tmp/a`, l'autre dans `/tmp/b`. Ensuite :
+  - photo : le dégradé exact de `fond.c`, « LexOS » au milieu, et les deux fenêtres avec leur barre de titre, dont **une seule** est bleue ;
+  - la souris tire la barre de titre de A de 60 × 40 pixels : A a suivi et est devenue bleue, et le fond est revenu là où elle était ;
+  - **clic dans B**, pointeur posé sur **A**, le clavier tape `touch quebec` : le texte est dessiné dans B, et c'est le shell de **B** qui crée `/tmp/b/quebec` ;
+  - **clic dans A**, pointeur posé sur **B**, `touch beta` : c'est le shell de **A** qui crée `/tmp/a/beta` ;
+  - clic sur **Fermer** de B : B est partie, le fond est revenu ;
+  - clic sur **Agrandir** de A : A couvre l'écran, sa barre de titre en haut ;
+  - `lexos-fond` répond 0, et `lexos-fenetres` n'a rien écrit dans son journal d'erreurs.
+- **`make test-wine`** : le Bloc-notes s'ouvre sous `lexos-fenetres`, avec sa barre de titre, et le texte tapé y est dessiné.
+- **`make test-endurance-x`** tourne sous le bureau de LexOS.
+
+**Contre-épreuve :** sans le clavier donné au clic dans une fenêtre, et avec les boutons Fermer et Agrandir débranchés, `make test-x` tombe sur quatre points :
+- `ls` répond `/tmp/a: beta quebec`, `/tmp/b:` (rien) ;
+- le texte n'est pas dessiné dans B ;
+- B ne se ferme pas ;
+- A ne s'agrandit pas.
+
+**Erreurs trouvées en chemin :** le gestionnaire a marché du premier coup. Les deux erreurs étaient dans ma vérification :
+- la zone blanche de xterm A était cherchée trop bas : notre cadre met la barre de titre **au-dessus** de la position demandée, twm la mettait dedans ;
+- elle exigeait que B ait le clavier au départ. Les deux xterm démarrent en même temps, et on ne sait pas lequel s'ouvre le dernier : la vérification demande maintenant qu'**une seule** des deux ait le clavier.
+
+**Limites honnêtes :**
+- **pas encore de barre des tâches** : c'est la prochaine pièce (bouton LexOS, un bouton par fenêtre, l'heure). Sans elle, il n'y a pas encore de bouton Réduire : une fenêtre réduite n'aurait aucun moyen de revenir ;
+- on ne redimensionne pas encore une fenêtre en tirant son bord. Agrandir couvre tout l'écran ;
+- xterm écrit encore en police bitmap : DejaVu lisse n'est que dans nos programmes. Le Bloc-notes a les polices de Wine ;
+- les autres fenêtres d'une application (`WM_TRANSIENT_FOR`, les boîtes de dialogue) ont un cadre comme les autres, sans traitement à part.
+
+## v0.45 (le gestionnaire de fenêtres : twm)
 
 **Les fenêtres de LexOS ont maintenant une barre de titre.** C'est twm, le gestionnaire de fenêtres classique de X, tel que Debian le livre. On tire une fenêtre par sa barre de titre pour la déplacer. Un clic sur la barre de titre la fait passer devant et lui donne le clavier, qu'elle garde même quand la souris s'en va.
 
@@ -1021,6 +1067,7 @@ Depuis Windows (PowerShell) :
    - étape 3 ✅ Wine en mode console, branché au Portail : `wineboot -i` ✅, `bonjour.exe` et `cmd /c echo` par Wine ✅, le Portail confie les `.exe` à Wine ✅ (le chargeur maison reste en secours) ;
    - étape 3b, blindage (en cours : Portail strict ✅, audit des pointeurs ✅, copie qui rend `EFAULT` ✅, orphelins libérés au démarrage ✅, limites par processus ✅, vrais utilisateurs et Wine sous l'utilisateur `wine` ✅, l'enclos ✅, l'essai chaos ✅) : que les deux mondes ne puissent pas se nuire. Limites par processus (mémoire, processeur, fichiers ouverts) que LexCore fait respecter ; permissions de fichiers appliquées et un utilisateur à part pour Wine ; un Portail qui refuse proprement tout fichier douteux (ELF ou `.exe` tronqué, invalide, piégé), avec un essai pour chaque cas; au démarrage, libérer les fichiers « orphelins » (effacés mais encore ouverts quand la machine a été coupée), comme Linux ;
    - étape 4 ✅ graphisme : l'écran graphique et `/dev/fb0` ✅, la souris ✅, le serveur X ✅, le Bloc-notes de Wine sous X ✅, le gestionnaire de fenêtres (twm) ✅ ;
+   - l'habillage LexOS-pro (choix d'Alex) : le fond d'écran et le gestionnaire de fenêtres de LexOS ✅, la barre des tâches à venir ;
    - les **gros essais d'endurance** ✅ (idée d'Alex) : plein d'applications animées et le Bloc-notes de Wine ouverts, des allers-retours par le Portail sous cette charge, et une photo de l'écran à chaque retour (ni noir, ni figé) ; le film viendra plus tard. À refaire sur un vrai PC (étape 4b) : un écran noir vient souvent du pilote graphique de la vraie carte, que QEMU ne simule pas ;
    - étape 4b, vrai PC : démarrer LexCore depuis une **clé USB**, sans toucher au disque de l'ordinateur. Il faut le démarrage UEFI (GRUB), un pilote de disque moderne (AHCI, puis NVMe) et le clavier USB. Une partition sur le disque, seulement quand tout marche sur la clé ;
    - étape 5 : vers les jeux (64 bits, souris, son, réseau, Vulkan, DXVK), à discuter avant de commencer.

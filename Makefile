@@ -56,6 +56,17 @@ build/linux/%: linux/%.c
 	$(CC) -m32 -static -O2 $< -o $@
 	strip $@
 
+# Le bureau de LexOS (bureau/) : le fond d'ecran et le gestionnaire de fenetres, en C
+# avec libX11 et Xft (polices lisses). Leurs bibliotheques sont deja sur le disque avec
+# Xorg ; pour les construire, il faut les en-tetes 32 bits : libxft-dev:i386.
+BUREAU_SRC := $(wildcard bureau/*.c)
+BUREAU     := $(patsubst bureau/%.c,build/bureau/lexos-%,$(BUREAU_SRC))
+
+build/bureau/lexos-%: bureau/%.c
+	@mkdir -p build/bureau
+	$(CC) -m32 -O2 -Wall -Wextra -I/usr/include/freetype2 $< -o $@ -lXft -lX11
+	strip $@
+
 # Programmes Linux dynamiques (sans -static) : la glibc partagee de Debian
 # (libc6-i386 ou libc6:i386, celle que prend gcc -m32) est copiee sur le disque,
 # avec l'interpreteur ld-linux.so.2 qui la charge au demarrage.
@@ -137,12 +148,13 @@ build/windows/%.exe: windows/%.c $(if $(findstring externe/,$(MINGW_CC)),$(MINGW
 	@mkdir -p build/windows
 	$(MINGW_CC) -O2 -Wall -Wextra -nostdlib -ffreestanding -e _debut -s $< -o $@ -lkernel32
 
-$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) $(XORG_FAIT) xorg/xorg.conf xorg/twmrc Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
+$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) $(XORG_FAIT) $(BUREAU) xorg/xorg.conf xorg/twmrc Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
 	@mkdir -p build
 	rm -rf $(RACINE) && mkdir -p $(dir $(RACINE)) && cp -r racine $(RACINE)
 	mkdir -p $(RACINE)/bin && cp $(PROGS) $(LINUX) $(RACINE)/bin/
 	cp $(BUSYBOX) $(RACINE)/bin/busybox
 	cp -a $(XORG_RACINE)/etc $(XORG_RACINE)/usr $(XORG_RACINE)/var $(RACINE)/ && rm -f $(RACINE)/.fait && cp xorg/xorg.conf $(RACINE)/etc/X11/xorg.conf && mkdir -p $(RACINE)/etc/X11/twm && cp xorg/twmrc $(RACINE)/etc/X11/twm/system.twmrc
+	cp $(BUREAU) $(RACINE)/usr/bin/
 	cp $(WINDOWS) $(RACINE)/bin/
 	mkdir -p $(RACINE)/lib $(RACINE)/lib32
 	for l in $(LIBS_I386); do cp -L $$($(CC) -m32 -print-file-name=$$l) $(RACINE)/lib32/$$l; done

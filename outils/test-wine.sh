@@ -9,7 +9,8 @@
 #     programmes) plus ce dossier. bonjour.exe tape directement (le Portail le
 #     confie a Wine), puis "wine cmd /c echo". On verifie les reponses, l'absence
 #     de plantage, puis le disque avec e2fsck.
-#  3. Le Bloc-notes sous X : sur ce disque (en -snapshot), Xorg et twm demarrent,
+#  3. Le Bloc-notes sous X : sur ce disque (en -snapshot), Xorg et le bureau de LexOS
+#     (lexos-fond, lexos-fenetres) demarrent,
 #     puis notepad.exe par le Portail et Wine (winex11). On attend sa fenetre (photos de
 #     l'ecran par le moniteur de QEMU), le clavier de QEMU y tape "bonjour quebec",
 #     et une photo montre le texte dessine (outils/photo-blocnotes.py).
@@ -162,7 +163,7 @@ if attendre 'LexCore est pret' 300; then
     taper "/usr/lib/xorg/Xorg :0 -retro -logfile /tmp/xorg.log > /tmp/xorg.err 2>&1 &"
     sleep 60
     taper "export DISPLAY=:0 WINEDEBUG=-all"
-    taper "twm > /tmp/twm.err 2>&1 &"
+    taper "lexos-fond; lexos-fenetres > /tmp/fenetres.err 2>&1 &"
     sleep 15
     taper "/opt/wine/lib/wine/i386-windows/notepad.exe > /tmp/notepad.err 2>&1 &"
     t=0                                     # la fenetre vient apres le demarrage de Wine sous TCG

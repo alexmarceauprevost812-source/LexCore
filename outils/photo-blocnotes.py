@@ -4,13 +4,13 @@
 # Usage : outils/photo-blocnotes.py fenetre <photo>     (code 0 si la fenetre est la)
 #         outils/photo-blocnotes.py <avant.ppm> <apres.ppm>
 #   avant : la fenetre du Bloc-notes est ouverte sur le fond trame de X : la barre de
-#           titre bleue de twm, sa barre de menus (le gris des fenetres de Wine,
+#           titre bleue du gestionnaire de fenetres, sa barre de menus (le gris des fenetres de Wine,
 #           212,208,200) et, dessous, la zone de texte blanche et vide ;
 #   apres : le texte tape au clavier est dessine en haut de la zone de texte.
 import sys
 
 GRIS = (212, 208, 200)
-BLEU = (31, 78, 121)    # TitleBackground de xorg/twmrc
+BLEU = (31, 78, 121)    # la barre de titre active de bureau/fenetres.c (et de xorg/twmrc)
 
 
 def lire(chemin):
@@ -48,8 +48,8 @@ def trouver_fenetre(rvb):
     return None
 
 
-def titre_twm(rvb, haut):
-    """La barre de titre de twm, au-dessus de la barre de menus (au moins 40 % de bleu :
+def titre_bleu(rvb, haut):
+    """La barre de titre du gestionnaire, au-dessus de la barre de menus (au moins 40 % de bleu :
     celle de la fenetre qui a le clavier est tramee en partie)."""
     return any(part(rvb, y, 100, 600, BLEU) > 0.4 for y in range(max(0, haut - 60), haut))
 
@@ -85,7 +85,7 @@ except (OSError, IndexError, ValueError) as e:
 haut = trouver_fenetre(avant)
 voir(haut is not None, "la fenetre du Bloc-notes est ouverte (barre de menus grise, zone de texte blanche)")
 if haut is not None:
-    voir(titre_twm(avant, haut), "twm : le Bloc-notes a sa barre de titre")
+    voir(titre_bleu(avant, haut), "lexos-fenetres : le Bloc-notes a sa barre de titre")
     blancs = sum(1 for y in range(haut + 30, haut + 330) for x in range(30, 600) if avant(x, y) == (255, 255, 255))
     voir(blancs > 0.98 * 300 * 570, "la zone de texte est grande (au moins 570 x 300) et vide au depart")
     n_avant, n_apres = sombres(avant, 6, haut, 400, haut + 20), sombres(apres, 6, haut, 400, haut + 20)
