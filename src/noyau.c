@@ -28,7 +28,7 @@
 #include "io.h"
 
 static size_t tas_net(void);
-#define LEXCORE_VERSION "0.49"
+#define LEXCORE_VERSION "0.50"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -550,17 +550,50 @@ static uint32_t tsc_haut(void) {                  /* le compteur du processeur /
     return haut << 24 | bas >> 8;
 }
 
+/* "vraie-machine" : sur un vrai PC, a partir de la cle USB. Rien n'est ecrit sur ses disques,
+ * la racine est en memoire, et les essais qui ecrivent ne partent pas. */
+static int vraie_machine(void) { return option("vraie-machine"); }
+
+static void montrer_disque_physique(void) {
+    if (disque_physique_init() < 0) { kprintf("       Disque du PC : aucun trouve (AHCI ou ATA) ; il ne servira pas\n"); return; }
+    kprintf("       Disque du PC : %s, %u Mo (%s), VERROUILLE en lecture seule\n", disque_physique_modele(),
+            disque_physique_secteurs() / 2048, disque_physique_pilote());
+}
+
+/* essais=verrou (jamais sur un vrai PC : outils/test-verrou.sh) : essayer pour de vrai
+ * d'ecrire sur le disque du PC, par le pilote, et voir le refus. */
+static void essais_verrou(void) {
+    uint8_t *s = kmalloc(512);
+    for (int i = 0; i < 512; i++) s[i] = (uint8_t)(i * 5 + 1);
+    uint32_t avant = disque_physique_refus(), fin = disque_physique_secteurs();
+    verifier(disque_physique_present(), "Verrou : le disque du PC est la");
+    verifier(disque_physique_essai_ecrire(0, s) < 0 && disque_physique_essai_ecrire(2, s) < 0 &&
+             disque_physique_essai_ecrire(fin - 1, s) < 0 && disque_physique_refus() == avant + 3,
+             "Verrou : le pilote refuse d'ecrire au debut, dans ext2 et a la fin du disque du PC");
+    kfree(s);
+    struct fichier_info f;
+    char lu[8] = {0};
+    int ok_ecrit = fs_creer("/essais/verrou.txt", 0, &f) == 0 && fs_chercher("/essais/verrou.txt", &f) == 0
+                && fs_ecrire(&f, 0, "memoire", 7) == 7 && fs_lire(&f, 0, lu, 7) == 7 && commence_par(lu, "memoire");
+    verifier(ok_ecrit, "Verrou : la racine en memoire, elle, accepte les ecritures");
+}
+
 static int essais_disque(void) {
+    if (disque_en_memoire()) montrer_disque_physique();
     if (disque_init() < 0) {                   /* LexCore demarre toujours d'un disque : c'est une erreur */
         verifier(0, "Disque : un disque repond (AHCI ou ATA) ; fichiers indisponibles");
         return -1;
     }
     kprintf("[ OK ] Disque (%s) : %s, %u Mo\n", disque_pilote(), disque_modele(), disque_secteurs() / 2048);
+    if (disque_en_memoire()) goto apres_pilote;
+    if (!disque_physique_verrouille()) ok("Disque : l'etiquette de LexCore y est, on peut y ecrire");
     if (pci_chercher(0x01, 0x06, 0x01) && !option("disque=pio"))
         verifier(disque_rapide(), "Disque : la carte AHCI est utilisee (DMA)");
     if (disque_rapide() && !option("ahci=boucle"))
         verifier(ahci_irq() >= 0, "Disque : la carte AHCI previent par interruption");
 
+apres_pilote:
+    if (vraie_machine()) goto monter;          /* pas d'essai qui ecrit, meme en memoire */
     /* ecriture brute dans le dernier Mo, hors du systeme de fichiers */
     uint32_t lba = disque_secteurs() - 8;
     uint8_t *ecrit = kmalloc(512), *relu = kmalloc(512);
@@ -583,6 +616,7 @@ static int essais_disque(void) {
     verifier(ok_brut, "Disque : lire 4 Mo bruts par paquets de 64 Ko");
     kprintf("       disque brut : %u Ko/s (%u ms pour 4 Mo)\n", ms ? 4096 * 1000 / ms : 4096 * 100, ms);
 
+monter:;
     struct fichier_info f_tmp;
     if (fs_monter() < 0) { verifier(0, "ext2 : monter le systeme de fichiers"); return -1; }
     ok("ext2 : systeme de fichiers monte");
@@ -611,6 +645,7 @@ static int essais_disque(void) {
     int ok_grand = fs_chercher("/essais/grand.txt", &f) == 0 && f.taille == 48894
                 && fs_lire(&f, f.taille - 6, fin, 6) == 6 && commence_par(fin, "10000\n");
     verifier(ok_grand, "ext2 : gros fichier (blocs indirects)");
+    if (vraie_machine()) return 0;
     essais_ecriture();
     essais_ext2_vitesse();
     essais_disque_partage();
@@ -1065,6 +1100,8 @@ static void tache_horloge(void *arg) {
     }
 }
 
+static uint32_t module_debut, module_fin;
+
 void kmain(uint32_t magie, struct multiboot_info *mbi) {
     console_init();
 
@@ -1099,6 +1136,15 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
     pmm_init(mbi);
     kprintf("[ OK ] Memoire physique : %u Mo utilisables (%u pages libres)\n",
             pmm_pages_totales() / 256, pmm_pages_libres());
+    if (option("vraie-machine")) disque_verrouiller_toujours();
+    if (mbi->drapeaux & (1 << 3) && mbi->mods_nombre) {      /* l'image du disque, mise en memoire par le chargeur */
+        const uint32_t *m = PHYS(mbi->mods_adresse);
+        module_debut = m[0]; module_fin = m[1];
+        pmm_reserver(module_debut, module_fin);
+        disque_memoire(module_debut, module_fin - module_debut);
+        kprintf("[ OK ] Disque en memoire : %u Mo a %08x, %u Mo de RAM restent\n", (module_fin - module_debut) >> 20,
+                module_debut, pmm_pages_libres() / 256);
+    }
     pages_init();        ok("Pagination activee (memoire virtuelle)");
     tas_init();          ok("Tas du noyau (kmalloc)");
     {   /* l'ecran graphique que le chargeur a prepare ; sinon, le mode texte VGA */
@@ -1164,6 +1210,15 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
             essais_endurance(option_nombre("endurance="), option_nombre("endurance_wine="));
             kprintf("\nEssais d'endurance finis (%d en echec).\n", echecs);
             if (option("sortie=qemu")) outb(0xF4, echecs ? 1 : 0);
+        }
+        else if (option("essais=verrou")) {
+            essais_verrou();
+            kprintf("\nEssais du verrou finis (%d en echec).\n", echecs);
+            if (option("sortie=qemu")) outb(0xF4, echecs ? 1 : 0);
+        }
+        else if (vraie_machine()) {
+            verifier(lancer_et_attendre("/bin/bonjour") == 0, "Programme : /bin/bonjour roule depuis le disque en memoire");
+            kprintf("       Mode vraie machine : les essais qui ecrivent sont sautes\n");
         }
         else { essais_programmes(); essais_linux(); }
     }

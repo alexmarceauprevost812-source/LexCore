@@ -2,6 +2,7 @@
 /* LexCore - pilote AHCI (voir ahci.h). Ecrit d'apres la norme publique
  * "Serial ATA AHCI 1.3.1" d'Intel ; les numeros de registres viennent de la. */
 #include "ahci.h"
+#include "disque.h"
 #include "console.h"
 #include "pci.h"
 #include "io.h"
@@ -147,6 +148,9 @@ uint32_t ahci_remises(void) { return nb_remises; }
  * Lancer et attendre d'un seul bloc, interruptions coupees : l'interruption de fin ne
  * peut pas arriver entre le depart et le moment ou la tache s'endort. */
 static int commande(uint8_t cmd, uint32_t lba, uint32_t nombre, int ecrire_disque) {
+    /* Le verrou des vrais PC, au seul endroit par ou tout passe : disque verrouille, il n'y a
+     * que "qui es-tu ?" et "lire" qui partent (une liste de ce qui est permis, pas l'inverse). */
+    if (cmd != ATA_IDENTIFIER && cmd != ATA_LIRE_DMA48 && !disque_physique_permis()) return -1;
     uint32_t f = irq_couper();
     int r = commande_seule(cmd, lba, nombre, ecrire_disque);
     if (r == SANS_REPONSE) {

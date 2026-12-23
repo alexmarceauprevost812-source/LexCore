@@ -54,6 +54,11 @@ void pmm_init(struct multiboot_info *mbi) {
     indice_recherche = fin_noyau / 32;
 }
 
+void pmm_reserver(uint32_t debut, uint32_t fin) {
+    for (uint32_t p = debut / TAILLE_PAGE; p < RAM_MAX / TAILLE_PAGE && p * TAILLE_PAGE < fin; p++)
+        if (!occupee(p)) { marquer(p); libres--; totales--; }
+}
+
 static uint32_t pmm_allouer_interne(void);
 
 uint32_t pmm_allouer(void) {

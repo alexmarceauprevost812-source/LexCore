@@ -39,7 +39,27 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.49 (le côté Linux et le côté Wine)
+## État actuel : v0.50 (la sécurité des vrais PC, et le disque en mémoire)
+
+**LexCore ne peut plus écrire sur un disque qui n'est pas à lui.** C'est la première marche vers la clé USB : avant d'essayer LexOS sur un vrai PC, il faut être sûr que Windows et les fichiers de ce PC ne risquent rien.
+
+- **Le verrou est dans les pilotes**, pas seulement dans ext2. Au démarrage, le disque du PC est verrouillé. En AHCI, seules deux commandes partent alors : « qui es-tu ? » et « lire ». En PIO, l'écriture est refusée avant la première commande.
+- **Une étiquette ouvre le verrou** : les disques fabriqués par `outils/disque.sh` s'appellent `LEXCORE` dans leur superbloc ext2. Tout autre disque (Windows, Linux, table de partitions) reste en lecture seule.
+- **Le mode `vraie-machine`** (une option du noyau) garde le verrou fermé pour de bon, même devant un disque étiqueté. Il ne monte aucun disque du PC et saute les essais qui écrivent.
+- **Le disque en mémoire** : GRUB charge une image ext2 en RAM (module Multiboot), et LexCore en fait sa racine. Tout ce qu'on écrit y va, et disparaît à l'arrêt. L'image fait 142 Mo : la racine sans Wine et sans les bibliothèques de 3D (Mesa et LLVM, 221 Mo à elles seules).
+
+**Essais :** **`make test-verrou`** (nouveau, dans `make test`) démarre trois machines : AHCI, PIO, et un disque sans étiquette. Le noyau y essaie pour de vrai d'écrire, puis le sha256 du disque entier est comparé, avant et après.
+
+**Contre-épreuve :** chacune des trois gardes (AHCI, PIO, étiquette) enlevée exprès, dans trois copies du dépôt. Chaque fois, le disque du PC a changé et l'essai est tombé.
+
+**Limites honnêtes :**
+- essayé dans QEMU seulement, jamais sur un vrai PC ;
+- le bureau n'a pas encore été essayé à partir de l'image en mémoire, et l'ISO de la clé USB n'existe pas encore : c'est la prochaine version, avec l'UEFI ;
+- un disque qui porterait l'étiquette `LEXCORE` par hasard serait ouvert en écriture hors du mode `vraie-machine` ;
+- si GRUB plaçait l'image au-delà de 768 Mo, une autre façon de la lire prendrait le relais. Elle est écrite, mais GRUB ne l'a jamais fait dans les essais (384 Mo, 1 Go et 3 Go de RAM) ;
+- NVMe : LexCore n'a pas de pilote pour ces disques, donc il ne les voit pas.
+
+## v0.49 (le côté Linux et le côté Wine)
 
 **LexOS a maintenant deux côtés, et Ctrl+Alt+L passe de l'un à l'autre.** Les programmes Linux sont d'un côté, sur le fond bleu ; les programmes Windows, que Wine fait rouler, sont de l'autre, sur un fond lie de vin.
 
@@ -68,7 +88,7 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - les programmes de Wine sont en anglais ;
 - pas de 3D : ni jeux récents, ni pilote de carte graphique (étape 5) ;
 - **sous KVM, l'essai de l'horloge échoue au démarrage** (vu dans `make voir`) : le compteur du processeur y est mal étalonné. Un vrai PC pourrait avoir le même défaut ; c'est à corriger avant l'essai sur clé USB. Les essais habituels roulent sans KVM ;
-- **ne pas démarrer l'ISO sur un vrai PC pour l'instant** : ses essais du démarrage écrivent sur le premier disque trouvé. Le verrou vient à la v0.50 ;
+- **ne pas démarrer cette version sur un vrai PC** : ses essais du démarrage écrivent sur le premier disque trouvé. Le verrou est arrivé à la v0.50 ;
 - Ctrl+Alt+L est aussi un raccourci de LexOS-pro (retour à Windows) : si LexCore roule un jour dedans, un des deux devra changer.
 
 ## v0.48 (l'habillage du bureau est fini)

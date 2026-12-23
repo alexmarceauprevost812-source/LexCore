@@ -12,6 +12,24 @@ uint32_t disque_secteurs(void);                           /* taille en secteurs 
 const char *disque_modele(void);
 int      disque_lire(uint32_t lba, uint32_t nombre, void *tampon);
 int      disque_ecrire(uint32_t lba, uint32_t nombre, const void *tampon);
+
+/* La securite des vrais PC : un disque physique est verrouille (lecture seule, dans les
+ * pilotes AHCI et PIO) tant qu'on n'a pas lu sur lui l'etiquette d'un disque de LexCore.
+ * disque_verrouiller_toujours : meme celui-la (mode "vraie-machine"), sans retour. */
+#define DISQUE_ETIQUETTE "LEXCORE"          /* posee par outils/disque.sh (mke2fs -L) */
+void     disque_verrouiller_toujours(void);
+int      disque_physique_permis(void);     /* les pilotes : 1 si on peut ecrire ; sinon compte un refus */
+int      disque_physique_verrouille(void);
+uint32_t disque_physique_refus(void);
+int      disque_physique_init(void);       /* trouver le disque du PC, sans rien y ecrire */
+int      disque_physique_present(void);
+const char *disque_physique_modele(void);
+const char *disque_physique_pilote(void);
+uint32_t disque_physique_secteurs(void);
+int      disque_physique_essai_ecrire(uint32_t lba, const void *secteur);   /* essais=verrou seulement */
+/* La racine en memoire : une image ext2 que le chargeur a mise en RAM (module Multiboot) */
+void     disque_memoire(uint32_t phys, uint32_t octets);
+int      disque_en_memoire(void);
 int      disque_vider(void);                              /* sync : vider le cache du disque */
 void     disque_forcer_pio(void);                         /* avant disque_init : "disque=pio" */
 const char *disque_pilote(void);                          /* "AHCI, DMA" ou "ATA, PIO" */

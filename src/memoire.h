@@ -19,6 +19,7 @@ uint32_t pmm_autres_proprietaires(uint32_t adresse);
 uint32_t pmm_pages_libres(void);
 uint32_t pmm_pages_totales(void);
 uint32_t pmm_limite(void);             /* fin de la RAM utilisable */
+void     pmm_reserver(uint32_t debut, uint32_t fin);   /* juste apres pmm_init : un module du chargeur */
 
 /* Pagination */
 #define PAGE_PRESENTE   0x1
@@ -56,6 +57,7 @@ uint32_t pages_traduire(uint32_t virt); /* 0 si non associee */
  * dans la zone MMIO, sans cache (le processeur ne doit pas garder de vieille valeur).
  * Rend l'adresse virtuelle, ou 0 si la zone est pleine. */
 volatile void *pages_mmio(uint32_t phys, uint32_t taille);
+void *pages_fenetre(uint32_t phys);      /* une page de RAM au-dela de RAM_MAX ; interruptions coupees */
 
 /* Espaces memoire des processus */
 uint32_t *pages_noyau(void);

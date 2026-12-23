@@ -120,6 +120,16 @@ volatile void *pages_mmio(uint32_t phys, uint32_t taille) {
     return (volatile void *)(virt + (phys & 0xFFF));
 }
 
+/* Une seule page, qu'on promene : pour lire l'image du disque en memoire quand le chargeur
+ * l'a mise plus haut que la carte directe. L'appelant coupe les interruptions. */
+void *pages_fenetre(uint32_t phys) {
+    static uint32_t virt;
+    if (!virt) { virt = mmio_suivant; mmio_suivant += TAILLE_PAGE; }
+    pages_associer(virt, phys & ~0xFFFu, PAGE_ECRITURE);
+    __asm__ volatile ("invlpg (%0)" : : "r"(virt) : "memory");
+    return (void *)virt;
+}
+
 /* Pages d'un programme associees ou promises (pour RLIMIT_AS) : on parcourt
  * seulement les tables qui existent sous 0xC0000000 */
 uint32_t pages_comptees(uint32_t *rep_phys) {

@@ -264,6 +264,7 @@ test: all
 	$(MAKE) --no-print-directory test-texte
 	$(MAKE) --no-print-directory test-arret
 	$(MAKE) --no-print-directory test-lent
+	$(MAKE) --no-print-directory test-verrou
 	$(MAKE) --no-print-directory test-x
 
 # Jamais d'ecran noir : sans ecran graphique (QEMU -kernel) et avec ecran=texte (GRUB),
@@ -279,6 +280,13 @@ test-lent: all
 # "arret redemarrer" et la commande "eteindre" du shell : la machine repart, puis s'eteint
 test-arret: all
 	sh outils/test-arret.sh $(NOYAU) $(DISQUE) $(dir $(RACINE))
+
+# La securite des vrais PC : la racine en memoire, et le disque du PC verrouille
+MEMOIRE := $(dir $(RACINE))memoire.img
+$(MEMOIRE): $(DISQUE) outils/disque-memoire.sh outils/disque.sh
+	sh outils/disque-memoire.sh $(RACINE) $@
+test-verrou: all $(MEMOIRE)
+	sh outils/test-verrou.sh $(NOYAU) $(MEMOIRE) $(dir $(RACINE))
 
 # LexOS dans une fenetre, pour essayer soi-meme (le disque est jete a la fin)
 voir: all
@@ -353,4 +361,4 @@ test-wine: all
 clean:
 	rm -rf build
 
-.PHONY: voir all run test test-pio test-panne test-texte test-arret test-lent test-x test-endurance test-endurance-wine test-endurance-x test-wine clean
+.PHONY: voir test-verrou all run test test-pio test-panne test-texte test-arret test-lent test-x test-endurance test-endurance-wine test-endurance-x test-wine clean

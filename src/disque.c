@@ -1,16 +1,55 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - le disque : AHCI (DMA) s'il y a une carte AHCI, sinon l'ancien pilote
- * ATA PIO (attente active, sans interruption disque), garde en secours. */
+ * ATA PIO (attente active, sans interruption disque), garde en secours. Ou bien la racine
+ * est en memoire (module du chargeur), et le disque du PC n'est que regarde. */
 #include "disque.h"
 #include "tache.h"
 #include "interruptions.h"
 #include "io.h"
 #include "ahci.h"
+#include "memoire.h"
+
+void *memcpy(void *dest, const void *src, __SIZE_TYPE__ n);     /* memfonctions.c */
 
 static int avec_ahci, pio_force;
 void disque_forcer_pio(void) { pio_force = 1; }
-const char *disque_pilote(void) { return avec_ahci ? "AHCI, DMA" : "ATA, PIO"; }
-int disque_rapide(void) { return avec_ahci; }
+
+/* ---------- Le verrou d'ecriture ---------- */
+static int verrou_ecriture = 1, verrou_toujours;
+static uint32_t refus;
+void disque_verrouiller_toujours(void) { verrou_toujours = verrou_ecriture = 1; }
+int  disque_physique_verrouille(void) { return verrou_ecriture; }
+uint32_t disque_physique_refus(void) { return refus; }
+int  disque_physique_permis(void) {
+    if (!verrou_ecriture) return 1;
+    refus++;
+    return 0;
+}
+
+/* ---------- La racine en memoire ---------- */
+static uint32_t ram_phys, ram_secteurs;
+void disque_memoire(uint32_t phys, uint32_t octets) { ram_phys = phys; ram_secteurs = octets / 512; }
+int  disque_en_memoire(void) { return ram_secteurs != 0; }
+
+static int ram_copier(uint32_t lba, uint32_t nombre, void *tampon, int ecrire) {
+    if (lba + nombre > ram_secteurs || lba + nombre < lba) return -1;
+    uint8_t *p = tampon;
+    while (nombre) {                           /* page par page : l'image peut etre plus haut que la carte directe */
+        uint32_t phys = ram_phys + lba * 512, dans = phys & (TAILLE_PAGE - 1);
+        uint32_t n = (TAILLE_PAGE - dans) / 512;
+        if (n > nombre) n = nombre;
+        uint32_t f = irq_couper();
+        uint8_t *la = phys < pmm_limite() ? (uint8_t *)PHYS(phys) : (uint8_t *)pages_fenetre(phys) + dans;
+        if (ecrire) memcpy(la, p, n * 512); else memcpy(p, la, n * 512);
+        irq_restaurer(f);
+        lba += n; nombre -= n; p += n * 512;
+    }
+    return 0;
+}
+
+const char *disque_physique_pilote(void) { return avec_ahci ? "AHCI, DMA" : "ATA, PIO"; }
+const char *disque_pilote(void) { return ram_secteurs ? "en memoire" : disque_physique_pilote(); }
+int disque_rapide(void) { return ram_secteurs || avec_ahci; }
 
 #define BASE      0x1F0
 #define CONTROLE  0x3F6
@@ -66,8 +105,29 @@ static void ecrire_mots(const uint16_t *src, int n) {
 }
 
 static int pio_init(void);
+static int pio_lire(uint32_t lba, uint32_t nombre, void *tampon);
+
+/* Un disque de LexCore : ext2 sur tout le disque, avec notre etiquette. Celui d'un PC (une
+ * table de partitions, Windows, Linux...) ne l'a jamais : il reste verrouille. */
+static int disque_de_lexcore(void) {
+    static uint8_t super[1024];
+    if ((avec_ahci ? ahci_lire(2, 2, super) : pio_lire(2, 2, super)) < 0) return 0;
+    if (super[56] != 0x53 || super[57] != 0xEF) return 0;
+    const char *e = DISQUE_ETIQUETTE;
+    int i = 0;
+    for (; e[i]; i++) if (super[120 + i] != (uint8_t)e[i]) return 0;
+    return super[120 + i] == 0;
+}
 
 int disque_init(void) {
+    if (ram_secteurs) return 0;
+    if (verrou_toujours) return -1;            /* vraie machine sans image en memoire : on ne monte rien du PC */
+    if (disque_physique_init() < 0) return -1;
+    if (disque_de_lexcore()) verrou_ecriture = 0;
+    return 0;
+}
+
+int disque_physique_init(void) {
     avec_ahci = 0;
     if (!pio_force && ahci_init() == 0) { avec_ahci = 1; return 0; }
     return pio_init();
@@ -98,8 +158,11 @@ static int pio_init(void) {
     return 0;
 }
 
-uint32_t disque_secteurs(void) { return avec_ahci ? ahci_secteurs() : secteurs; }
-const char *disque_modele(void) { return avec_ahci ? ahci_modele() : modele; }
+int disque_physique_present(void) { return avec_ahci || present; }
+uint32_t disque_physique_secteurs(void) { return avec_ahci ? ahci_secteurs() : secteurs; }
+const char *disque_physique_modele(void) { return avec_ahci ? ahci_modele() : modele; }
+uint32_t disque_secteurs(void) { return ram_secteurs ? ram_secteurs : disque_physique_secteurs(); }
+const char *disque_modele(void) { return ram_secteurs ? "image chargee par GRUB" : disque_physique_modele(); }
 
 static int sale;                               /* des ecritures pas encore videes du cache du disque */
 
@@ -113,7 +176,11 @@ static void preparer(uint32_t lba, uint32_t nombre, uint8_t cmd) {   /* nombre :
 }
 
 static int disque_lire_seul(uint32_t lba, uint32_t nombre, void *tampon) {
-    if (avec_ahci) return ahci_lire(lba, nombre, tampon);
+    if (ram_secteurs) return ram_copier(lba, nombre, tampon, 0);
+    return avec_ahci ? ahci_lire(lba, nombre, tampon) : pio_lire(lba, nombre, tampon);
+}
+
+static int pio_lire(uint32_t lba, uint32_t nombre, void *tampon) {
     if (!present || lba + nombre > secteurs) return -1;
     uint16_t *p = tampon;
     int res = 0;
@@ -136,10 +203,20 @@ static int disque_lire_seul(uint32_t lba, uint32_t nombre, void *tampon) {
 static uint32_t pannes;                 /* essais : ecritures qui doivent encore echouer */
 void disque_essai_panne(uint32_t n) { pannes = n; }
 
+static int pio_ecrire(uint32_t lba, uint32_t nombre, const void *tampon);
 static int disque_ecrire_seul(uint32_t lba, uint32_t nombre, const void *tampon) {
     if (pannes) { pannes--; return -1; }
-    if (avec_ahci) return ahci_ecrire(lba, nombre, tampon);
+    if (ram_secteurs) return ram_copier(lba, nombre, (void *)tampon, 1);
+    return avec_ahci ? ahci_ecrire(lba, nombre, tampon) : pio_ecrire(lba, nombre, tampon);
+}
+
+int disque_physique_essai_ecrire(uint32_t lba, const void *secteur) {
+    return avec_ahci ? ahci_ecrire(lba, 1, secteur) : pio_ecrire(lba, 1, secteur);
+}
+
+static int pio_ecrire(uint32_t lba, uint32_t nombre, const void *tampon) {
     if (!present || lba + nombre > secteurs) return -1;
+    if (!disque_physique_permis()) return -1;  /* avant tout : aucune commande d'ecriture ne part */
     const uint16_t *p = tampon;
     int res = 0;
     uint32_t f = irq_couper();
@@ -163,6 +240,7 @@ static int disque_ecrire_seul(uint32_t lba, uint32_t nombre, const void *tampon)
 /* Vider le cache du disque (FLUSH CACHE) : comme Linux, seulement pour sync/fsync
  * et toutes les quelques secondes, pas apres chaque secteur (tres lent). */
 static int disque_vider_seul(void) {
+    if (ram_secteurs) return 0;
     if (avec_ahci) return ahci_vider();
     if (!present) return -1;
     uint32_t f = irq_couper();
