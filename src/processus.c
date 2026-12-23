@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - chargeur ELF
- * Lit le fichier, cree un espace memoire neuf, y copie chaque segment PT_LOAD,
+ * Lit l'en-tete, cree un espace memoire neuf, y lit chaque segment PT_LOAD (morceau par
+ * morceau : le programme entier ne passe jamais par le tas du noyau),
  * prepare la pile de demarrage exactement comme Linux (argc, argv, envp, auxv)
  * et lance le processus. Fonctionne pour nos programmes et pour les
  * programmes Linux statiques compiles avec gcc + glibc. */
@@ -117,10 +118,29 @@ static uint32_t elf_etendue(const uint8_t *image, uint32_t *bas) {
     return maxi > *bas ? maxi - *bas : 0;
 }
 
-/* Copie les segments PT_LOAD dans l'espace rep, decales de "decalage" */
+/* Lit un bout du fichier et le range dans l'espace rep, par morceaux. Avant la v0.51, tout
+ * le fichier passait par le tas : deux busybox lances en meme temps le faisaient grossir
+ * de 2 Mo, pour toujours (vu par l'endurance graphique : 2068 Ko, un busybox). */
+#define MORCEAU 65536u
+
+static int lire_dans(uint32_t *rep, uint32_t virt, const struct fichier_info *f, uint32_t pos, uint32_t n) {
+    if (!n) return 0;
+    uint8_t *tampon = kmalloc(n < MORCEAU ? n : MORCEAU);
+    int r = tampon ? 0 : -4;
+    while (n && !r) {
+        uint32_t m = n < MORCEAU ? n : MORCEAU;
+        if (fs_lire(f, pos, tampon, m) != (int)m) { r = -4; break; }
+        ecrire_dans(rep, virt, tampon, m);
+        virt += m; pos += m; n -= m;
+    }
+    kfree(tampon);
+    return r;
+}
+
+/* Place les segments PT_LOAD du fichier f (sa tete : image) dans l'espace rep, decales de "decalage" */
 struct elf_place { uint32_t entree, phdr, fin; };
 
-static int elf_placer(uint32_t *rep, const uint8_t *image, uint32_t taille, uint32_t decalage,
+static int elf_placer(uint32_t *rep, const struct fichier_info *f, const uint8_t *image, uint32_t decalage,
                       struct elf_place *res) {
     const struct elf_entete *e = (const struct elf_entete *)image;
     const struct elf_segment *seg = (const struct elf_segment *)(image + e->ph_pos);
@@ -131,9 +151,10 @@ static int elf_placer(uint32_t *rep, const uint8_t *image, uint32_t taille, uint
         uint32_t debut = seg->virt + decalage, fin = debut + seg->taille_memoire;
         if (debut < ESPACE_UTILISATEUR_DEBUT || fin > MMAP_HAUT || fin < debut ||
             seg->taille_fichier > seg->taille_memoire ||
-            seg->decalage > taille || seg->taille_fichier > taille - seg->decalage) return -3;
+            seg->decalage > f->taille || seg->taille_fichier > f->taille - seg->decalage) return -3;
         if (processus_preparer_pages(rep, debut, fin) < 0) return -4;
-        ecrire_dans(rep, debut, image + seg->decalage, seg->taille_fichier);
+        int lu = lire_dans(rep, debut, f, seg->decalage, seg->taille_fichier);
+        if (lu < 0) return lu;
         if (fin > res->fin) res->fin = fin;
         if (!res->phdr && seg->decalage <= e->ph_pos && e->ph_pos < seg->decalage + seg->taille_fichier)
             res->phdr = debut + (e->ph_pos - seg->decalage);
@@ -143,16 +164,30 @@ static int elf_placer(uint32_t *rep, const uint8_t *image, uint32_t taille, uint
     return 0;
 }
 
-#define PROGRAMME_MAX (64u << 20)   /* plus gros programme accepte (lu en entier dans le noyau) */
+#define PROGRAMME_MAX (64u << 20)   /* plus gros programme accepte */
 
-static uint8_t *lire_fichier(const char *chemin, uint32_t *taille) {
-    struct fichier_info f;
-    if (fs_chercher(chemin, &f) < 0 || f.dossier || !f.taille || f.taille > PROGRAMME_MAX) return 0;
-    uint8_t *image = kmalloc(f.taille);
-    if (!image) return 0;
-    if (fs_lire(&f, 0, image, f.taille) != (int)f.taille) { kfree(image); return 0; }
-    *taille = f.taille;
+static uint8_t *lire_debut(const struct fichier_info *f, uint32_t n) {
+    uint8_t *image = n ? kmalloc(n) : 0;
+    if (image && fs_lire(f, 0, image, n) != (int)n) { kfree(image); return 0; }
     return image;
+}
+
+/* La tete d'un programme : sa premiere page, ou plus si ses en-tetes ELF vont plus loin.
+ * Un .exe est lu en entier (le Portail relie ses importations). *lus : ce qui est lu. */
+static uint8_t *lire_tete(const struct fichier_info *f, uint32_t *lus) {
+    *lus = f->taille < TAILLE_PAGE ? f->taille : TAILLE_PAGE;
+    uint8_t *image = lire_debut(f, *lus);
+    if (!image) return 0;
+    const struct elf_entete *e = (const struct elf_entete *)image;
+    uint32_t veut = *lus;
+    if (portail_est_windows(image, *lus)) veut = f->taille;
+    else if (*lus >= sizeof *e && e->magie == ELF_MAGIE && e->ph_taille == sizeof(struct elf_segment) && e->ph_pos <= f->taille &&
+             e->ph_nombre <= (f->taille - e->ph_pos) / sizeof(struct elf_segment))
+        veut = e->ph_pos + e->ph_nombre * sizeof(struct elf_segment);
+    if (veut <= *lus) return image;
+    kfree(image);
+    *lus = veut;
+    return lire_debut(f, veut);
 }
 
 /* Le Portail confie les .exe a Wine (comme binfmt_misc sous Linux) :
@@ -349,7 +384,7 @@ static int charger(const char *chemin, char *const argv[], char *const envp[], s
     if (fs_droit(&f, DROIT_LIRE) < 0) return -9;   /* il faut au moins pouvoir le lire */
     if (f.taille > PROGRAMME_MAX) return -7;
     uint32_t taille_image = 0;
-    uint8_t *image = lire_fichier(chemin, &taille_image);
+    uint8_t *image = lire_tete(&f, &taille_image);
     if (!image) return f.taille ? -4 : -2;
 
     /* Le Portail : un .exe Windows part vers le monde Windows, par Wine s'il est la */
@@ -398,16 +433,17 @@ static int charger(const char *chemin, char *const argv[], char *const envp[], s
     for (int i = 0; i < e->ph_nombre; i++, seg++) {
         if (seg->type != PT_INTERP) continue;
         if (seg->taille_fichier < 2 || seg->taille_fichier > sizeof interp ||
-            seg->decalage > taille_image - seg->taille_fichier) { kfree(image); return -2; }
-        for (uint32_t k = 0; k < seg->taille_fichier; k++) interp[k] = (char)image[seg->decalage + k];
+            seg->taille_fichier > f.taille || seg->decalage > f.taille - seg->taille_fichier ||
+            fs_lire(&f, seg->decalage, interp, seg->taille_fichier) != (int)seg->taille_fichier) { kfree(image); return -2; }
         interp[seg->taille_fichier - 1] = 0;
     }
     uint8_t *image_interp = 0;
     uint32_t taille_interp = 0;
     struct fichier_info fi;
-    if (interp[0] && fs_chercher(interp, &fi) == 0 && fs_droit(&fi, DROIT_EXEC) < 0) { kfree(image); return -9; }
     if (interp[0]) {
-        image_interp = lire_fichier(interp, &taille_interp);
+        int la = fs_chercher(interp, &fi) == 0 && !fi.dossier && fi.taille && fi.taille <= PROGRAMME_MAX;
+        if (la && fs_droit(&fi, DROIT_EXEC) < 0) { kfree(image); return -9; }
+        if (la) image_interp = lire_tete(&fi, &taille_interp);
         if (!image_interp || !elf_valide(image_interp, taille_interp, 1)) {
             kfree(image); kfree(image_interp);
             return -6;
@@ -418,13 +454,13 @@ static int charger(const char *chemin, char *const argv[], char *const envp[], s
     if (!rep) { kfree(image); kfree(image_interp); return -4; }
 
     struct elf_place prog, ld = { 0, 0, 0 };
-    int erreur = elf_placer(rep, image, taille_image, decalage, &prog);
+    int erreur = elf_placer(rep, &f, image, decalage, &prog);
     uint32_t mmap_bas = MMAP_HAUT, base_interp = 0;
     if (!erreur && image_interp) {
         /* l'interpreteur va tout en haut de la zone mmap, comme sous Linux */
         uint32_t bas_i = 0, etendue = elf_etendue(image_interp, &bas_i);
         base_interp = (MMAP_HAUT - etendue - TAILLE_PAGE) & ~0xFFFu;
-        erreur = elf_placer(rep, image_interp, taille_interp, base_interp - bas_i, &ld);
+        erreur = elf_placer(rep, &fi, image_interp, base_interp - bas_i, &ld);
         mmap_bas = base_interp;
     }
     uint32_t adresse_phdr = prog.phdr, fin_programme = prog.fin;

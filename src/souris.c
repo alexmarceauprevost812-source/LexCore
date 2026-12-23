@@ -142,7 +142,8 @@ static void souris_irq(struct registres *r) {
 }
 
 static int essayer(void) {
-    while (inb(0x64) & 1) inb(0x60);
+    if (inb(0x64) == 0xFF) return 0;             /* pas de controleur PS/2 dans ce PC */
+    ps2_vider();
     if (!controleur(0xA8)) return 0;             /* allumer le port auxiliaire */
     if (!controleur(0x20)) return 0;             /* lire l'octet de configuration */
     int c = -1;
@@ -161,7 +162,7 @@ static int essayer(void) {
 int souris_init(void) {
     if (!essayer()) {                            /* pas de souris : on referme le port auxiliaire */
         controleur(0xA7);
-        while (inb(0x64) & 1) inb(0x60);
+        ps2_vider();
         return 0;
     }
     presente = 1;

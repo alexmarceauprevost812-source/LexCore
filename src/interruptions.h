@@ -40,3 +40,4 @@ uint32_t horloge_tsc_par_tic(void);                      /* cycles par tic (0 : 
 uint64_t horloge_tsc(void);
 
 void clavier_init(void);
+void ps2_vider(void);                       /* le tampon du controleur PS/2, meme s'il n'y en a pas */

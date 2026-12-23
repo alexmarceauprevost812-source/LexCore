@@ -82,6 +82,7 @@ void   tas_init(void);
 void  *kmalloc(size_t taille);
 void   kfree(void *ptr);
 size_t tas_utilise(void);
+size_t tas_pic(int recommencer);        /* le plus qu'il a servi depuis le dernier tas_pic(1) */
 size_t tas_taille(void);
 
 /* Copie vers ou depuis la memoire d'un programme (copie.S) : 0, ou -EFAULT si une

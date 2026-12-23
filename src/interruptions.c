@@ -362,7 +362,17 @@ static void clavier_touche(struct registres *r) {
     clavier_materiel(inb(0x60));
 }
 
+/* Vider le tampon du controleur PS/2. Borne : un PC sans ce controleur repond toujours FF,
+ * "il y a un octet", et le noyau y resterait pris pour de bon au demarrage. */
+void ps2_vider(void) {
+    for (int i = 0; i < 256; i++) {
+        uint8_t s = inb(0x64);
+        if (s == 0xFF || !(s & 1)) return;
+        inb(0x60);
+    }
+}
+
 void clavier_init(void) {
-    while (inb(0x64) & 1) inb(0x60);          /* vider le tampon */
+    ps2_vider();
     irq_installer(1, clavier_touche);
 }

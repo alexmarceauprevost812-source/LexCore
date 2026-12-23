@@ -205,9 +205,23 @@ void console_effacer(void) {
     irq_restaurer(f);
 }
 
-void console_init(void) {
+/* Quand le chargeur a deja allume l'ecran graphique, la memoire du mode texte (B8000) ne
+ * repond plus : ce qu'on y ecrit est perdu, et relire donne des FF (des "y" blancs a
+ * l'ecran). Les premieres lignes vont alors dans "depart", en RAM, jusqu'a console_graphique. */
+static uint16_t depart[80 * 25];
+static uint16_t *vga_texte;                    /* la vraie memoire du mode texte, si vga est "depart" */
+
+void console_init(int deja_graphique) {
     serie_init();
+    if (deja_graphique) { vga_texte = (uint16_t *)vga; vga = depart; }
     console_effacer();
+}
+
+void console_rester_texte(void) {              /* finalement pas d'ecran graphique : tout remettre en B8000 */
+    if (!vga_texte) return;
+    for (int i = 0; i < 80 * 25; i++) vga_texte[i] = depart[i];
+    vga = vga_texte;
+    vga_texte = 0;
 }
 
 static uint16_t vers_police(uint32_t c);

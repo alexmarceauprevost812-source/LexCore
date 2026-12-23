@@ -28,7 +28,7 @@
 #include "io.h"
 
 static size_t tas_net(void);
-#define LEXCORE_VERSION "0.50"
+#define LEXCORE_VERSION "0.51"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -752,12 +752,16 @@ static void essais_busybox(void) {
     if (fs_chercher("/bin/busybox", &f) < 0) { kprintf("  (BusyBox absent du disque : essais sautes)\n"); return; }
     /* combien de nombres de 1 a 1000 contiennent un 7 ? (reponse : 271) */
     char *argv[] = { "sh", "-c", "seq 1 1000 | grep 7 | wc -l > /essais/busybox.txt", 0 };
+    uint32_t taille = f.taille, avant = (uint32_t)tas_pic(1);
     int id = processus_lancer("/bin/sh", argv);
     if (id > 0) tache_attendre((uint32_t)id);
+    uint32_t pris = (uint32_t)tas_pic(0) - avant;
     char lu[8] = {0};
     verifier(id > 0 && tache_dernier_code() == 0 && fs_chercher("/essais/busybox.txt", &f) == 0
              && fs_lire(&f, 0, lu, 4) == 4 && commence_par(lu, "271\n"),
              "BusyBox : sh lance \"seq | grep | wc > fichier\" (tubes + redirection)");
+    if (pris > taille / 4) kprintf("  (le tas du noyau a servi %u Ko de plus)\n", pris / 1024);
+    verifier(pris <= taille / 4, "BusyBox : les programmes se chargent par morceaux, jamais en entier dans le tas du noyau");
     fs_supprimer("/essais/busybox.txt", 0);
 }
 
@@ -1100,10 +1104,17 @@ static void tache_horloge(void *arg) {
     }
 }
 
+/* "bureau" sur la ligne du noyau (la cle USB) : le bureau part tout seul */
+static void tache_bureau(void *arg) {
+    (void)arg;
+    int code = lancer_et_attendre("/usr/bin/lexos-demarrer");
+    kprintf("\nLe bureau s'est arrete (code %d). Tape \"aide\" pour voir les commandes.\n", code);
+}
+
 static uint32_t module_debut, module_fin;
 
 void kmain(uint32_t magie, struct multiboot_info *mbi) {
-    console_init();
+    console_init(magie == MULTIBOOT_MAGIE && (mbi->drapeaux & MB_DRAPEAU_ECRAN) && mbi->ecran_type == 1);
 
     console_couleur(JAUNE, NOIR);
     kputs("  _                 ____\n"
@@ -1129,6 +1140,9 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
         ligne_noyau[i] = 0;
         if (i) kprintf("       ligne de commande : %s\n", ligne_noyau);
     }
+    /* Multiboot 1 ne le dit pas : c'est le menu de GRUB qui l'ajoute ($grub_platform) */
+    if (option("micrologiciel=efi")) kprintf("       Demarre par : UEFI\n");
+    else if (option("micrologiciel=pc")) kprintf("       Demarre par : BIOS\n");
 
     gdt_init();          ok("GDT (segments memoire)");
     idt_init();          ok("IDT (table des interruptions)");
@@ -1150,15 +1164,21 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
     {   /* l'ecran graphique que le chargeur a prepare ; sinon, le mode texte VGA */
         char raison[192] = "";
         if (option("ecran=texte")) {
+            console_rester_texte();
             kprintf("       Ecran : mode texte VGA (option ecran=texte)\n");
             if (mbi->drapeaux & MB_DRAPEAU_ECRAN)
                 kprintf("       (le chargeur donnait %u x %u x %u, type %u)\n", mbi->ecran_largeur, mbi->ecran_hauteur,
                         (uint32_t)mbi->ecran_bpp, (uint32_t)mbi->ecran_type);
         }
-        else if (console_graphique(mbi, raison))
+        else if (console_graphique(mbi, raison)) {
+            static char ligne[256];
+            int garde = 0;
+            for (int y = 0; y < 25; y++) { console_lire_ligne(y, ligne); if (commence_par(ligne, "LexCore v")) garde = 1; }
             kprintf("[ OK ] Ecran graphique %u x %u (donne par le chargeur), console de %u x %u cases\n",
                     console_fb()->largeur, console_fb()->hauteur, console_largeur(), console_fb()->hauteur / 16);
-        else kprintf("       Ecran : mode texte VGA (%s)\n", raison);
+            verifier(garde, "Ecran graphique : les lignes ecrites avant lui sont gardees");
+        }
+        else { console_rester_texte(); kprintf("       Ecran : mode texte VGA (%s)\n", raison); }
     }
     essais_memoire();
 
@@ -1232,6 +1252,7 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
     kputs("\nLexCore est pret. Tape \"aide\" pour voir les commandes.\n\n");
     console_couleur(GRIS_CLAIR, NOIR);
 
+    if (option("bureau") && console_fb()) tache_creer("bureau", tache_bureau, 0);
     tache_creer("shell", shell_tache, 0);
     for (;;) tache_dormir(1000);               /* le noyau se repose ; le shell prend le relais */
 }

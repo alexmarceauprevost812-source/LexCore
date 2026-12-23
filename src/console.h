@@ -9,7 +9,8 @@ enum couleur {
     ROUGE_CLAIR = 12, ROSE = 13, JAUNE = 14, BLANC = 15
 };
 
-void console_init(void);
+void console_init(int deja_graphique);   /* 1 : le chargeur a deja allume l'ecran graphique */
+void console_rester_texte(void);
 void console_couleur(enum couleur texte, enum couleur fond);
 void console_effacer(void);
 void console_ecrire_a(int x, int y, const char *s, enum couleur texte, enum couleur fond);

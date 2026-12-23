@@ -50,6 +50,7 @@ char entree_lire(void) {
 
 static void serie_recu(struct registres *r) {
     (void)r;
+    if (inb(COM1 + 5) == 0xFF) return;         /* pas de port serie dans ce PC */
     while (inb(COM1 + 5) & 1) {
         terminal_recevoir((char)inb(COM1));   /* les touches brutes, comme un vrai terminal */
     }

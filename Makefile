@@ -148,7 +148,7 @@ build/windows/%.exe: windows/%.c $(if $(findstring externe/,$(MINGW_CC)),$(MINGW
 	@mkdir -p build/windows
 	$(MINGW_CC) -O2 -Wall -Wextra -nostdlib -ffreestanding -e _debut -s $< -o $@ -lkernel32
 
-$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) $(XORG_FAIT) $(BUREAU) bureau/lexos-bureau.sh xorg/XTerm xorg/xorg.conf xorg/twmrc Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
+$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) $(XORG_FAIT) $(BUREAU) bureau/lexos-bureau.sh bureau/lexos-demarrer.sh xorg/XTerm xorg/xorg.conf xorg/twmrc Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
 	@mkdir -p build
 	rm -rf $(RACINE) && mkdir -p $(dir $(RACINE)) && cp -r racine $(RACINE)
 	mkdir -p $(RACINE)/bin && cp $(PROGS) $(LINUX) $(RACINE)/bin/
@@ -157,6 +157,7 @@ $(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) 
 	cat xorg/XTerm >> $(RACINE)/etc/X11/app-defaults/XTerm
 	cp $(BUREAU) $(RACINE)/usr/bin/
 	install -m 755 bureau/lexos-bureau.sh $(RACINE)/usr/bin/lexos-bureau
+	install -m 755 bureau/lexos-demarrer.sh $(RACINE)/usr/bin/lexos-demarrer
 	cp $(WINDOWS) $(RACINE)/bin/
 	mkdir -p $(RACINE)/lib $(RACINE)/lib32
 	for l in $(LIBS_I386); do cp -L $$($(CC) -m32 -print-file-name=$$l) $(RACINE)/lib32/$$l; done
@@ -265,6 +266,7 @@ test: all
 	$(MAKE) --no-print-directory test-arret
 	$(MAKE) --no-print-directory test-lent
 	$(MAKE) --no-print-directory test-verrou
+	$(MAKE) --no-print-directory test-iso
 	$(MAKE) --no-print-directory test-x
 
 # Jamais d'ecran noir : sans ecran graphique (QEMU -kernel) et avec ecran=texte (GRUB),
@@ -287,6 +289,14 @@ $(MEMOIRE): $(DISQUE) outils/disque-memoire.sh outils/disque.sh
 	sh outils/disque-memoire.sh $(RACINE) $@
 test-verrou: all $(MEMOIRE)
 	sh outils/test-verrou.sh $(NOYAU) $(MEMOIRE) $(dir $(RACINE))
+
+# L'ISO de la cle USB : LexOS en memoire, pour essayer sans installer, sur un PC BIOS ou UEFI
+CLE := build/lexos-cle.iso
+$(CLE): $(NOYAU) $(MEMOIRE) outils/iso.sh
+	MEMOIRE=$(MEMOIRE) sh outils/iso.sh $(NOYAU) $@ vraie-machine bureau
+iso-cle: $(CLE)
+test-iso: all $(CLE)
+	sh outils/test-iso.sh $(CLE) $(dir $(RACINE))
 
 # LexOS dans une fenetre, pour essayer soi-meme (le disque est jete a la fin)
 voir: all
@@ -361,4 +371,4 @@ test-wine: all
 clean:
 	rm -rf build
 
-.PHONY: voir test-verrou all run test test-pio test-panne test-texte test-arret test-lent test-x test-endurance test-endurance-wine test-endurance-x test-wine clean
+.PHONY: voir test-verrou iso-cle test-iso all run test test-pio test-panne test-texte test-arret test-lent test-x test-endurance test-endurance-wine test-endurance-x test-wine clean

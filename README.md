@@ -39,7 +39,34 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.50 (la sécurité des vrais PC, et le disque en mémoire)
+## État actuel : v0.51 (la clé USB : BIOS et UEFI)
+
+**`make iso-cle` fabrique l'ISO de la clé USB : LexOS démarre en mémoire et affiche son bureau tout seul, sur un PC BIOS ou UEFI, sans rien installer.** Le fichier est `build/lexos-cle.iso` (172 Mo). **Ce n'est pas encore le moment de l'essayer sur un vrai PC** : l'horloge et le guide viennent d'abord.
+
+- **Une seule ISO pour les deux** : elle contient le GRUB des PC BIOS et celui des PC UEFI. Le menu attend 10 secondes. Le premier choix, « LexOS, essayer sans installer », est le mode `vraie-machine` de la v0.50 : les disques du PC restent verrouillés.
+- **« LexOS, mode texte »** est le choix de secours, en BIOS seulement : ce mode d'écran n'existe pas en UEFI.
+- **Le bureau part seul** (option `bureau` du noyau, `lexos-demarrer`) : plus besoin de taper de commande.
+
+**Trois défauts trouvés en chemin, qui auraient touché de vrais PC :**
+- sans contrôleur PS/2 (bien des PC récents), LexCore restait gelé au démarrage : il attendait la fin d'un tampon qui répond toujours « encore un octet » ;
+- en UEFI, le disque du PC n'était pas vu : le micrologiciel éteint les ports SATA en partant. Le pilote AHCI les réveille maintenant lui-même ;
+- les premières lignes du démarrage étaient perdues, avec des cases blanches à leur place.
+
+**Un quatrième, trouvé par l'endurance graphique** : la mémoire libre baissait parfois d'un coup de 2068 Ko, la taille exacte de BusyBox. Pour lancer un programme, le noyau le copiait d'abord en entier dans son tas. Quand plusieurs programmes partaient en même temps, le tas grossissait, et il ne rapetisse jamais. Les programmes Linux se chargent maintenant par morceaux de 64 Ko, et un essai du démarrage surveille le tas. (Un `.exe` passe encore en entier : le Portail en a besoin.)
+
+**Essais :** **`make test-iso`** (nouveau, dans `make test`) branche la même ISO comme une clé USB sur trois PC de QEMU : BIOS, UEFI, et UEFI sans PS/2 ni port série. La console puis le bureau doivent être à l'écran, sans que personne ne tape rien, et le disque de chaque PC doit rester identique (sha256).
+
+**Contre-épreuve :** les trois corrections cassées exprès. Le premier passage n'en a attrapé qu'une : l'essai reprenait des photos jusqu'à en trouver une bonne. Il est plus sévère maintenant, et les trois tombent. Avec l'ancien chargeur de programmes, l'essai du tas tombe aussi (2206 Ko de plus).
+
+**Limites honnêtes :**
+- essayé dans QEMU seulement, avec SeaBIOS et OVMF ;
+- **un clavier et une souris USB ne marcheront que si le BIOS les fait passer pour du PS/2** (« USB legacy support »). Sur un PC sans PS/2, le bureau s'affiche, mais on ne peut rien y faire. Un pilote USB viendra plus tard ;
+- en UEFI, LexCore ne trouve pas l'ACPI : « Éteindre » arrête les programmes, mais ne coupe pas le courant ;
+- Secure Boot doit être désactivé ;
+- le côté Wine est vide : Wine n'est pas sur la clé ;
+- le pilote sait aussi remettre à zéro un lien SATA coupé, mais QEMU n'en a pas besoin : cette partie n'est pas prouvée.
+
+## v0.50 (la sécurité des vrais PC, et le disque en mémoire)
 
 **LexCore ne peut plus écrire sur un disque qui n'est pas à lui.** C'est la première marche vers la clé USB : avant d'essayer LexOS sur un vrai PC, il faut être sûr que Windows et les fichiers de ce PC ne risquent rien.
 
@@ -54,7 +81,7 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 
 **Limites honnêtes :**
 - essayé dans QEMU seulement, jamais sur un vrai PC ;
-- le bureau n'a pas encore été essayé à partir de l'image en mémoire, et l'ISO de la clé USB n'existe pas encore : c'est la prochaine version, avec l'UEFI ;
+- le bureau n'est pas essayé à partir de l'image en mémoire dans cette version (il l'est depuis la v0.51) ;
 - un disque qui porterait l'étiquette `LEXCORE` par hasard serait ouvert en écriture hors du mode `vraie-machine` ;
 - si GRUB plaçait l'image au-delà de 768 Mo, une autre façon de la lire prendrait le relais. Elle est écrite, mais GRUB ne l'a jamais fait dans les essais (384 Mo, 1 Go et 3 Go de RAM) ;
 - NVMe : LexCore n'a pas de pilote pour ces disques, donc il ne les voit pas.

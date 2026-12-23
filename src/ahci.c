@@ -34,6 +34,8 @@
 #define P_CI    0x38            /* commandes lancees : un bit par case */
 
 #define CMD_ST   0x0001         /* demarrer le traitement des commandes */
+#define CMD_SUD (1u << 1)                       /* demarrer le moteur, alimenter le port */
+#define CMD_POD (1u << 2)
 #define CMD_FRE  0x0010         /* recevoir les FIS */
 #define CMD_FR   0x4000
 #define CMD_CR   0x8000
@@ -254,6 +256,37 @@ static void arreter_port(void) {
     attendre_zero(port, P_CMD, CMD_FR);
 }
 
+/* Reveiller un port et lire sa signature. Un micrologiciel UEFI remet la carte a zero en
+ * partant : le lien est coupe et la signature perdue (FFFFFFFF). Le BIOS, lui, laisse le port
+ * pret. On rallume donc le lien (COMRESET) quand il le faut ; la signature arrive avec le
+ * premier message du disque, que la carte range dans notre memoire (FRE). Rien n'est ecrit
+ * sur le disque. Un port vide coute un dixieme de seconde. */
+static int reveiller_port(uint32_t page_liste) {
+    arreter_port();
+    ecrire(port, P_CLB, page_liste);
+    ecrire(port, P_CLBU, 0);
+    ecrire(port, P_FB, page_liste + 0x400);
+    ecrire(port, P_FBU, 0);
+    ecrire(port, P_IE, 0);                      /* on attend la fin nous-memes */
+    ecrire(port, P_SERR, 0xFFFFFFFFu);
+    ecrire(port, P_CMD, lire(port, P_CMD) | CMD_FRE | CMD_SUD | CMD_POD);
+    if ((lire(port, P_SSTS) & 0xF) != 3 || lire(port, P_SIG) == 0xFFFFFFFFu) {
+        ecrire(port, P_SCTL, (lire(port, P_SCTL) & ~0xFu) | 1);
+        tache_dormir(10);                       /* au moins 1 ms */
+        ecrire(port, P_SCTL, lire(port, P_SCTL) & ~0xFu);
+        for (int i = 0; i < 10 && (lire(port, P_SSTS) & 0xF) != 3; i++) tache_dormir(10);
+    }
+    if ((lire(port, P_SSTS) & 0xF) == 3) {      /* quelqu'un est la : un disque peut mettre 10 s a tourner */
+        for (int i = 0; i < 1000 && ((lire(port, P_TFD) & TFD_BSY) || lire(port, P_SIG) == 0xFFFFFFFFu); i++)
+            tache_dormir(10);
+        ecrire(port, P_SERR, 0xFFFFFFFFu);
+        ecrire(port, P_IS, 0xFFFFFFFFu);
+        if (lire(port, P_SIG) == 0x00000101) return 1;               /* un disque (pas un lecteur de CD) */
+    }
+    arreter_port();
+    return 0;
+}
+
 int ahci_init(void) {
     const struct pci_appareil *a = pci_chercher(0x01, 0x06, 0x01);
     if (!a || (a->bar[5] & 1) || !(a->bar[5] & ~0xFu)) return -1;   /* le BAR 5 doit etre en memoire */
@@ -269,16 +302,6 @@ int ahci_init(void) {
     }
     ecrire(hba, HBA_GHC, lire(hba, HBA_GHC) | GHC_AE);
 
-    uint32_t pi = lire(hba, HBA_PI);
-    port = 0;
-    for (int n = 0; n < 32 && !port; n++) {
-        if (!(pi & (1u << n))) continue;
-        volatile uint8_t *p = hba + 0x100 + n * 0x80;
-        if ((lire(p, P_SSTS) & 0xF) == 3 && lire(p, P_SIG) == 0x00000101) { port = p; masque_port = 1u << n; }
-    }
-    if (!port) return -1;
-
-    arreter_port();
     uint32_t page_liste = pmm_allouer(), page_table = pmm_allouer();
     if (!page_liste || !page_table) return -1;
     for (uint32_t i = 0; i < PAGES_TAMPON; i++) if (!(tampon_phys[i] = pmm_allouer())) return -1;
@@ -288,14 +311,21 @@ int ahci_init(void) {
     table = PHYS(page_table);
     liste[0].ctba = page_table;
     liste[0].ctbau = 0;
-    ecrire(port, P_CLB, page_liste);
-    ecrire(port, P_CLBU, 0);
-    ecrire(port, P_FB, page_liste + 0x400);
-    ecrire(port, P_FBU, 0);
-    ecrire(port, P_SERR, 0xFFFFFFFFu);
-    ecrire(port, P_IS, 0xFFFFFFFFu);
-    ecrire(port, P_IE, 0);                      /* on attend la fin nous-memes */
-    ecrire(port, P_CMD, lire(port, P_CMD) | CMD_FRE);
+
+    uint32_t pi = lire(hba, HBA_PI);
+    int trouve = 0;
+    for (int n = 0; n < 32 && !trouve; n++) {
+        if (!(pi & (1u << n))) continue;
+        port = hba + 0x100 + n * 0x80;
+        masque_port = 1u << n;
+        trouve = reveiller_port(page_liste);
+    }
+    if (!trouve) {                              /* aucun disque : tout rendre */
+        port = 0;
+        pmm_liberer(page_liste); pmm_liberer(page_table);
+        for (uint32_t i = 0; i < PAGES_TAMPON; i++) pmm_liberer(tampon_phys[i]);
+        return -1;
+    }
     if (attendre_zero(port, P_TFD, TFD_BSY | TFD_DRQ) < 0) return -1;
     ecrire(port, P_CMD, lire(port, P_CMD) | CMD_ST);
 

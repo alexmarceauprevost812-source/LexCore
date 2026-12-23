@@ -18,7 +18,7 @@ struct bloc {
 
 static struct bloc *premier, *dernier;
 static uint32_t tas_fin = TAS_DEBUT;
-static size_t utilise;
+static size_t utilise, pic;
 
 static int agrandir(uint32_t octets) {
     uint32_t total = (octets + sizeof(struct bloc) + TAILLE_PAGE - 1) & ~(TAILLE_PAGE - 1);
@@ -70,6 +70,7 @@ static void *kmalloc_interne(size_t taille) {
             }
             b->libre = 0;
             utilise += b->taille;
+            if (utilise > pic) pic = utilise;
             return b + 1;
         }
         if (agrandir(taille) < 0) return 0;
@@ -106,4 +107,5 @@ static void kfree_interne(void *ptr) {
 }
 
 size_t tas_utilise(void) { return utilise; }
+size_t tas_pic(int recommencer) { if (recommencer) pic = utilise; return pic; }
 size_t tas_taille(void)  { return tas_fin - TAS_DEBUT; }
