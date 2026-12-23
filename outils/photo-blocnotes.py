@@ -5,13 +5,19 @@
 #         outils/photo-blocnotes.py <avant.ppm> <apres.ppm>
 #         outils/photo-blocnotes.py cadre <photo>   (ecrit : gauche haut droite bas)
 #         outils/photo-blocnotes.py fenetres <apres> <reduit> <revenu> <tire>
+#         outils/photo-blocnotes.py cotes <tire> <linux> <wine>
+#         outils/photo-blocnotes.py programme <nom> <photo d'avant> <photo>
 #   avant : la fenetre du Bloc-notes est ouverte sur le fond trame de X : la barre de
 #           titre bleue du gestionnaire de fenetres, sa barre de menus (le gris des fenetres de Wine,
 #           212,208,200) et, dessous, la zone de texte blanche et vide ;
 #   apres : le texte tape au clavier est dessine en haut de la zone de texte ;
 #   reduit : la fenetre est partie ; revenu : elle est la, au meme endroit, avec son
 #           texte, et ce qu'on tape s'y ajoute ; tire : son coin tire de -120-80, elle
-#           a rapetisse d'autant, et Wine a redessine dedans.
+#           a rapetisse d'autant, et Wine a redessine dedans ;
+#   cotes : Ctrl+Alt+L a montre le cote Linux, vide, puis ramene le Bloc-notes, et ce
+#           qu'on tape s'y ajoute encore ;
+#   programme : un programme de plus lance par le menu du cote Wine : un bouton de plus
+#           dans la barre, et sa fenetre devant, avec le clavier et la taille attendue.
 import sys
 
 GRIS = (212, 208, 200)
@@ -105,6 +111,51 @@ def voir(ok, quoi):
     if not ok:
         echecs += 1
 
+
+def boutons(rvb):
+    """Les boutons de fenetre de la barre des taches (bureau/barre.c), quelle que soit leur largeur."""
+    vus, dans = [], False
+    for x in range(90, 886):
+        c = rvb(x, 742)
+        if c != (0x0b, 0x1d, 0x33) and not dans:
+            vus.append(c)
+        dans = c != (0x0b, 0x1d, 0x33)
+    return vus
+
+
+ALLUME = (0x2f, 0x6a, 0xa3)
+TAILLES = {"winemine": (162, 229), "wordpad": (600, 301), "winefile": (768, 577), "winecfg": (418, 474)}
+
+if len(sys.argv) == 5 and sys.argv[1] == "programme":
+    nom = sys.argv[2]
+    try:
+        avant, photo = lire(sys.argv[3])[2], lire(sys.argv[4])[2]
+    except (OSError, IndexError, ValueError) as e:
+        print("  [ECHEC] %s : la photo manque (%s)" % (nom, e))
+        sys.exit(1)
+    l = next((x for x in range(1024) if photo(x, 1) != BLEU), 1024)       # Wine ouvre tout en haut a gauche
+    h = next((y for y in range(736) if photo(1, y) != BLEU), 736)
+    n0, n = boutons(avant), boutons(photo)
+    couleurs = len({photo(x, y) for y in range(26, h - 5, 2) for x in range(6, l - 6, 2)}) if l > 12 else 0
+    voir(len(n) == len(n0) + 1 and n[-1] == ALLUME and abs(l - TAILLES[nom][0]) < 12 and abs(h - TAILLES[nom][1]) < 12
+         and couleurs > 3, "%s, par le menu du cote Wine : sa fenetre de %d x %d est devant, dessinee (%d couleurs)" % (nom, l, h, couleurs))
+    sys.exit(1 if echecs else 0)
+
+if len(sys.argv) == 5 and sys.argv[1] == "cotes":
+    try:
+        tire, linux, wine = (lire(c)[2] for c in sys.argv[2:5])
+    except (OSError, IndexError, ValueError) as e:
+        print("  [ECHEC] les photos des deux cotes manquent (%s)" % e)
+        sys.exit(1)
+    bleu = all(linux(x, y)[2] > linux(x, y)[0] + 20 for y in range(5, 300, 7) for x in range(5, 1020, 7))
+    voir(bleu and boutons(linux) == [], "Ctrl+Alt+L : le cote Linux, sans le Bloc-notes ni son bouton")
+    a, b = cadre(tire), cadre(wine)
+    voir(a is not None and a == b and boutons(wine) == [ALLUME], "Ctrl+Alt+L encore : le Bloc-notes est revenu a sa place %s" % (b,))
+    if a and b:
+        haut = trouver_fenetre(tire)
+        n_tire, n_wine = (sombres(r, a[0] + 6, haut, 400, haut + 20) for r in (tire, wine))
+        voir(n_wine > n_tire + 20, "avec le clavier : ce qu'on tape s'y ajoute (%d -> %d pixels sombres)" % (n_tire, n_wine))
+    sys.exit(1 if echecs else 0)
 
 if len(sys.argv) == 6 and sys.argv[1] == "fenetres":
     try:

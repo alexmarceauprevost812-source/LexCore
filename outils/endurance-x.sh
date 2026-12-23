@@ -10,9 +10,10 @@
 #     travaillent sans arret, et le Bloc-notes de Wine.
 #  3. Pendant <minutes> minutes, tour apres tour : bonjour.exe par le Portail (et
 #     cmd.exe un tour sur cinq), puis MemFree (/proc/meminfo) et une photo de l'ecran.
-#     A chaque retour, outils/photo-endurance-x.py verifie que l'ecran n'est pas noir,
+#     A chaque retour, une photo du cote Linux, Ctrl+Alt+L, une photo du cote Wine, et
+#     Ctrl+Alt+L encore. outils/photo-endurance-x.py verifie que l'ecran n'est pas noir,
 #     qu'il bouge (ico et xclock ont change depuis la photo d'avant) et que le
-#     Bloc-notes est toujours la.
+#     Bloc-notes est toujours la, de son cote, sans ico ni xclock.
 #  4. A la fin : aucun plantage, la memoire libre ne baisse plus sur la deuxieme
 #     moitie des tours (une fuite la ferait baisser a chaque tour), et e2fsck.
 set -u
@@ -53,6 +54,7 @@ attendre() {   # $1 = motif (grep -E), $2 = secondes au plus
     done
 }
 photo() { rm -f "$1"; printf 'screendump %s\n' "$1" | nc -q 2 127.0.0.1 "$MONITEUR" > /dev/null; sleep 1; }
+autre_cote() { printf 'sendkey ctrl-alt-l\n' | nc -q 1 127.0.0.1 "$MONITEUR" > /dev/null; sleep 3; }
 finir() {
     exec 3>&-
     kill $QEMU_PID 2>/dev/null; wait $QEMU_PID 2>/dev/null
@@ -98,11 +100,12 @@ while [ "$(date +%s)" -lt $fin ]; do
     taper "grep MemFree /proc/meminfo; echo memoire-$tour"
     attendre "^memoire-$tour" 120 || { echecs=$((echecs + 1)); break; }
     photo "$PHOTOS/apres.ppm"
-    if python3 "$OUTILS/photo-endurance-x.py" "$PHOTOS/avant.ppm" "$PHOTOS/apres.ppm" > "$TRAVAIL/photo.txt"; then
+    autre_cote; photo "$PHOTOS/wine.ppm"; autre_cote
+    if python3 "$OUTILS/photo-endurance-x.py" "$PHOTOS/avant.ppm" "$PHOTOS/apres.ppm" "$PHOTOS/wine.ppm" > "$TRAVAIL/photo.txt"; then
         echo "Tour $tour : $(tr -d '\r' < "$TRAVAIL/sortie.txt" | grep -aE "^MemFree" | tail -1 | tr -s ' '), ecran juste"
     else
         echo "Tour $tour : ECHEC de la photo"; sed 's/^/    /' "$TRAVAIL/photo.txt"
-        cp "$PHOTOS/apres.ppm" "$PHOTOS/echec-$tour.ppm"
+        cp "$PHOTOS/apres.ppm" "$PHOTOS/echec-$tour.ppm"; cp "$PHOTOS/wine.ppm" "$PHOTOS/echec-$tour-wine.ppm"
         echecs=$((echecs + 1))
     fi
     mv "$PHOTOS/apres.ppm" "$PHOTOS/avant.ppm"

@@ -39,7 +39,39 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.48 (l'habillage du bureau est fini)
+## État actuel : v0.49 (le côté Linux et le côté Wine)
+
+**LexOS a maintenant deux côtés, et Ctrl+Alt+L passe de l'un à l'autre.** Les programmes Linux sont d'un côté, sur le fond bleu ; les programmes Windows, que Wine fait rouler, sont de l'autre, sur un fond lie de vin.
+
+![Le côté Wine de LexOS : le Démineur de Wine ouvert, et le menu des programmes Windows](docs/v0.49-cote-wine.png)
+
+- **Chaque côté a ses fenêtres, son fond et son menu.** La barre des tâches ne montre que les fenêtres du côté où l'on est. Un bouton (« Linux » ou « Wine »), près de l'heure, fait la même chose que Ctrl+Alt+L.
+- **Le tri est automatique** : Wine donne à ses fenêtres le nom du programme (`notepad.exe`), et `lexos-fenetres` range de son côté tout ce qui finit par `.exe`. Un programme qui s'ouvre amène de son côté.
+- **Le clavier suit** : chaque côté le rend à sa dernière fenêtre. Les programmes cachés ne sont pas réduits : ils continuent de travailler, et Wine n'a rien à refaire au retour.
+- **Quatre programmes de Wine de plus dans le menu** : le Démineur, WordPad, Fichiers et les réglages de Wine, en plus du Bloc-notes. Ils viennent tous de Wine, aucun de Microsoft.
+- **`make voir`** (nouveau, `outils/voir.sh`) ouvre LexOS dans une fenêtre, avec la souris et le clavier, pour essayer soi-même chaque morceau. Le disque est jeté à la fin : on peut tout casser. Avec KVM, le bureau est là en une minute environ, ou cinq quand il faut tout reconstruire.
+- Tout passe par la norme EWMH (`_NET_CURRENT_DESKTOP`, `_NET_WM_DESKTOP`) : la barre et le gestionnaire de fenêtres se parlent comme sur un bureau Linux ordinaire.
+
+**Essais :**
+- **`make test-x`** ouvre un xterm déguisé en `essai.exe`, change de côté au clavier puis avec le bouton, et tape de chaque côté : trois fichiers prouvent que le clavier a suivi.
+- **`make test-wine`** fait l'aller-retour avec le vrai Bloc-notes, y tape encore, puis ouvre les quatre autres programmes par le menu, avec une photo de chacun.
+- **`make test-endurance-x`** change de côté deux fois par tour, sous la charge.
+
+**Contre-épreuve :** quatre choses cassées exprès, dans deux copies du dépôt. Chacune fait tomber son essai :
+- le clavier pas rendu après le changement de côté : ce qu'on tape n'arrive plus, ni dans le xterm, ni dans le Bloc-notes (510 → 510 pixels) ;
+- le fond pas changé, et le bouton de la barre débranché : les photos le voient ;
+- les `.exe` pas reconnus : la fenêtre s'ouvre du côté Linux.
+
+**Limites honnêtes :**
+- « le programme s'ouvre et se dessine » est essayé ; se servir à fond de WordPad ou de Fichiers ne l'est pas ;
+- Wine ouvre ses fenêtres l'une par-dessus l'autre, en haut à gauche ;
+- les programmes de Wine sont en anglais ;
+- pas de 3D : ni jeux récents, ni pilote de carte graphique (étape 5) ;
+- **sous KVM, l'essai de l'horloge échoue au démarrage** (vu dans `make voir`) : le compteur du processeur y est mal étalonné. Un vrai PC pourrait avoir le même défaut ; c'est à corriger avant l'essai sur clé USB. Les essais habituels roulent sans KVM ;
+- **ne pas démarrer l'ISO sur un vrai PC pour l'instant** : ses essais du démarrage écrivent sur le premier disque trouvé. Le verrou vient à la v0.50 ;
+- Ctrl+Alt+L est aussi un raccourci de LexOS-pro (retour à Windows) : si LexCore roule un jour dedans, un des deux devra changer.
+
+## v0.48 (l'habillage du bureau est fini)
 
 **On peut maintenant éteindre l'ordinateur, tirer les bords des fenêtres, et écrire dans un terminal aux lettres lisses.** Ce sont les trois manques notés à la v0.47.
 

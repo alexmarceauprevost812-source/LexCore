@@ -3,6 +3,7 @@
 # LexCore - verifie les photos du serveur X et du bureau de LexOS (QEMU screendump, PPM).
 # Usage : outils/photo-x.py <depart> <souris> <deplace> <texte> <ferme> <agrandi>
 #                            <reduit> <revenu> <menu> <terminal> <tire> <question>
+#                            <wine> <linux> <wine2> <bouton>
 #   depart  : le degrade de lexos-fond couvre l'ecran ; les deux xterm sont la (A en
 #             +100+80, B en +560+80), chacun avec sa barre de titre : bleue pour celle
 #             qui a le clavier (la derniere ouverte), grise pour l'autre ;
@@ -21,7 +22,12 @@
 #             a avance depuis le depart ;
 #   tire    : le coin et le bord gauche tires : A a grandi, de (132,96) a (560,400), et le
 #             programme remplit toute la place ;
-#   question: "Eteindre ? Reclique" est ecrit dans le menu, sur la ligne allumee.
+#   question: "Eteindre ? Reclique" est ecrit dans le menu, sur la ligne allumee ;
+#   wine    : le cote Wine : son fond lie de vin, sa seule fenetre avec le clavier, un seul
+#             bouton de fenetre, et "Wine" sur le bouton du cote ;
+#   linux   : Ctrl+Alt+L : tout le cote Linux est revenu, comme avant ;
+#   wine2   : Ctrl+Alt+L encore : le cote Wine, comme avant ;
+#   bouton  : le bouton du cote ramene aussi du cote Linux.
 import sys
 
 echecs = 0
@@ -54,18 +60,20 @@ def lire(chemin):
     return largeur, hauteur, rvb
 
 
-HAUT, BAS = (0x0b, 0x1d, 0x33), (0x1f, 0x4e, 0x79)   # le degrade de bureau/fond.c
+LINUX = (0x0b, 0x1d, 0x33), (0x1f, 0x4e, 0x79)       # les degrades de bureau/fond.c
+WINE = (0x26, 0x0c, 0x1a), (0x6e, 0x24, 0x45)
 
 
-def fond_attendu(y, hauteur):
+def fond_attendu(y, hauteur, cote):
+    haut, bas = cote
     b = y - y % 4                                       # des bandes de 4 lignes
-    return tuple(HAUT[i] + (BAS[i] - HAUT[i]) * b // hauteur for i in range(3))
+    return tuple(haut[i] + (bas[i] - haut[i]) * b // hauteur for i in range(3))
 
 
-def fond(rvb, hauteur, x0, y0, x1, y1):
+def fond(rvb, hauteur, x0, y0, x1, y1, cote=LINUX):
     """Le degrade de LexOS, exactement (a 2 pres), dans tout le rectangle."""
     for y in range(y0, y1):
-        a = fond_attendu(y, hauteur)
+        a = fond_attendu(y, hauteur, cote)
         for x in range(x0, x1):
             if any(abs(c - e) > 2 for c, e in zip(rvb(x, y), a)):
                 return False
@@ -98,8 +106,8 @@ def boutons(rvb):
 
 try:
     l, h, depart = lire(sys.argv[1])
-    souris, deplace, texte, ferme, agrandi, reduit, revenu, menu, terminal, tire, question = (
-        lire(c)[2] for c in sys.argv[2:13])
+    souris, deplace, texte, ferme, agrandi, reduit, revenu, menu, terminal, tire, question, wine, linux, wine2, bouton = (
+        lire(c)[2] for c in sys.argv[2:17])
 except (OSError, IndexError, ValueError) as e:
     print("  [ECHEC] les photos du serveur X manquent (%s)" % e)
     sys.exit(1)
@@ -148,6 +156,25 @@ voir(boutons(terminal) == [B_NORMAL, B_ACTIF], "Terminal : une fenetre de plus, 
 ligne = [y for y in range(480, 736) if question(15, y) == B_ACTIF]
 clairs = sum(1 for y in ligne for x in range(16, 190) if min(question(x, y)) > 200)
 voir(20 <= len(ligne) <= 31 and clairs > 150, "Eteindre demande de recliquer (%d points de texte sur la ligne allumee)" % clairs)
+C_WINE = (0x8c, 0x2f, 0x58)                             # le bouton du cote, cote Wine
+
+
+def cote_wine(rvb):
+    return (fond(rvb, h, 0, 0, 290, 700, WINE) and fond(rvb, h, 700, 0, 1020, 730, WINE)
+            and barre_titre(rvb, 296, 176, ACTIF) and boutons(rvb) == [B_ACTIF] and rvb(893, 742) == C_WINE)
+
+
+def pareilles(a, b):
+    """Le meme bureau, au texte des fenetres et a l'heure pres : les memes bords, barres et boutons."""
+    points = [(x, y) for y in range(0, 24) for x in range(0, 1024, 3)] + [(x, y) for y in range(737, 768) for x in range(0, 950, 3)]
+    return sum(1 for p in points if a(*p) != b(*p)) < 0.01 * len(points)
+
+
+voir(cote_wine(wine), "un programme .exe s'ouvre du cote Wine : fond lie de vin, aucune fenetre de Linux")
+voir(pareilles(linux, terminal) and boutons(linux) == [B_NORMAL, B_ACTIF] and linux(893, 742) == B_NORMAL,
+     "Ctrl+Alt+L : le cote Linux est revenu, avec ses deux fenetres")
+voir(cote_wine(wine2), "Ctrl+Alt+L encore : le cote Wine est revenu, avec le clavier")
+voir(pareilles(bouton, terminal) and bouton(893, 742) == B_NORMAL, "le bouton du cote, dans la barre, ramene du cote Linux")
 heure = [(x, y) for y in range(740, 766) for x in range(960, 1020)]
 voir(sum(1 for p in heure if min(depart(*p)) > 200) > 60 and any(depart(*p) != terminal(*p) for p in heure),
      "l'heure est ecrite dans la barre, et elle avance")

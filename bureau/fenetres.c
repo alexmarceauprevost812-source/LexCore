@@ -12,10 +12,15 @@
  * _NET_CLIENT_LIST et _NET_ACTIVE_WINDOW sur la racine ; elle demande une fenetre par
  * un message _NET_ACTIVE_WINDOW, et la reduit par WM_CHANGE_STATE. Sans barre, rien ne
  * peut etre reduit (la fenetre ne pourrait plus revenir).
+ * Les deux cotes de LexOS : les programmes Linux d'un cote, ceux de Wine de l'autre (leur
+ * WM_CLASS finit par ".exe"). On n'en voit qu'un a la fois ; Ctrl+Alt+L, ou un message
+ * _NET_CURRENT_DESKTOP, passe a l'autre. Une fenetre qui s'ouvre amene de son cote.
  * Usage : lexos-fenetres */
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
+#include <X11/XKBlib.h>
+#include <X11/keysym.h>
 #include <X11/cursorfont.h>
 #include <X11/Xft/Xft.h>
 #include "commun.h"
@@ -23,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 #define TITRE   24      /* hauteur de la barre de titre */
@@ -36,6 +42,7 @@ struct client {
     int x, y;               /* le cadre, sur l'ecran */
     int l, h;               /* le programme (sans le cadre) */
     int agrandi, ax, ay, al, ah;   /* la place d'avant, pour revenir */
+    int cote;               /* COTE_LINUX ou COTE_WINE */
     int reduit;             /* cachee : seulement un bouton dans la barre */
     unsigned long tour;     /* quand elle a eu le clavier : la plus recente le reprend */
     int ignorer_unmap;      /* les UnmapNotify que nous avons causes */
@@ -55,7 +62,10 @@ static XftFont *police;
 static XftColor texte;
 static unsigned long c_actif, c_inactif, c_bouton, c_bouton_inactif, c_trait;
 static Atom a_protocoles, a_fermer, a_focus, a_etat, a_nom_net, a_changer_etat;
-static Atom a_liste, a_active, a_type, a_type_barre;
+static Atom a_liste, a_active, a_type, a_type_barre, a_cote, a_cote_fen;
+static int cote_actif = COTE_LINUX;
+static KeyCode touche_cote;     /* L, avec Ctrl et Alt */
+static int touche_tenue;        /* une touche tenue ne change de cote qu'une fois */
 static Window barre;            /* la barre des taches, None sans elle */
 static int hauteur_barre;
 static unsigned long tours;
@@ -198,8 +208,39 @@ static void publier_liste(void) {
 static void montrer(struct client *c) {        /* une fenetre reduite revient */
     c->reduit = 0;
     XMapWindow(d, c->fen);
-    XMapWindow(d, c->cadre);
+    if (c->cote == cote_actif) XMapWindow(d, c->cadre);
     etat_wm(c, NormalState);
+}
+
+static void publier_nombre(Window w, Atom prop, unsigned long n) {
+    XChangeProperty(d, w, prop, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&n, 1);
+}
+
+/* Montrer l'autre cote : seuls les cadres bougent. Les programmes ne sont pas reduits, et
+ * Wine n'a donc rien a refaire au retour. Le clavier est donne ensuite, par l'appelant. */
+static void montrer_cote(int cote) {
+    if (tire) { tire = NULL; XUngrabPointer(d, CurrentTime); }
+    cote_actif = cote;
+    Pixmap image = lire_nombre(d, racine, XInternAtom(d, cote == COTE_WINE ? FOND_WINE : FOND_LINUX, False), XA_PIXMAP, None);
+    if (image != None) XSetWindowBackgroundPixmap(d, racine, image);
+    for (struct client *c = clients; c; c = c->suivant) {
+        if (c->cote == cote && !c->reduit) XMapWindow(d, c->cadre);
+        else XUnmapWindow(d, c->cadre);
+    }
+    XClearWindow(d, racine);
+    publier_nombre(racine, a_cote, (unsigned long)cote);
+}
+
+/* Wine donne a ses fenetres le nom du programme : "notepad.exe" */
+static int lire_cote(Window w) {
+    XClassHint h = { NULL, NULL };
+    int cote = COTE_LINUX;
+    if (!XGetClassHint(d, w, &h)) return cote;
+    size_t n = h.res_name ? strlen(h.res_name) : 0;
+    if (n > 4 && !strcasecmp(h.res_name + n - 4, ".exe")) cote = COTE_WINE;
+    if (h.res_name) XFree(h.res_name);
+    if (h.res_class) XFree(h.res_class);
+    return cote;
 }
 
 /* "Prends le clavier" (WM_TAKE_FOCUS), pour les programmes qui le demandent */
@@ -256,6 +297,7 @@ static void evenement_suivant(XEvent *e) {
 static void donner_focus(struct client *c) {
     struct client *avant = actif;
     Window w = c ? c->fen : None;
+    if (c && c->cote != cote_actif) montrer_cote(c->cote);
     actif = c;
     XChangeProperty(d, racine, a_active, XA_WINDOW, 32, PropModeReplace, (unsigned char *)&w, 1);
     if (c) {
@@ -275,12 +317,18 @@ static void donner_focus(struct client *c) {
     dessiner(c);
 }
 
-/* le clavier a la derniere qui l'a eu, parmi celles qu'on voit */
+/* le clavier a la derniere qui l'a eu, parmi celles qu'on voit (de ce cote-ci) */
 static void focus_suivant(void) {
     struct client *choix = NULL;
     for (struct client *c = clients; c; c = c->suivant)
-        if (!c->reduit && (!choix || c->tour > choix->tour)) choix = c;
+        if (!c->reduit && c->cote == cote_actif && (!choix || c->tour > choix->tour)) choix = c;
     donner_focus(choix);
+}
+
+static void changer_cote(int cote) {
+    if (cote == cote_actif || (cote != COTE_LINUX && cote != COTE_WINE)) return;
+    montrer_cote(cote);
+    focus_suivant();
 }
 
 static void reduire(struct client *c) {
@@ -318,6 +366,8 @@ static void gerer(Window w, int deja_la) {
     struct client *c = calloc(1, sizeof *c);
     if (!c) return;
     c->fen = w;
+    c->cote = lire_cote(w);
+    publier_nombre(w, a_cote_fen, (unsigned long)c->cote);
     c->l = at.width;
     c->h = at.height;
     XSizeHints taille; long fournis = 0;
@@ -354,7 +404,7 @@ static void gerer(Window w, int deja_la) {
     publier_liste();
     attraper_clics(c);
     XMapWindow(d, w);
-    XMapWindow(d, c->cadre);
+    if (c->cote == cote_actif) XMapWindow(d, c->cadre);     /* sinon, donner_focus change de cote */
     etat_wm(c, NormalState);
     envoyer_configure(c);
     if (!deja_la) donner_focus(c);
@@ -579,6 +629,16 @@ int main(void) {
     curseurs[BAS | GAUCHE] = XCreateFontCursor(d, XC_bottom_left_corner);
     curseurs[BAS | DROITE] = XCreateFontCursor(d, XC_bottom_right_corner);
 
+    a_cote = XInternAtom(d, "_NET_CURRENT_DESKTOP", False);
+    a_cote_fen = XInternAtom(d, "_NET_WM_DESKTOP", False);
+    publier_nombre(racine, XInternAtom(d, "_NET_NUMBER_OF_DESKTOPS", False), 2);
+    publier_nombre(racine, a_cote, (unsigned long)cote_actif);
+    XkbSetDetectableAutoRepeat(d, True, NULL);      /* tenue, la touche ne se "relache" pas */
+    touche_cote = XKeysymToKeycode(d, XK_l);
+    static const unsigned verrous[] = { 0, LockMask, Mod2Mask, LockMask | Mod2Mask };   /* Maj et Num ne genent pas */
+    for (int i = 0; touche_cote && i < 4; i++)
+        XGrabKey(d, touche_cote, ControlMask | Mod1Mask | verrous[i], racine, True, GrabModeAsync, GrabModeAsync);
+
     publier_liste();
 
     /* les fenetres deja ouvertes */
@@ -602,6 +662,7 @@ int main(void) {
             demande_config(&e.xconfigurerequest);
             break;
         case ClientMessage:         /* la barre (ou une application) demande */
+            if (e.xclient.window == racine && e.xclient.message_type == a_cote) { changer_cote((int)e.xclient.data.l[0]); break; }
             if (!(c = trouver(e.xclient.window))) break;
             if (e.xclient.message_type == a_active) donner_focus(c);
             else if (e.xclient.message_type == a_changer_etat && e.xclient.data.l[0] == IconicState) reduire(c);
@@ -625,6 +686,12 @@ int main(void) {
             break;
         case Expose:
             if (e.xexpose.count == 0 && (c = trouver(e.xexpose.window)) && e.xexpose.window == c->cadre) dessiner(c);
+            break;
+        case KeyPress:
+            if (e.xkey.keycode == touche_cote && !touche_tenue) { touche_tenue = 1; changer_cote(!cote_actif); }
+            break;
+        case KeyRelease:
+            if (e.xkey.keycode == touche_cote) touche_tenue = 0;
             break;
         case ButtonPress:
             clic(&e.xbutton);

@@ -158,6 +158,9 @@ photo() { rm -f "$1"; printf 'screendump %s\n' "$1" | nc -q 2 127.0.0.1 "$MONITE
 REDUIT=$PWD/build/blocnotes-reduit.ppm
 REVENU=$PWD/build/blocnotes-revenu.ppm
 TIRE=$PWD/build/blocnotes-tire.ppm
+COTE_LINUX=$PWD/build/blocnotes-cote-linux.ppm
+COTE_WINE=$PWD/build/blocnotes-cote-wine.ppm
+PROGRAMMES="winemine:691 wordpad:661 winefile:631 winecfg:601"   # leur ligne dans le menu du cote Wine
 X=512; Y=384                                # Xorg met le pointeur au centre
 souris() {                                  # aller en ($1, $2), par pas de 100 au plus
     while [ $X -ne "$1" ] || [ $Y -ne "$2" ]; do
@@ -167,7 +170,7 @@ souris() {                                  # aller en ($1, $2), par pas de 100 
     done
 }
 clic() { moniteur "mouse_button 1"; moniteur "mouse_button 0"; }
-rm -f "$AVANT" "$APRES" "$REDUIT" "$REVENU" "$TIRE"
+rm -f "$AVANT" "$APRES" "$REDUIT" "$REVENU" "$TIRE" "$COTE_LINUX" "$COTE_WINE" "$PWD"/build/wine-*.ppm
 demarrer "$TRAVAIL/essai.img,snapshot=on" "$TRAVAIL/x.txt"
 if attendre 'LexCore est pret' 300; then
     taper "sh -i"
@@ -196,13 +199,35 @@ if attendre 'LexCore est pret' 300; then
         souris $(($3 - 1)) $(($4 - 1)); moniteur "mouse_button 1"
         souris $(($3 - 61)) $(($4 - 41)); souris $(($3 - 121)) $(($4 - 81)); moniteur "mouse_button 0"
         sleep 20; photo "$TIRE"
+        # Ctrl+Alt+L : le cote Linux, puis le cote Wine, et on tape encore dans le Bloc-notes
+        moniteur "sendkey ctrl-alt-l"; sleep 5; photo "$COTE_LINUX"
+        moniteur "sendkey ctrl-alt-l"; sleep 5
+        for t in spc l a; do moniteur "sendkey $t"; sleep 0.5; done
+        sleep 10; photo "$COTE_WINE"
     fi
+    # Les autres programmes de Wine, un par un, par le menu : une photo de chacun
+    PRECEDENTE=$PWD/build/wine-0.ppm; photo "$PRECEDENTE"
+    for p in $PROGRAMMES; do
+        souris 40 752; clic; sleep 3; souris 80 "${p#*:}"; clic
+        F=$PWD/build/wine-${p%:*}.ppm; t=0
+        until sleep 10; photo "$F"; python3 "$(dirname "$0")/photo-blocnotes.py" programme "${p%:*}" "$PRECEDENTE" "$F" > /dev/null; do
+            t=$((t + 12)); [ $t -ge 240 ] && break
+        done
+        PRECEDENTE=$F
+    done
 fi
 arreter
 cp "$TRAVAIL/x.txt" "$(dirname "$RACINE")/test-blocnotes.txt"
 SORTIE=$TRAVAIL/essai.txt                   # le journal garde (test-wine.txt) reste celui des .exe
 python3 "$(dirname "$0")/photo-blocnotes.py" "$AVANT" "$APRES" || echecs=$((echecs + 1))
 python3 "$(dirname "$0")/photo-blocnotes.py" fenetres "$APRES" "$REDUIT" "$REVENU" "$TIRE" || echecs=$((echecs + 1))
+python3 "$(dirname "$0")/photo-blocnotes.py" cotes "$TIRE" "$COTE_LINUX" "$COTE_WINE" || echecs=$((echecs + 1))
+PRECEDENTE=$PWD/build/wine-0.ppm
+for p in $PROGRAMMES; do
+    F=$PWD/build/wine-${p%:*}.ppm
+    python3 "$(dirname "$0")/photo-blocnotes.py" programme "${p%:*}" "$PRECEDENTE" "$F" || echecs=$((echecs + 1))
+    PRECEDENTE=$F
+done
 if tr -d '\r' < "$TRAVAIL/x.txt" | sed -n '/sh -i/,$p' | grep -aqE 'Programme arrete|PANIQUE'; then
     echo "  [ECHEC] un programme ou le noyau a plante sous X :"
     tr -d '\r' < "$TRAVAIL/x.txt" | sed -n '/sh -i/,$p' | grep -aE -A1 'Programme arrete|PANIQUE' | head -8

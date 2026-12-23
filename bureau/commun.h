@@ -8,6 +8,23 @@
 #include <stdio.h>
 #include <string.h>
 
+/* Les deux cotes de LexOS (deux bureaux, au sens d'EWMH) : les programmes Linux, et les
+ * programmes Windows que Wine fait rouler. Ctrl+Alt+L passe de l'un a l'autre. */
+#define COTE_LINUX 0
+#define COTE_WINE  1
+#define FOND_LINUX "_XROOTPMAP_ID"       /* le fond de chaque cote : une image, posee par lexos-fond */
+#define FOND_WINE  "_LEXOS_FOND_WINE"
+
+/* Un nombre (ou une image, une fenetre) range dans une propriete de w ; `absent` sans elle. */
+static inline unsigned long lire_nombre(Display *d, Window w, Atom prop, Atom genre, unsigned long absent) {
+    Atom type; int format; unsigned long n, reste, r = absent; unsigned char *v = NULL;
+    if (XGetWindowProperty(d, w, prop, 0, 1, False, genre, &type, &format, &n, &reste, &v) == Success
+        && v && type == genre && format == 32 && n == 1)
+        r = ((unsigned long *)v)[0];
+    if (v) XFree(v);
+    return r;
+}
+
 static inline unsigned long couleur(Display *d, const char *nom) {
     XColor c, exacte;
     int ecran = DefaultScreen(d);

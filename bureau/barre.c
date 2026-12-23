@@ -3,6 +3,8 @@
  *   - a gauche, le bouton LexOS ouvre le menu des applications ;
  *   - un bouton par fenetre : un clic l'amene devant et lui donne le clavier ; un clic
  *     sur celle qui l'a deja la reduit ; une fenetre reduite revient par son bouton ;
+ *   - le bouton du cote (Linux ou Wine) passe a l'autre, comme Ctrl+Alt+L : la barre et le
+ *     menu ne montrent que les fenetres et les programmes du cote ou l'on est ;
  *   - a droite, l'heure (heure locale : la variable TZ, posee par lexos-bureau).
  * Elle ne touche a aucune fenetre elle-meme : elle lit _NET_CLIENT_LIST et
  * _NET_ACTIVE_WINDOW sur la racine, et demande tout au gestionnaire (norme EWMH).
@@ -27,6 +29,7 @@
 #define MARGE    4
 #define L_LEXOS  84      /* le bouton LexOS */
 #define L_HEURE  70      /* la place de l'heure */
+#define L_COTE   64      /* le bouton du cote, juste avant l'heure */
 #define L_MAX    170     /* un bouton de fenetre, au plus */
 #define MAX_FEN  64
 #define L_MENU   200
@@ -37,13 +40,19 @@ struct fenetre { Window w; int reduite; char titre[256]; };
 /* le menu, de haut en bas (la plus utile en bas, pres du bouton) ; une application
  * absente du disque n'y est pas. Celles qui ont une question (tout va se fermer) ne
  * partent qu'au deuxieme clic. */
-static const struct { const char *nom, *chemin, *argument, *question; } applis[] = {
-    { "Éteindre",   "/bin/arret", "eteindre",   "Éteindre ? Reclique" },
-    { "Redémarrer", "/bin/arret", "redemarrer", "Redémarrer ? Reclique" },
-    { "Yeux",       "/usr/bin/xeyes", NULL, NULL },
-    { "Horloge",    "/usr/bin/xclock", NULL, NULL },
-    { "Bloc-notes", "/opt/wine/lib/wine/i386-windows/notepad.exe", NULL, NULL },
-    { "Terminal",   "/usr/bin/xterm", NULL, NULL },
+#define PARTOUT  (-1)
+#define WINE     "/opt/wine/lib/wine/i386-windows/"
+static const struct { int cote; const char *nom, *chemin, *argument, *question; } applis[] = {
+    { PARTOUT,    "Éteindre",   "/bin/arret", "eteindre",   "Éteindre ? Reclique" },
+    { PARTOUT,    "Redémarrer", "/bin/arret", "redemarrer", "Redémarrer ? Reclique" },
+    { COTE_LINUX, "Yeux",       "/usr/bin/xeyes", NULL, NULL },
+    { COTE_LINUX, "Horloge",    "/usr/bin/xclock", NULL, NULL },
+    { COTE_LINUX, "Terminal",   "/usr/bin/xterm", NULL, NULL },
+    { COTE_WINE,  "Réglages de Wine", WINE "winecfg.exe", NULL, NULL },
+    { COTE_WINE,  "Fichiers",   WINE "winefile.exe", NULL, NULL },
+    { COTE_WINE,  "WordPad",    WINE "wordpad.exe", NULL, NULL },
+    { COTE_WINE,  "Démineur",   WINE "winemine.exe", NULL, NULL },
+    { COTE_WINE,  "Bloc-notes", WINE "notepad.exe", NULL, NULL },
 };
 #define NB_APPLIS ((int)(sizeof applis / sizeof *applis))
 
@@ -54,8 +63,9 @@ static Pixmap image;            /* on dessine ici, puis on copie : rien ne clign
 static XftDraw *dessin, *dessin_menu;
 static XftFont *police, *grasse;
 static XftColor blanc;
-static unsigned long c_fond, c_bouton, c_actif, c_reduit, c_trait;
-static Atom a_liste, a_active, a_etat, a_nom_net, a_etat_net, a_sans_barre;
+static unsigned long c_fond, c_bouton, c_actif, c_reduit, c_trait, c_wine;
+static Atom a_liste, a_active, a_etat, a_nom_net, a_etat_net, a_sans_barre, a_cote, a_cote_fen;
+static int cote;
 static struct fenetre fens[MAX_FEN];
 static int nb_fens;
 static Window active;
@@ -80,6 +90,7 @@ static void lire_fenetres(void) {
     Atom type; int format; unsigned long n, reste; unsigned char *v = NULL;
     nb_fens = 0;
     active = None;
+    cote = lire_nombre(d, racine, a_cote, XA_CARDINAL, COTE_LINUX) == COTE_WINE ? COTE_WINE : COTE_LINUX;
     if (XGetWindowProperty(d, racine, a_active, 0, 1, False, XA_WINDOW, &type, &format, &n, &reste, &v) == Success
         && v && format == 32 && n == 1)
         active = ((Window *)v)[0];
@@ -92,6 +103,7 @@ static void lire_fenetres(void) {
             /* d'abord s'abonner, ensuite lire : un changement entre les deux n'est pas perdu */
             XSelectInput(d, w, PropertyChangeMask);
             if (atome_present(d, w, a_etat_net, a_sans_barre)) continue;
+            if (lire_nombre(d, w, a_cote_fen, XA_CARDINAL, COTE_LINUX) != (unsigned long)cote) continue;
             fens[nb_fens].w = w;
             fens[nb_fens].reduite = est_reduite(w);
             lire_titre(d, w, fens[nb_fens].titre, sizeof fens[nb_fens].titre);
@@ -102,11 +114,13 @@ static void lire_fenetres(void) {
 }
 
 static int largeur_bouton(void) {
-    int place = largeur - L_LEXOS - L_HEURE - 3 * MARGE;
+    int place = largeur - L_LEXOS - L_COTE - L_HEURE - 4 * MARGE;
     if (!nb_fens) return L_MAX;
     int l = place / nb_fens;
     return l > L_MAX ? L_MAX : l;
 }
+
+static int cote_x(void) { return largeur - L_HEURE - L_COTE; }
 
 static int bouton_x(int i) { return L_LEXOS + 2 * MARGE + i * largeur_bouton(); }
 
@@ -135,6 +149,10 @@ static void dessiner(void) {
         XFillRectangle(d, image, gc, x, MARGE, (unsigned)l, HAUTEUR - 2 * MARGE);
         ecrire(dessin, police, x + 8, MARGE, l - 16, HAUTEUR - 2 * MARGE, fens[i].titre);
     }
+
+    XSetForeground(d, gc, cote == COTE_WINE ? c_wine : c_bouton);
+    XFillRectangle(d, image, gc, cote_x(), MARGE, L_COTE, HAUTEUR - 2 * MARGE);
+    ecrire(dessin, grasse, cote_x() + 11, MARGE, L_COTE - 11, HAUTEUR - 2 * MARGE, cote == COTE_WINE ? "Wine" : "Linux");
 
     char heure[16];
     time_t t = time(NULL);
@@ -168,7 +186,7 @@ static void fermer_menu(void) {
 static void ouvrir_menu(Time quand) {
     nb_menu = 0;
     for (int i = 0; i < NB_APPLIS; i++)
-        if (access(applis[i].chemin, R_OK) == 0) au_menu[nb_menu++] = i;
+        if ((applis[i].cote == PARTOUT || applis[i].cote == cote) && access(applis[i].chemin, R_OK) == 0) au_menu[nb_menu++] = i;
     if (!nb_menu) return;
     survol = a_confirmer = -1;
     int h = nb_menu * H_LIGNE;
@@ -199,14 +217,14 @@ static void lancer(const char *chemin, const char *argument) {
     while (waitpid(p, NULL, 0) < 0 && errno == EINTR) { }
 }
 
-static void demander_active(Window w, Time quand) {
+static void demander(Window w, Atom quoi, long a, long b) {     /* au gestionnaire de fenetres */
     XEvent e = { 0 };
     e.xclient.type = ClientMessage;
     e.xclient.window = w;
-    e.xclient.message_type = a_active;
+    e.xclient.message_type = quoi;
     e.xclient.format = 32;
-    e.xclient.data.l[0] = 2;            /* la demande vient d'une barre des taches */
-    e.xclient.data.l[1] = (long)quand;
+    e.xclient.data.l[0] = a;
+    e.xclient.data.l[1] = b;
     XSendEvent(d, racine, False, SubstructureRedirectMask | SubstructureNotifyMask, &e);
 }
 
@@ -222,11 +240,12 @@ static void clic(XButtonEvent *e) {
     if (menu_ouvert) { fermer_menu(); return; }
     if (e->button != Button1) return;
     if (e->x < MARGE + L_LEXOS) { ouvrir_menu(e->time); return; }
+    if (e->x >= cote_x() && e->x < cote_x() + L_COTE) { demander(racine, a_cote, !cote, (long)e->time); return; }
     for (int i = 0; i < nb_fens; i++) {
         int x = bouton_x(i);
         if (e->x < x || e->x >= x + largeur_bouton() - MARGE) continue;
         if (fens[i].w == active) XIconifyWindow(d, fens[i].w, ecran);
-        else demander_active(fens[i].w, e->time);
+        else demander(fens[i].w, a_active, 2, (long)e->time);     /* 2 : une barre des taches */
         return;
     }
 }
@@ -245,6 +264,9 @@ int main(void) {
     a_nom_net = XInternAtom(d, "_NET_WM_NAME", False);
     a_etat_net = XInternAtom(d, "_NET_WM_STATE", False);
     a_sans_barre = XInternAtom(d, "_NET_WM_STATE_SKIP_TASKBAR", False);
+    a_cote = XInternAtom(d, "_NET_CURRENT_DESKTOP", False);
+    a_cote_fen = XInternAtom(d, "_NET_WM_DESKTOP", False);
+    c_wine = couleur(d, "#8c2f58");
     c_fond = couleur(d, "#0b1d33");
     c_bouton = couleur(d, "#24405c");
     c_actif = couleur(d, "#2f6aa3");
@@ -296,6 +318,8 @@ int main(void) {
                 if (e.xproperty.atom == a_liste || e.xproperty.atom == a_active || e.xproperty.atom == a_etat ||
                     e.xproperty.atom == a_nom_net || e.xproperty.atom == a_etat_net || e.xproperty.atom == XA_WM_NAME)
                     relire = 1;
+                if (e.xproperty.atom == a_cote || e.xproperty.atom == a_cote_fen) relire = 1;
+                if (e.xproperty.atom == a_cote) fermer_menu();      /* il montrait les programmes de l'autre cote */
                 break;
             case ButtonPress:
                 clic(&e.xbutton);

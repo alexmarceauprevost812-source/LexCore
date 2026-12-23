@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # LexCore - verifie une photo du gros essai d'endurance (QEMU screendump, PPM), au
 # retour d'un aller-retour par le Portail, contre la photo du tour d'avant.
-# Usage : outils/photo-endurance-x.py <avant.ppm> <apres.ppm>
+# Usage : outils/photo-endurance-x.py <avant.ppm> <apres.ppm> <wine.ppm>
 #   - l'ecran n'est pas noir (ni presque) ;
 #   - il bouge : ico (en +745+10) et l'aiguille des secondes de xclock (en +745+305)
 #     ont change depuis la photo d'avant ;
-#   - le Bloc-notes de Wine est toujours la (outils/photo-blocnotes.py).
+#   - du cote Wine (Ctrl+Alt+L), le Bloc-notes est toujours la (outils/photo-blocnotes.py),
+#     sur le fond lie de vin : ni ico ni xclock n'y sont.
 import os
 import subprocess
 import sys
@@ -49,6 +50,7 @@ def differents(a, b, largeur, x0, y0, x1, y1):
 try:
     l, h, avant = lire(sys.argv[1])
     l2, h2, apres = lire(sys.argv[2])
+    _, _, wine = lire(sys.argv[3])
 except (OSError, IndexError, ValueError) as e:
     print("  [ECHEC] une photo manque (%s)" % e)
     sys.exit(1)
@@ -61,6 +63,9 @@ voir(ico > 200, "ico tourne : %d points ont change depuis la photo d'avant" % ic
 horloge = differents(avant, apres, l, 745, 305, 875, 435)
 voir(horloge > 10, "xclock avance : %d points ont change depuis la photo d'avant" % horloge)
 
-fenetre = subprocess.run([sys.executable, os.path.join(ICI, "photo-blocnotes.py"), "fenetre", sys.argv[2]])
-voir(fenetre.returncode == 0, "le Bloc-notes de Wine est toujours la")
+fenetre = subprocess.run([sys.executable, os.path.join(ICI, "photo-blocnotes.py"), "fenetre", sys.argv[3]])
+voir(fenetre.returncode == 0, "cote Wine : le Bloc-notes est toujours la")
+bleus = sum(1 for y in range(10, 435, 5) for x in range(755, 1015, 5)
+            if wine[(y * l + x) * 3] <= wine[(y * l + x) * 3 + 1])       # le lie de vin : toujours plus rouge que vert
+voir(bleus == 0, "cote Wine : ni ico ni xclock (%d points d'une autre couleur)" % bleus)
 sys.exit(1 if echecs else 0)

@@ -21,17 +21,21 @@
 #   8. clic sur le bouton Agrandir de A : photo (A couvre l'ecran, sauf la barre) ;
 #   9. clic sur le bouton LexOS : photo (le menu) ; clic sur Terminal : photo (un xterm
 #      de plus, et son bouton dans la barre), et "touch delta" cree /delta ;
-#  10. le menu, Eteindre : photo (il demande de recliquer, la machine tourne encore) ;
+#  10. les deux cotes : un xterm nomme "essai.exe" passe pour un programme de Wine ; il
+#      s'ouvre du cote Wine (photo). Ctrl+Alt+L : retour du cote Linux (photo), le clavier
+#      revient au Terminal ("touch retour" cree /retour). Ctrl+Alt+L encore : photo, et
+#      "touch encore" cree /tmp/c/encore. Le bouton "Wine" de la barre : retour (photo) ;
+#  11. le menu, Eteindre : photo (il demande de recliquer, la machine tourne encore) ;
 #      encore un clic : les programmes finissent, et le courant est coupe.
 # Le disque est en -snapshot : rien n'est ecrit sur le vrai.
-# Usage : outils/test-x.sh <disque> <port du moniteur QEMU> <racine du disque>
+# Usage : outils/test-x.sh <disque> <port du moniteur QEMU>
 DISQUE=$1
 MONITEUR=${2:-45454}
-RACINE=${3:-build/racine}
 DISQUE_AHCI="-drive file=$DISQUE,format=raw,if=none,id=disque,snapshot=on -device ahci,id=ahci -device ide-hd,drive=disque,bus=ahci.0"
 echo "==> Le serveur X : Xorg, le bureau de LexOS, xterm, la souris et le clavier (build/test-x.txt)"
 rm -f build/x-depart.ppm build/x-souris.ppm build/x-deplace.ppm build/x-texte.ppm build/x-ferme.ppm build/x-agrandi.ppm \
-   build/x-reduit.ppm build/x-revenu.ppm build/x-menu.ppm build/x-terminal.ppm build/x-tire.ppm build/x-question.ppm
+   build/x-reduit.ppm build/x-revenu.ppm build/x-menu.ppm build/x-terminal.ppm build/x-tire.ppm build/x-question.ppm \
+   build/x-wine.ppm build/x-linux.ppm build/x-wine2.ppm build/x-bouton.ppm
 
 ETAPES=""               # les commandes pour clavier-serie.sh, une par ligne
 X=512; Y=384            # Xorg met le pointeur au centre de l'ecran (1024 x 768)
@@ -73,8 +77,17 @@ souris 523 108; clic; ajouter "PAUSE=8"; ajouter "PHOTO=build/x-agrandi.ppm"   #
 souris 40 752;  clic; ajouter "PAUSE=3"; ajouter "PHOTO=build/x-menu.ppm"      # le bouton LexOS
 souris 80 720;  clic; ajouter "PAUSE=40"; ajouter "PHOTO=build/x-terminal.ppm" # Terminal
 clavier "touch delta"; ajouter "PAUSE=5"
+ajouter "xterm -name essai.exe -geometry 44x13+300+200 -e sh -c 'cd /tmp/c; exec sh' > /dev/null 2>&1 &"
+ajouter "PAUSE=40"; ajouter "PHOTO=build/x-wine.ppm"
+clavier "touch vin"; ajouter "PAUSE=3"
+ajouter "SUITE=sendkey ctrl-alt-l"; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-linux.ppm"
+clavier "touch retour"; ajouter "PAUSE=3"
+ajouter "SUITE=sendkey ctrl-alt-l"; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-wine2.ppm"
+clavier "touch encore"; ajouter "PAUSE=3"
+souris 920 752; clic; ajouter "PAUSE=3"; ajouter "PHOTO=build/x-bouton.ppm"     # le bouton du cote
+ajouter "ls /tmp/c; [ -f /retour ] && echo retour=oui; echo fin des cotes"
 PREMIERES=$ETAPES; ETAPES=""
-MENU_LIGNES=$(( 5 + $([ -f "$RACINE/opt/wine/lib/wine/i386-windows/notepad.exe" ] && echo 1 || echo 0) ))
+MENU_LIGNES=5                   # Eteindre, Redemarrer, Yeux, Horloge, Terminal
 souris 40 752;  clic; ajouter "PAUSE=2"
 souris 80 $((736 - 30 * MENU_LIGNES + 15)); clic; ajouter "PAUSE=3"; ajouter "PHOTO=build/x-question.ppm"    # Eteindre
 ajouter "echo encore=la"; clic; ajouter "PAUSE=25"                              # et on reclique
@@ -86,7 +99,7 @@ set -- $PREMIERES "ls /tmp/a /tmp/b; echo fin de ls" "cat /tmp/bureau.err; echo 
 unset IFS
 # shellcheck disable=SC2086
 SORTIE=build/test-x.txt MONITEUR=$MONITEUR sh outils/clavier-serie.sh 400 \
-   "sh -i" "export PATH=/bin:/usr/bin" "mkdir -p /tmp/a /tmp/b" \
+   "sh -i" "export PATH=/bin:/usr/bin" "mkdir -p /tmp/a /tmp/b /tmp/c" \
    "/usr/lib/xorg/Xorg :0 -retro -logfile /tmp/xorg.log > /tmp/xorg.err 2>&1 &" PAUSE=60 \
    "export DISPLAY=:0" "lexos-bureau > /tmp/bureau.err 2>&1 &" PAUSE=15 \
    "xterm -geometry 44x13+100+80 -e sh -c 'cd /tmp/a; exec sh' > /dev/null 2>&1 &" \
@@ -112,6 +125,12 @@ if sed -n '/cat \/tmp\/bureau.err/,/^fin des erreurs/p' build/test-x-net.txt | g
 else
     echo "  [ok] le bureau (fond, fenetres, barre) n'a rien eu a redire"
 fi
+reponse=$(sed -n '/ls \/tmp\/c;.*fin des cotes$/,/^fin des cotes$/p' build/test-x-net.txt | grep -avE 'ls /tmp|^fin des|^$' | tr -s ' \n' ' ')
+if [ "$reponse" = "encore vin retour=oui " ]; then
+    echo "  [ok] Ctrl+Alt+L : le clavier suit d'un cote a l'autre (vin et encore cote Wine, retour cote Linux)"
+else
+    echo "  [ECHEC] Ctrl+Alt+L : le clavier n'a pas suivi ($reponse)"; echecs=$((echecs + 1))
+fi
 verifier "^16 52" "le terminal de A connait sa nouvelle taille (16 lignes de 52 lettres)"
 verifier "^encore=la" "Eteindre ne part pas au premier clic (la machine tourne encore)"
 verifier "^LexCore s'eteint" "Eteindre, reclique : les programmes finissent et LexCore s'eteint"
@@ -123,6 +142,7 @@ else
 fi
 python3 outils/photo-x.py build/x-depart.ppm build/x-souris.ppm build/x-deplace.ppm build/x-texte.ppm \
     build/x-ferme.ppm build/x-agrandi.ppm build/x-reduit.ppm build/x-revenu.ppm \
-    build/x-menu.ppm build/x-terminal.ppm build/x-tire.ppm build/x-question.ppm || echecs=$((echecs + 1))
+    build/x-menu.ppm build/x-terminal.ppm build/x-tire.ppm build/x-question.ppm \
+    build/x-wine.ppm build/x-linux.ppm build/x-wine2.ppm build/x-bouton.ppm || echecs=$((echecs + 1))
 if [ $echecs -ne 0 ]; then echo "ECHEC : le serveur X ($echecs)"; exit 1; fi
 echo "==> Le serveur X : tout est juste"

@@ -280,9 +280,13 @@ test-lent: all
 test-arret: all
 	sh outils/test-arret.sh $(NOYAU) $(DISQUE) $(dir $(RACINE))
 
+# LexOS dans une fenetre, pour essayer soi-meme (le disque est jete a la fin)
+voir: all
+	sh outils/voir.sh $(ISO) $(RACINE) $(dir $(RACINE))prefixe-wine
+
 # Le serveur X (Xorg de Debian) : xterm, la souris, et une ligne tapee au clavier
 test-x: all
-	sh outils/test-x.sh $(DISQUE) $(MONITEUR) $(RACINE)
+	sh outils/test-x.sh $(DISQUE) $(MONITEUR)
 
 # Le disque refuse une ecriture : ext2 doit passer en lecture seule (sur une copie du disque)
 test-panne: all
@@ -349,4 +353,4 @@ test-wine: all
 clean:
 	rm -rf build
 
-.PHONY: all run test test-pio test-panne test-texte test-arret test-lent test-x test-endurance test-endurance-wine test-endurance-x test-wine clean
+.PHONY: voir all run test test-pio test-panne test-texte test-arret test-lent test-x test-endurance test-endurance-wine test-endurance-x test-wine clean
