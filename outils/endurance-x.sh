@@ -5,7 +5,7 @@
 # Usage : outils/endurance-x.sh <iso> <racine du disque> <dossier de Wine prepare> <minutes> <journal>
 #  1. Un disque neuf, fait comme pour test-wine (la racine du jour plus le dossier de
 #     Wine prepare). LexCore demarre par GRUB (ecran graphique).
-#  2. La charge : Xorg, le fond et le gestionnaire de fenetres de LexOS, puis ico (un polyedre qui
+#  2. La charge : Xorg et le bureau de LexOS (fond, fenetres, barre), puis ico (un polyedre qui
 #     tourne sans arret), xclock (une aiguille par seconde), xeyes, deux xterm qui
 #     travaillent sans arret, et le Bloc-notes de Wine.
 #  3. Pendant <minutes> minutes, tour apres tour : bonjour.exe par le Portail (et
@@ -66,14 +66,14 @@ taper "export PATH=/bin:/usr/bin"
 taper "/usr/lib/xorg/Xorg :0 -retro -logfile /tmp/xorg.log > /tmp/xorg.err 2>&1 & XORG=\$!"
 sleep 60
 taper "export DISPLAY=:0 WINEDEBUG=-all"
-taper "lexos-fond; lexos-fenetres > /tmp/fenetres.err 2>&1 & PIDS=\"\$PIDS \$!\""
+taper "lexos-bureau > /tmp/bureau.err 2>&1 & PIDS=\"\$PIDS \$!\""
 sleep 15
 taper "ico -geometry 270x250+745+10 > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
 taper "/opt/wine/lib/wine/i386-windows/notepad.exe > /tmp/notepad.err 2>&1 & PIDS=\"\$PIDS \$!\""
-taper "xclock -update 1 -geometry 130x130+745+290 > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
-taper "xeyes -geometry 120x100+890+290 > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
-taper "xterm -geometry 80x12+10+560 -e sh -c 'while :; do ls -R /usr/share/X11; done' > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
-taper "xterm -geometry 40x12+745+560 -e sh -c 'while :; do cat /proc/meminfo; sleep 1; done' > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
+taper "xclock -update 1 -geometry 130x130+745+305 > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
+taper "xeyes -geometry 120x100+890+305 > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
+taper "xterm -geometry 80x12+10+572 -e sh -c 'while :; do ls -R /usr/share/X11; done' > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
+taper "xterm -geometry 40x12+745+572 -e sh -c 'while :; do cat /proc/meminfo; sleep 1; done' > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
 t=0                                     # le Bloc-notes vient apres le demarrage de Wine sous TCG
 until photo "$PHOTOS/depart.ppm"; python3 "$OUTILS/photo-blocnotes.py" fenetre "$PHOTOS/depart.ppm"; do
     sleep 15; t=$((t + 15))

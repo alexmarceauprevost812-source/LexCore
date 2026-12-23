@@ -291,8 +291,54 @@ static int par_wine(const char *chemin, char *const argv[], char *const envp[], 
  * Programme "dynamique" (PT_INTERP) : on charge aussi son interpreteur
  * (/lib/ld-linux.so.2), qui demarre le premier et charge libc.so.6 et les autres
  * bibliotheques avec open + mmap, exactement comme sous Linux. */
+static int charger(const char *chemin, char *const argv[], char *const envp[], struct chargement *res, int niveau);
+
+/* Un script : sa premiere ligne "#!interpreteur [argument]" dit quel programme le lit.
+ * Comme Linux (binfmt_script) : l'interpreteur recoit l'argument (tout le reste de la
+ * ligne, en un seul morceau), le chemin du script, puis les arguments du script.
+ * L'interpreteur peut etre un script lui aussi, jusqu'a SCRIPT_NIVEAUX. */
+#define SCRIPT_NIVEAUX 4
+struct script { char ligne[SCRIPT_LIGNE]; char *argv[ARGS_MAX]; };
+
+static int est_blanc(char c) { return c == ' ' || c == '\t'; }
+
+static int par_script(const char *chemin, struct script *s, char *const argv[], char *const envp[],
+                      struct chargement *res, int niveau) {
+    if (niveau >= SCRIPT_NIVEAUX) return -12;
+    char *l = s->ligne;                        /* deja sans "#!", terminee par 0 */
+    uint32_t fin = 0;
+    while (l[fin]) fin++;
+    while (fin && est_blanc(l[fin - 1])) l[--fin] = 0;
+    while (est_blanc(*l)) l++;
+    if (!*l) return -2;                        /* "#!" sans interpreteur */
+    char *interprete = l;
+    while (*l && !est_blanc(*l)) l++;
+    if (*l) { *l++ = 0; while (est_blanc(*l)) l++; }
+    int n = 0;
+    s->argv[n++] = interprete;
+    if (*l) s->argv[n++] = l;
+    s->argv[n++] = (char *)chemin;
+    for (int i = 1; argv && argv[0] && argv[i]; i++) {
+        if (n >= ARGS_MAX - 1) return -11;     /* trop d'arguments : on refuse, on ne coupe pas */
+        s->argv[n++] = argv[i];
+    }
+    s->argv[n] = 0;
+    int r = charger(interprete, s->argv, envp, res, niveau + 1);
+    if (r == 0 && res->exe != res->interprete) {   /* le nom doit survivre a s */
+        uint32_t i = 0;
+        for (; res->exe[i] && i < SCRIPT_LIGNE - 1; i++) res->interprete[i] = res->exe[i];
+        res->interprete[i] = 0;
+        res->exe = res->interprete;
+    }
+    return r;
+}
+
 int processus_charger(const char *chemin, char *const argv[], char *const envp[],
                       struct chargement *res) {
+    return charger(chemin, argv, envp, res, 0);
+}
+
+static int charger(const char *chemin, char *const argv[], char *const envp[], struct chargement *res, int niveau) {
     struct fichier_info f;
     res->exe = chemin;
     res->vers_wine = 0;
@@ -322,6 +368,21 @@ int processus_charger(const char *chemin, char *const argv[], char *const envp[]
      * "wine fichier.exe" sous Linux, le lire suffit (Wine installe les siens en 644,
      * et un .exe venu d'une cle USB n'a pas de bit x). */
     if (fs_droit(&f, DROIT_EXEC) < 0) { kfree(image); return -9; }
+    if (taille_image >= 2 && image[0] == '#' && image[1] == '!') {
+        struct script *s = kmalloc(sizeof *s);
+        if (!s) { kfree(image); return -4; }
+        uint32_t n = 0;
+        while (n + 2 < taille_image && n < SCRIPT_LIGNE - 1 && image[n + 2] && image[n + 2] != '\n') {
+            s->ligne[n] = (char)image[n + 2];
+            n++;
+        }
+        s->ligne[n] = 0;
+        kfree(image);
+        /* ligne trop longue : l'interpreteur serait peut-etre coupe, on refuse */
+        int r = n == SCRIPT_LIGNE - 1 ? -2 : par_script(chemin, s, argv, envp, res, niveau);
+        kfree(s);
+        return r;
+    }
     if (!elf_valide(image, taille_image, 0)) { kfree(image); return -2; }
     struct elf_entete *e = (struct elf_entete *)image;
 

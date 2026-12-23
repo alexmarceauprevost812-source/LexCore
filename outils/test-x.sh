@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # LexCore - le serveur X : Xorg de Debian sur /dev/fb0, la souris (/dev/input/event0),
-# le clavier (/dev/input/event1), le bureau de LexOS (lexos-fond, lexos-fenetres) et deux
+# le clavier (/dev/input/event1), le bureau de LexOS (lexos-bureau) et deux
 # xterm sur des pseudo-terminaux (/dev/ptmx), l'un dans /tmp/a, l'autre dans /tmp/b.
 #   1. Xorg, le fond, le gestionnaire et les xterm demarrent : photo (le degrade de
 #      LexOS, deux fenetres avec leur barre de titre, une seule a le clavier) ;
@@ -13,30 +13,38 @@
 #      shell de B qui cree /tmp/b/quebec ;
 #   5. clic dans A, pointeur pose sur B, "touch beta" : /tmp/a/beta ;
 #   6. clic sur le bouton Fermer de B : photo (B est partie) ;
-#   7. clic sur le bouton Agrandir de A : photo (A couvre l'ecran).
+#   7. clic sur le bouton Reduire de A : photo (A est cachee, son bouton reste dans la
+#      barre des taches) ; clic sur ce bouton : photo (A est revenue), et "touch gamma"
+#      cree /tmp/a/gamma : elle a repris le clavier ;
+#   8. clic sur le bouton Agrandir de A : photo (A couvre l'ecran, sauf la barre) ;
+#   9. clic sur le bouton LexOS : photo (le menu) ; clic sur Terminal : photo (un xterm
+#      de plus, et son bouton dans la barre), et "touch delta" cree /delta.
 # Le disque est en -snapshot : rien n'est ecrit sur le vrai.
 # Usage : outils/test-x.sh <disque> <port du moniteur QEMU>
 DISQUE=$1
 MONITEUR=${2:-45454}
 DISQUE_AHCI="-drive file=$DISQUE,format=raw,if=none,id=disque,snapshot=on -device ahci,id=ahci -device ide-hd,drive=disque,bus=ahci.0"
 echo "==> Le serveur X : Xorg, le bureau de LexOS, xterm, la souris et le clavier (build/test-x.txt)"
-rm -f build/x-depart.ppm build/x-souris.ppm build/x-deplace.ppm build/x-texte.ppm build/x-ferme.ppm build/x-agrandi.ppm
+rm -f build/x-depart.ppm build/x-souris.ppm build/x-deplace.ppm build/x-texte.ppm build/x-ferme.ppm build/x-agrandi.ppm \
+   build/x-reduit.ppm build/x-revenu.ppm build/x-menu.ppm build/x-terminal.ppm
 
 ETAPES=""               # les commandes pour clavier-serie.sh, une par ligne
 X=512; Y=384            # Xorg met le pointeur au centre de l'ecran (1024 x 768)
 ajouter() { ETAPES="$ETAPES$1
 "; }
 souris() {   # aller en ($1, $2) par pas de 100 au plus : la file PS/2 de QEMU ne garde pas un grand saut
-    dx=$(($1 - X)); dy=$(($2 - Y)); X=$1; Y=$2
+    dx=$(($1 - X)); dy=$(($2 - Y)); X=$1; Y=$2; suite=""
     while [ $dx -ne 0 ] || [ $dy -ne 0 ]; do
         sx=$dx; [ $sx -gt 100 ] && sx=100; [ $sx -lt -100 ] && sx=-100
         sy=$dy; [ $sy -gt 100 ] && sy=100; [ $sy -lt -100 ] && sy=-100
-        ajouter "QEMU=mouse_move $sx $sy"; dx=$((dx - sx)); dy=$((dy - sy))
+        suite="$suite|mouse_move $sx $sy"; dx=$((dx - sx)); dy=$((dy - sy))
     done
+    ajouter "SUITE=${suite#|}"
 }
 clavier() {  # une touche par lettre, puis Entree
-    for t in $(echo "$1" | sed 's/./& /g; s/   / spc /g'); do ajouter "QEMU=sendkey $t"; done
-    ajouter "QEMU=sendkey ret"
+    suite=""
+    for t in $(echo "$1" | sed 's/./& /g; s/   / spc /g'); do suite="$suite|sendkey $t"; done
+    ajouter "SUITE=${suite#|}|sendkey ret"
 }
 clic() { ajouter "QEMU=mouse_button 1"; ajouter "QEMU=mouse_button 0"; ajouter "PAUSE=3"; }
 # le cadre d'une fenetre en +x+y commence en (x-1, y-24) : la barre de titre est au-dessus
@@ -49,7 +57,13 @@ ajouter "PAUSE=10"; ajouter "PHOTO=build/x-texte.ppm"
 clic                                                                            # clic dans A
 souris 700 200; ajouter "PAUSE=2"; clavier "touch beta"; ajouter "PAUSE=8"     # pointeur sur B
 souris 912 68;  clic; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-ferme.ppm"     # Fermer de B
+souris 470 108; clic; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-reduit.ppm"    # Reduire de A
+souris 150 752; clic; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-revenu.ppm"    # A dans la barre
+clavier "touch gamma"; ajouter "PAUSE=5"
 souris 491 108; clic; ajouter "PAUSE=8"; ajouter "PHOTO=build/x-agrandi.ppm"   # Agrandir de A
+souris 40 752;  clic; ajouter "PAUSE=3"; ajouter "PHOTO=build/x-menu.ppm"      # le bouton LexOS
+souris 80 720;  clic; ajouter "PAUSE=40"; ajouter "PHOTO=build/x-terminal.ppm" # Terminal
+clavier "touch delta"; ajouter "PAUSE=5"
 IFS='
 '
 # shellcheck disable=SC2086
@@ -59,31 +73,31 @@ unset IFS
 SORTIE=build/test-x.txt MONITEUR=$MONITEUR sh outils/clavier-serie.sh 400 \
    "sh -i" "export PATH=/bin:/usr/bin" "mkdir -p /tmp/a /tmp/b" \
    "/usr/lib/xorg/Xorg :0 -retro -logfile /tmp/xorg.log > /tmp/xorg.err 2>&1 &" PAUSE=60 \
-   "export DISPLAY=:0" "lexos-fond; echo fond=\$?" PAUSE=5 "lexos-fenetres > /tmp/fenetres.err 2>&1 &" PAUSE=10 \
+   "export DISPLAY=:0" "lexos-bureau > /tmp/bureau.err 2>&1 &" PAUSE=15 \
    "xterm -geometry 60x15+100+80 -e sh -c 'cd /tmp/a; exec sh' > /dev/null 2>&1 &" \
    "xterm -geometry 60x15+560+80 -e sh -c 'cd /tmp/b; exec sh' > /dev/null 2>&1 &" PAUSE=90 PHOTO=build/x-depart.ppm \
    "$@" \
-   "ls /tmp/a /tmp/b; echo fin de ls" "cat /tmp/fenetres.err; echo fin des erreurs" \
-   "grep -E 'Fatal|\(EE\) .*(fbdev|evdev|FBDEV)' /tmp/xorg.log ; echo fin du journal" PAUSE=3 | \
-   timeout 900 qemu-system-i386 -m 512 -cdrom build/lexcore.iso -boot d $DISQUE_AHCI -display none -serial stdio \
+   "ls /tmp/a /tmp/b; echo fin de ls" "cat /tmp/bureau.err; echo fin des erreurs" "[ -f /delta ] && echo delta=oui" "date" \
+   "grep -E 'Fatal|\(EE\) .*(fbdev|evdev|FBDEV)' /tmp/xorg.log ; echo fin du journal" PAUSE=3 QEMU=quit | \
+   timeout 1200 qemu-system-i386 -m 512 -cdrom build/lexcore.iso -boot d $DISQUE_AHCI -display none -serial stdio \
      -monitor tcp:127.0.0.1:"$MONITEUR",server,nowait > build/test-x.txt 2>&1
 tr -d '\r' < build/test-x.txt > build/test-x-net.txt
 echecs=0
 verifier() {   # $1 motif attendu, $2 nom
     if grep -aqE "$1" build/test-x-net.txt; then echo "  [ok] $2"; else echo "  [ECHEC] $2"; echecs=$((echecs + 1)); fi
 }
-# ce que ls a repondu : /tmp/a: beta, /tmp/b: quebec (et rien d'autre)
-reponse=$(sed -n '/ls \/tmp\/a \/tmp\/b; echo fin de ls$/,/^fin de ls$/p' build/test-x-net.txt | grep -avE '^(/ # )?.*ls /tmp|^fin de ls|^$' | tr '\n' ' ')
-if [ "$reponse" = "/tmp/a: beta /tmp/b: quebec " ]; then
-    echo "  [ok] le clavier va a la fenetre cliquee, pas a celle sous le pointeur (quebec dans B, beta dans A)"
+# ce que ls a repondu : /tmp/a: beta gamma, /tmp/b: quebec (et rien d'autre)
+reponse=$(sed -n '/ls \/tmp\/a \/tmp\/b; echo fin de ls$/,/^fin de ls$/p' build/test-x-net.txt | grep -avE '^(/ # )?.*ls /tmp|^fin de ls|^$' | tr -s ' \n' ' ')
+if [ "$reponse" = "/tmp/a: beta gamma /tmp/b: quebec " ]; then
+    echo "  [ok] le clavier va a la fenetre cliquee, pas a celle sous le pointeur (quebec dans B, beta dans A, gamma dans A revenue)"
 else
     echo "  [ECHEC] le clavier n'est pas alle a la bonne fenetre (ls : $reponse)"; echecs=$((echecs + 1))
 fi
-verifier "^fond=0" "lexos-fond a pose le fond d'ecran"
-if sed -n '/cat \/tmp\/fenetres.err/,/^fin des erreurs/p' build/test-x-net.txt | grep -aq "lexos-fenetres"; then
-    echo "  [ECHEC] lexos-fenetres s'est plaint (voir build/test-x.txt)"; echecs=$((echecs + 1))
+verifier "^delta=oui" "le Terminal lance par le menu a le clavier et marche (touch delta)"
+if sed -n '/cat \/tmp\/bureau.err/,/^fin des erreurs/p' build/test-x-net.txt | grep -aqE "^(/usr/bin/)?lexos-"; then
+    echo "  [ECHEC] le bureau s'est plaint (voir build/test-x.txt)"; echecs=$((echecs + 1))
 else
-    echo "  [ok] lexos-fenetres n'a rien eu a redire"
+    echo "  [ok] le bureau (fond, fenetres, barre) n'a rien eu a redire"
 fi
 verifier "^fin du journal" "Xorg a tourne jusqu'au bout"
 if sed -n '/grep -E .Fatal/,/^fin du journal/p' build/test-x-net.txt | grep -aqE "^\[ *[0-9.]+\] (\(EE\)|.*Fatal)"; then
@@ -92,6 +106,7 @@ else
     echo "  [ok] Xorg : aucune erreur de l'ecran (fbdev) ni des entrees (evdev)"
 fi
 python3 outils/photo-x.py build/x-depart.ppm build/x-souris.ppm build/x-deplace.ppm build/x-texte.ppm \
-    build/x-ferme.ppm build/x-agrandi.ppm || echecs=$((echecs + 1))
+    build/x-ferme.ppm build/x-agrandi.ppm build/x-reduit.ppm build/x-revenu.ppm \
+    build/x-menu.ppm build/x-terminal.ppm || echecs=$((echecs + 1))
 if [ $echecs -ne 0 ]; then echo "ECHEC : le serveur X ($echecs)"; exit 1; fi
 echo "==> Le serveur X : tout est juste"

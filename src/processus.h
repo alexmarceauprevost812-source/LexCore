@@ -54,6 +54,9 @@ struct processus_info {
 void processus_limites_defaut(struct processus_info *p);
 
 /* Resultat du chargement d'un ELF dans un espace memoire neuf */
+/* Ce que le noyau lit d'une ligne "#!interpreteur argument" (comme Linux) */
+#define SCRIPT_LIGNE 256
+
 struct chargement {
     uint32_t *repertoire;
     uint32_t entree, pile, brk;
@@ -62,6 +65,7 @@ struct chargement {
     uint32_t ligne_commande;
     const char *exe;                    /* programme vraiment charge (/proc/self/exe) : wine pour un .exe */
     int vers_wine;                      /* root lance un .exe : le processus devient l'utilisateur wine */
+    char interprete[SCRIPT_LIGNE];      /* un script #! : son interpreteur (exe pointe ici) */
     char exe_windows[ENCLOS_CHEMIN];    /* le vrai chemin du .exe, permis dans l'enclos de Wine */
 };
 
@@ -78,7 +82,8 @@ void processus_wine_partager(struct processus_info *p);
 /* Codes d'erreur (negatifs) :
  *   -1 introuvable  -2 format inconnu  -3 adresses interdites  -4 memoire
  *   -5 fonction Windows pas encore recreee par LexCore  -6 interpreteur ELF introuvable
- *   -7 programme trop gros  -8 c'est un dossier  -9 pas le droit de l'executer (bit x) */
+ *   -7 programme trop gros  -8 c'est un dossier  -9 pas le droit de l'executer (bit x)
+ *   -10 chemin de .exe trop long pour l'enclos  -11 trop d'arguments  -12 trop de scripts imbriques */
 int  processus_charger(const char *chemin, char *const argv[], char *const envp[],
                        struct chargement *res);
 void processus_reinitialiser_memoire(struct processus_info *proc, const struct chargement *c);

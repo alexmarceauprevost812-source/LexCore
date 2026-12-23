@@ -8,6 +8,7 @@
  * Le noyau doit tenir, et chacun doit retrouver ses donnees. Code 0 si tout est juste.
  * Projet signe Alex Marceau Prevost, construit avec Claude. */
 #define _GNU_SOURCE
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
@@ -90,31 +91,47 @@ static void close_pendant_read(void) {
 /* ---------- 1b. close pendant un read bloque sur un tube ----------
  * Un thread attend des donnees dans un tube ; un autre ferme ce descripteur, puis ecrit.
  * Comme Linux : le read en cours tient son fichier ouvert, il recoit les donnees, et
- * l'ecriture trouve encore un lecteur. Sans cela, l'objet serait libere sous le read. */
+ * l'ecriture trouve encore un lecteur. Sans cela, l'objet serait libere sous le read.
+ * Rien ne dit au programme que le lecteur dort deja dans read : sur une machine figee un
+ * instant (la CI), le close peut passer avant. Le read repond alors EBADF, comme sous
+ * Linux, et l'essai n'a rien essaye : on recommence (seulement dans ce cas). */
 static int tube[2];
-static volatile int lu_tube;
+static volatile int lu_tube, entre_tube, erreur_tube;
 static char recu[16];
 static void *lecteur_tube(void *arg) {
     (void)arg;
-    lu_tube = (int)read(tube[0], recu, sizeof recu);
+    entre_tube = 1;
+    int n = (int)read(tube[0], recu, sizeof recu);
+    erreur_tube = n < 0 ? errno : 0;
+    lu_tube = n;
     return 0;
 }
 
 static void close_pendant_read_tube(void) {
+    int juste = 0, tours = 0;
     signal(SIGPIPE, SIG_IGN);
-    if (pipe(tube) != 0) { essai(0, "close pendant un read bloque sur un tube (pipe)"); return; }
-    lu_tube = -2;
-    pthread_t th;
-    pthread_create(&th, 0, lecteur_tube, 0);
-    usleep(50000);                              /* le lecteur est endormi dans read */
-    int ferme_ok = close(tube[0]) == 0;
-    ssize_t e = write(tube[1], "bonjour", 7);
-    for (int i = 0; i < 100 && lu_tube == -2; i++) usleep(10000);
-    essai(ferme_ok && e == 7 && lu_tube == 7 && memcmp(recu, "bonjour", 7) == 0,
-          "close pendant un read bloque sur un tube : le read recoit les donnees (objet tenu, comme Linux)");
-    close(tube[1]);
-    for (int i = 0; i < 100 && lu_tube == -2; i++) usleep(10000);
-    if (lu_tube != -2) pthread_join(th, 0);
+    while (!juste && tours < 5) {
+        tours++;
+        if (pipe(tube) != 0) break;
+        lu_tube = -2; entre_tube = 0; erreur_tube = 0;
+        memset(recu, 0, sizeof recu);
+        pthread_t th;
+        pthread_create(&th, 0, lecteur_tube, 0);
+        while (!entre_tube) usleep(1000);
+        usleep(50000);                          /* le lecteur est endormi dans read */
+        int ferme_ok = close(tube[0]) == 0;
+        ssize_t e = write(tube[1], "bonjour", 7);
+        for (int i = 0; i < 100 && lu_tube == -2; i++) usleep(10000);
+        juste = ferme_ok && e == 7 && lu_tube == 7 && memcmp(recu, "bonjour", 7) == 0;
+        int trop_tard = lu_tube == -1 && erreur_tube == EBADF;    /* read a commence apres le close */
+        if (!juste) printf("       tour %d : close %d, write %d, read %d (errno %d)\n", tours, ferme_ok, (int)e, lu_tube, erreur_tube);
+        close(tube[1]);
+        for (int i = 0; i < 100 && lu_tube == -2; i++) usleep(10000);
+        if (lu_tube == -2) break;               /* le lecteur dort encore : on ne peut pas l'attendre */
+        pthread_join(th, 0);
+        if (!trop_tard) break;
+    }
+    essai(juste, "close pendant un read bloque sur un tube : le read recoit les donnees (objet tenu, comme Linux)");
     signal(SIGPIPE, SIG_DFL);
 }
 

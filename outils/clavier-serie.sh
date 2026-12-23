@@ -12,6 +12,7 @@
 #   PHOTO=f   : photo de l'ecran dans le fichier f (screendump par le moniteur de
 #               QEMU, sur 127.0.0.1:$MONITEUR, 45454 par defaut)
 #   QEMU=c    : la commande c au moniteur de QEMU (ex. "mouse_move 10 20")
+#   SUITE=a|b : plusieurs commandes au moniteur, par une seule connexion, toutes les 0,2 s
 #   le reste  : la commande puis Entree (\033 = Echap, pour vi)
 if [ -n "${SORTIE:-}" ]; then
     t=0
@@ -34,6 +35,9 @@ for c in "$@"; do
                  sleep 1; continue ;;
         QEMU=*)  printf '%s\n' "${c#QEMU=}" | nc -q 1 127.0.0.1 "${MONITEUR:-45454}" > /dev/null
                  sleep 0.5; continue ;;
+        SUITE=*) printf '%s\n' "${c#SUITE=}" | tr '|' '\n' | while IFS= read -r l; do printf '%s\n' "$l"; sleep 0.2; done |
+                     nc -q 1 127.0.0.1 "${MONITEUR:-45454}" > /dev/null
+                 continue ;;
         *) printf '%b\r' "$c" ;;
     esac
     sleep 1.5

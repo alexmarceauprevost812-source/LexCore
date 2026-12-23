@@ -39,7 +39,47 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.46 (le bureau de LexOS : le fond d'écran et le gestionnaire de fenêtres)
+## État actuel : v0.47 (la barre des tâches de LexOS)
+
+**Le bureau de LexOS est complet pour le quotidien :** une barre des tâches en bas de l'écran, un menu pour lancer les applications, et un bouton Réduire sur chaque fenêtre. Une seule commande lance tout : `lexos-bureau`.
+
+![Le bureau de LexOS : le menu ouvert au-dessus de la barre des tâches, avec un bouton par fenêtre et l'heure](docs/v0.47-barre.png)
+
+- **`lexos-barre`** (`bureau/barre.c`) :
+  - le bouton **LexOS** ouvre le menu : Terminal, Bloc-notes, Horloge, Yeux. Une application absente du disque n'y est pas ;
+  - **un bouton par fenêtre**. Un clic l'amène devant et lui donne le clavier ; un clic sur celle qui l'a déjà la réduit ; une fenêtre réduite revient par son bouton ;
+  - **l'heure**, à droite. C'est l'heure de l'Est avec l'heure avancée, la même règle que l'horloge du noyau ;
+  - la barre ne touche à aucune fenêtre elle-même : elle demande tout au gestionnaire, selon la norme EWMH (`_NET_CLIENT_LIST`, `_NET_ACTIVE_WINDOW`).
+- **`lexos-fenetres`** apprend :
+  - le bouton **Réduire**, qui n'existe que si la barre est là : sans elle, la fenêtre ne pourrait plus revenir. Si la barre s'arrête, les fenêtres réduites reviennent toutes seules ;
+  - à garder la place de la barre : une fenêtre agrandie s'arrête juste au-dessus ;
+  - à rendre le clavier à la **dernière fenêtre utilisée** quand on en ferme ou réduit une.
+- **`lexos-bureau`** (un script) lance le fond, la barre et le gestionnaire.
+- **Le noyau sait lancer les scripts `#!`.** C'est ce script qui a montré le trou : LexCore répondait « not found ». Comme sous Linux, c'est maintenant le noyau qui lit la ligne `#!interpréteur argument` et lance l'interpréteur avec le chemin du script et ses arguments. Il faut le bit `x`. Un script peut en lire un autre (4 niveaux au plus, puis `ELOOP`).
+
+**Essais :**
+- **`make test-x`** vérifie en plus, sur les photos et par les fichiers créés au clavier :
+  - la barre : le bouton LexOS, un bouton par fenêtre, un seul allumé ;
+  - Réduire A : elle est cachée, son bouton reste. Un clic sur ce bouton : elle revient à sa place, et `touch gamma` arrive chez elle ;
+  - Agrandir A : elle s'arrête à la ligne près au-dessus de la barre ;
+  - le bouton LexOS ouvre le menu ; Terminal ouvre un xterm, qui a le clavier (`touch delta`) et son bouton dans la barre ;
+  - l'heure est écrite, et elle avance.
+- **`famille`** essaie 7 cas de scripts `#!` : arguments, argument de la ligne en un seul morceau, pas de fin de ligne, pas de bit `x`, interpréteur absent, ligne vide, script qui se lit lui-même. Les mêmes 7 cas donnent les mêmes réponses sur un vrai Linux.
+- `test-x` prend maintenant 8 minutes au lieu de 20 : les touches et la souris passent par une seule connexion à QEMU, qui s'arrête dès la fin.
+
+**Contre-épreuve :** cinq choses cassées exprès (la place de la barre, Réduire, le clic dans la barre, le lancement depuis le menu, l'heure figée). Chacune fait tomber sa vérification, et `quebec`/`gamma`/`delta` n'arrivent plus où il faut.
+
+**Erreurs trouvées en chemin :**
+- ma vérification de Réduire regardait une zone où se trouvait le pointeur de la souris ;
+- **l'échec rare de `course` dans la CI** (l'essai de la v0.42, puis l'endurance de la nuit du 22 décembre, au tour 754) venait de l'essai, pas du noyau. Il supposait qu'un thread dormait déjà dans `read` après 50 ms. Sur une machine figée un instant, le `close` passe avant, et `read` répond `EBADF`. L'ancien essai échoue aussi sur un vrai Linux si on retarde ce thread de 100 ms. L'essai recommence maintenant dans ce seul cas, et écrit ce qu'il a reçu.
+
+**Limites honnêtes :**
+- on ne redimensionne pas encore une fenêtre en tirant son bord ;
+- le menu est écrit dans le programme, et il n'a ni « Éteindre » ni « Redémarrer » ;
+- pas de clavier dans le menu, et pas d'Alt+Tab ;
+- sous LexCore, `$0` d'un script est toujours son chemin complet ; Linux garde le chemin tel que tapé.
+
+## v0.46 (le bureau de LexOS : le fond d'écran et le gestionnaire de fenêtres)
 
 **LexOS a maintenant son propre bureau.** Le fond d'écran et le gestionnaire de fenêtres sont écrits pour LexOS, en C (GPL), avec libX11 et Xft. C'est le premier morceau de l'habillage LexOS-pro, choisi par Alex : notre gestionnaire de fenêtres, notre barre des tâches, une image LexOS, les polices DejaVu lisses.
 
@@ -1067,7 +1107,7 @@ Depuis Windows (PowerShell) :
    - étape 3 ✅ Wine en mode console, branché au Portail : `wineboot -i` ✅, `bonjour.exe` et `cmd /c echo` par Wine ✅, le Portail confie les `.exe` à Wine ✅ (le chargeur maison reste en secours) ;
    - étape 3b, blindage (en cours : Portail strict ✅, audit des pointeurs ✅, copie qui rend `EFAULT` ✅, orphelins libérés au démarrage ✅, limites par processus ✅, vrais utilisateurs et Wine sous l'utilisateur `wine` ✅, l'enclos ✅, l'essai chaos ✅) : que les deux mondes ne puissent pas se nuire. Limites par processus (mémoire, processeur, fichiers ouverts) que LexCore fait respecter ; permissions de fichiers appliquées et un utilisateur à part pour Wine ; un Portail qui refuse proprement tout fichier douteux (ELF ou `.exe` tronqué, invalide, piégé), avec un essai pour chaque cas; au démarrage, libérer les fichiers « orphelins » (effacés mais encore ouverts quand la machine a été coupée), comme Linux ;
    - étape 4 ✅ graphisme : l'écran graphique et `/dev/fb0` ✅, la souris ✅, le serveur X ✅, le Bloc-notes de Wine sous X ✅, le gestionnaire de fenêtres (twm) ✅ ;
-   - l'habillage LexOS-pro (choix d'Alex) : le fond d'écran et le gestionnaire de fenêtres de LexOS ✅, la barre des tâches à venir ;
+   - l'habillage LexOS-pro (choix d'Alex) : le fond d'écran et le gestionnaire de fenêtres de LexOS ✅, la barre des tâches ✅ ;
    - les **gros essais d'endurance** ✅ (idée d'Alex) : plein d'applications animées et le Bloc-notes de Wine ouverts, des allers-retours par le Portail sous cette charge, et une photo de l'écran à chaque retour (ni noir, ni figé) ; le film viendra plus tard. À refaire sur un vrai PC (étape 4b) : un écran noir vient souvent du pilote graphique de la vraie carte, que QEMU ne simule pas ;
    - étape 4b, vrai PC : démarrer LexCore depuis une **clé USB**, sans toucher au disque de l'ordinateur. Il faut le démarrage UEFI (GRUB), un pilote de disque moderne (AHCI, puis NVMe) et le clavier USB. Une partition sur le disque, seulement quand tout marche sur la clé ;
    - étape 5 : vers les jeux (64 bits, souris, son, réseau, Vulkan, DXVK), à discuter avant de commencer.

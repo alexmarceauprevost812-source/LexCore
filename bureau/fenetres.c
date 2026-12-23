@@ -1,18 +1,24 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexOS - le gestionnaire de fenetres (lexos-fenetres).
  * Chaque fenetre recoit un cadre : une barre de titre (DejaVu lisse, Xft) avec les
- * boutons Agrandir et Fermer. Un clic n'importe ou dans une fenetre lui donne le
+ * boutons Reduire, Agrandir et Fermer. Un clic n'importe ou dans une fenetre lui donne le
  * clavier et la passe devant, puis le clic est rejoue a l'application (le cadre
  * l'attrape en mode synchrone, XAllowEvents(ReplayPointer)). Tirer la barre de titre
  * deplace la fenetre. Ce que l'ICCCM demande a un gestionnaire : WM_STATE,
  * WM_DELETE_WINDOW, WM_TAKE_FOCUS, et un ConfigureNotify envoye au programme quand
  * son cadre bouge (Wine en a besoin pour savoir ou sont ses fenetres a l'ecran).
+ * La barre des taches (lexos-barre, une fenetre de type DOCK) n'a pas de cadre, reste
+ * devant et garde sa place en bas de l'ecran. On lui parle selon la norme EWMH :
+ * _NET_CLIENT_LIST et _NET_ACTIVE_WINDOW sur la racine ; elle demande une fenetre par
+ * un message _NET_ACTIVE_WINDOW, et la reduit par WM_CHANGE_STATE. Sans barre, rien ne
+ * peut etre reduit (la fenetre ne pourrait plus revenir).
  * Usage : lexos-fenetres */
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
 #include <X11/cursorfont.h>
 #include <X11/Xft/Xft.h>
+#include "commun.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +33,8 @@ struct client {
     int x, y;               /* le cadre, sur l'ecran */
     int l, h;               /* le programme (sans le cadre) */
     int agrandi, ax, ay, al, ah;   /* la place d'avant, pour revenir */
+    int reduit;             /* cachee : seulement un bouton dans la barre */
+    unsigned long tour;     /* quand elle a eu le clavier : la plus recente le reprend */
     int ignorer_unmap;      /* les UnmapNotify que nous avons causes */
     int accepte_clavier;    /* WM_HINTS input (vrai si absent) */
     int prend_focus;        /* WM_TAKE_FOCUS */
@@ -43,19 +51,17 @@ static struct client *clients, *actif;
 static XftFont *police;
 static XftColor texte;
 static unsigned long c_actif, c_inactif, c_bouton, c_bouton_inactif, c_trait;
-static Atom a_protocoles, a_fermer, a_focus, a_etat, a_nom_net, a_utf8;
+static Atom a_protocoles, a_fermer, a_focus, a_etat, a_nom_net, a_changer_etat;
+static Atom a_liste, a_active, a_type, a_type_barre;
+static Window barre;            /* la barre des taches, None sans elle */
+static int hauteur_barre;
+static unsigned long tours;
 static int autre_gestionnaire;
 static int cascade_x = 40, cascade_y = 40;
 
 /* tirer une fenetre */
 static struct client *tire;
 static int tire_dx, tire_dy;
-
-static unsigned long couleur(const char *nom) {
-    XColor c, exacte;
-    if (!XAllocNamedColor(d, DefaultColormap(d, ecran), nom, &c, &exacte)) return BlackPixel(d, ecran);
-    return c.pixel;
-}
 
 static int erreur_depart(Display *dd, XErrorEvent *e) {
     (void)dd;
@@ -72,27 +78,6 @@ static struct client *trouver(Window w) {
     for (struct client *c = clients; c; c = c->suivant)
         if (c->fen == w || c->cadre == w) return c;
     return NULL;
-}
-
-static void lire_titre(struct client *c) {
-    Atom type; int format; unsigned long n, reste; unsigned char *v = NULL;
-    c->titre[0] = 0;
-    if (XGetWindowProperty(d, c->fen, a_nom_net, 0, 64, False, a_utf8, &type, &format, &n, &reste, &v) == Success
-        && v && n) {
-        snprintf(c->titre, sizeof c->titre, "%s", (char *)v);
-    } else {
-        XTextProperty tp;
-        if (XGetWMName(d, c->fen, &tp) && tp.value) {
-            char **liste = NULL; int nb = 0;
-            if (Xutf8TextPropertyToTextList(d, &tp, &liste, &nb) >= Success && nb > 0 && liste)
-                snprintf(c->titre, sizeof c->titre, "%s", liste[0]);
-            else
-                snprintf(c->titre, sizeof c->titre, "%s", (char *)tp.value);
-            if (liste) XFreeStringList(liste);
-            XFree(tp.value);
-        }
-    }
-    if (v) XFree(v);
 }
 
 static void lire_protocoles(struct client *c) {
@@ -115,7 +100,11 @@ static void lire_protocoles(struct client *c) {
 
 static int largeur_cadre(struct client *c) { return c->l + 2 * BORD; }
 
-/* les boutons, de droite a gauche : Fermer (0), Agrandir (1) */
+static int hauteur_utile(void) { return hauteur_ecran - hauteur_barre; }
+
+/* les boutons, de droite a gauche : Fermer (0), Agrandir (1), Reduire (2, avec une barre) */
+static int nb_boutons(void) { return barre ? 3 : 2; }
+
 static int bouton_x(struct client *c, int rang) {
     return largeur_cadre(c) - BORD - MARGE - BOUTON - rang * (BOUTON + MARGE);
 }
@@ -126,7 +115,7 @@ static void dessiner(struct client *c) {
     XClearWindow(d, c->cadre);
     GC gc = DefaultGC(d, ecran);
     int y0 = (TITRE - BOUTON) / 2;
-    for (int rang = 0; rang < 2; rang++) {
+    for (int rang = 0; rang < nb_boutons(); rang++) {
         int bx = bouton_x(c, rang);
         XSetForeground(d, gc, lui ? c_bouton : c_bouton_inactif);
         XFillRectangle(d, c->cadre, gc, bx, y0, BOUTON, BOUTON);
@@ -135,13 +124,16 @@ static void dessiner(struct client *c) {
         if (rang == 0) {          /* Fermer : une croix */
             XDrawLine(d, c->cadre, gc, bx + 5, y0 + 5, bx + BOUTON - 6, y0 + BOUTON - 6);
             XDrawLine(d, c->cadre, gc, bx + BOUTON - 6, y0 + 5, bx + 5, y0 + BOUTON - 6);
-        } else {                  /* Agrandir : un carre */
+        } else if (rang == 1) {   /* Agrandir : un carre */
             XDrawRectangle(d, c->cadre, gc, bx + 4, y0 + 4, BOUTON - 9, BOUTON - 9);
+        } else {                  /* Reduire : un trait en bas */
+            XDrawLine(d, c->cadre, gc, bx + 4, y0 + BOUTON - 5, bx + BOUTON - 4, y0 + BOUTON - 5);
         }
         XSetLineAttributes(d, gc, 0, LineSolid, CapButt, JoinMiter);
     }
     if (police && c->dessin && c->titre[0]) {
-        XRectangle zone = { 8, 0, (unsigned short)(bouton_x(c, 1) - 8 - MARGE > 0 ? bouton_x(c, 1) - 8 - MARGE : 0), TITRE };
+        int place = bouton_x(c, nb_boutons() - 1) - 8 - MARGE;
+        XRectangle zone = { 8, 0, (unsigned short)(place > 0 ? place : 0), TITRE };
         XftDrawSetClipRectangles(c->dessin, 0, 0, &zone, 1);
         int base = (TITRE + police->ascent - police->descent) / 2;
         XftDrawStringUtf8(c->dessin, &texte, police, 8, base, (const FcChar8 *)c->titre, (int)strlen(c->titre));
@@ -179,13 +171,36 @@ static void attraper_clics(struct client *c) {     /* un clic dans une fenetre s
     XGrabButton(d, AnyButton, AnyModifier, c->fen, False, ButtonPressMask, GrabModeSync, GrabModeAsync, None, None);
 }
 
+/* _NET_CLIENT_LIST : les fenetres, de la plus ancienne a la plus recente */
+static void publier_liste(void) {
+    int n = 0;
+    for (struct client *c = clients; c; c = c->suivant) n++;
+    Window *liste = calloc((size_t)n + 1, sizeof *liste);
+    if (!liste) return;
+    int i = n;
+    for (struct client *c = clients; c; c = c->suivant) liste[--i] = c->fen;
+    XChangeProperty(d, racine, a_liste, XA_WINDOW, 32, PropModeReplace, (unsigned char *)liste, n);
+    free(liste);
+}
+
+static void montrer(struct client *c) {        /* une fenetre reduite revient */
+    c->reduit = 0;
+    XMapWindow(d, c->fen);
+    XMapWindow(d, c->cadre);
+    etat_wm(c, NormalState);
+}
+
 static void donner_focus(struct client *c) {
     struct client *avant = actif;
+    Window w = c ? c->fen : None;
     actif = c;
+    XChangeProperty(d, racine, a_active, XA_WINDOW, 32, PropModeReplace, (unsigned char *)&w, 1);
+    if (c) { c->tour = ++tours; if (c->reduit) montrer(c); }
     if (avant && avant != c) { attraper_clics(avant); dessiner(avant); }
     if (!c) { XSetInputFocus(d, PointerRoot, RevertToPointerRoot, CurrentTime); return; }
     XUngrabButton(d, AnyButton, AnyModifier, c->fen);    /* celle qui a le clavier recoit ses clics directement */
     XRaiseWindow(d, c->cadre);
+    if (barre) XRaiseWindow(d, barre);
     if (c->accepte_clavier) XSetInputFocus(d, c->fen, RevertToPointerRoot, CurrentTime);
     if (c->prend_focus) {
         XClientMessageEvent m = { 0 };
@@ -200,10 +215,46 @@ static void donner_focus(struct client *c) {
     dessiner(c);
 }
 
+/* le clavier a la derniere qui l'a eu, parmi celles qu'on voit */
+static void focus_suivant(void) {
+    struct client *choix = NULL;
+    for (struct client *c = clients; c; c = c->suivant)
+        if (!c->reduit && (!choix || c->tour > choix->tour)) choix = c;
+    donner_focus(choix);
+}
+
+static void reduire(struct client *c) {
+    if (!barre || c->reduit) return;
+    c->reduit = 1;
+    c->ignorer_unmap++;
+    XUnmapWindow(d, c->cadre);
+    XUnmapWindow(d, c->fen);
+    etat_wm(c, IconicState);
+    if (tire == c) { tire = NULL; XUngrabPointer(d, CurrentTime); }
+    if (actif == c) focus_suivant();
+}
+
+/* La barre arrive (w, h) ou s'en va (None, 0) : sa place, et le bouton Reduire. */
+static void changer_barre(Window w, int h) {
+    barre = w;
+    hauteur_barre = h;
+    for (struct client *c = clients; c; c = c->suivant) {
+        if (!barre && c->reduit) montrer(c);        /* plus de bouton pour la ramener */
+        if (c->agrandi) { c->h = hauteur_utile() - TITRE - BORD; placer(c); }
+        dessiner(c);
+    }
+}
+
 static void gerer(Window w, int deja_la) {
     XWindowAttributes at;
     if (!XGetWindowAttributes(d, w, &at) || at.override_redirect || trouver(w)) return;
     if (deja_la && at.map_state != IsViewable) return;
+    if (atome_present(d, w, a_type, a_type_barre)) {
+        if (!deja_la) XMapWindow(d, w);
+        XRaiseWindow(d, w);
+        changer_barre(w, at.height);
+        return;
+    }
     struct client *c = calloc(1, sizeof *c);
     if (!c) return;
     c->fen = w;
@@ -223,7 +274,7 @@ static void gerer(Window w, int deja_la) {
     }
     if (c->x < 0) c->x = 0;
     if (c->y < 0) c->y = 0;
-    lire_titre(c);
+    lire_titre(d, c->fen, c->titre, sizeof c->titre);
     lire_protocoles(c);
 
     XSetWindowAttributes sa = { 0 };
@@ -240,6 +291,7 @@ static void gerer(Window w, int deja_la) {
     XReparentWindow(d, w, c->cadre, BORD, TITRE);
     c->suivant = clients;
     clients = c;
+    publier_liste();
     attraper_clics(c);
     XMapWindow(d, w);
     XMapWindow(d, c->cadre);
@@ -253,6 +305,7 @@ static void oublier(struct client *c, int detruite) {
     struct client **p = &clients;
     while (*p && *p != c) p = &(*p)->suivant;
     if (*p) *p = c->suivant;
+    publier_liste();
     if (!detruite) {                /* le programme a retire sa fenetre : on la rend a la racine */
         etat_wm(c, WithdrawnState);
         XReparentWindow(d, c->fen, racine, c->x + BORD, c->y + TITRE);
@@ -263,7 +316,7 @@ static void oublier(struct client *c, int detruite) {
     if (tire == c) { tire = NULL; XUngrabPointer(d, CurrentTime); }
     if (actif == c) {
         actif = NULL;
-        donner_focus(clients);      /* la plus recente qui reste */
+        focus_suivant();
     }
     free(c);
 }
@@ -288,7 +341,7 @@ static void agrandir(struct client *c) {
         c->ax = c->x; c->ay = c->y; c->al = c->l; c->ah = c->h;
         c->x = 0; c->y = 0;
         c->l = largeur_ecran - 2 * BORD;
-        c->h = hauteur_ecran - TITRE - BORD;
+        c->h = hauteur_utile() - TITRE - BORD;
         c->agrandi = 1;
     } else {
         c->x = c->ax; c->y = c->ay; c->l = c->al; c->h = c->ah;
@@ -308,10 +361,12 @@ static void clic(XButtonEvent *e) {
     }
     if (e->button != Button1) { donner_focus(c); return; }
     int y0 = (TITRE - BOUTON) / 2;
-    for (int rang = 0; rang < 2; rang++) {
+    for (int rang = 0; rang < nb_boutons(); rang++) {
         int bx = bouton_x(c, rang);
         if (e->x >= bx && e->x < bx + BOUTON && e->y >= y0 && e->y < y0 + BOUTON) {
-            if (rang == 0) fermer(c); else { donner_focus(c); agrandir(c); }
+            if (rang == 0) fermer(c);
+            else if (rang == 1) { donner_focus(c); agrandir(c); }
+            else reduire(c);
             return;
         }
     }
@@ -364,16 +419,22 @@ int main(void) {
     a_focus = XInternAtom(d, "WM_TAKE_FOCUS", False);
     a_etat = XInternAtom(d, "WM_STATE", False);
     a_nom_net = XInternAtom(d, "_NET_WM_NAME", False);
-    a_utf8 = XInternAtom(d, "UTF8_STRING", False);
-    c_actif = couleur("#1f4e79");          /* le bleu LexOS (le meme que twm, pour les essais) */
-    c_inactif = couleur("#6b7f93");
-    c_bouton = couleur("#2f6aa3");
-    c_bouton_inactif = couleur("#7d91a5");
-    c_trait = couleur("#ffffff");
+    a_changer_etat = XInternAtom(d, "WM_CHANGE_STATE", False);
+    a_liste = XInternAtom(d, "_NET_CLIENT_LIST", False);
+    a_active = XInternAtom(d, "_NET_ACTIVE_WINDOW", False);
+    a_type = XInternAtom(d, "_NET_WM_WINDOW_TYPE", False);
+    a_type_barre = XInternAtom(d, "_NET_WM_WINDOW_TYPE_DOCK", False);
+    c_actif = couleur(d, "#1f4e79");          /* le bleu LexOS (le meme que twm, pour les essais) */
+    c_inactif = couleur(d, "#6b7f93");
+    c_bouton = couleur(d, "#2f6aa3");
+    c_bouton_inactif = couleur(d, "#7d91a5");
+    c_trait = couleur(d, "#ffffff");
     police = XftFontOpenName(d, ecran, "DejaVu Sans:bold:pixelsize=13");
     if (!police) fprintf(stderr, "lexos-fenetres : police DejaVu introuvable, titres sans texte\n");
     XftColorAllocName(d, DefaultVisual(d, ecran), DefaultColormap(d, ecran), "#ffffff", &texte);
     XDefineCursor(d, racine, XCreateFontCursor(d, XC_left_ptr));
+
+    publier_liste();
 
     /* les fenetres deja ouvertes */
     Window r, p, *enfants; unsigned int n;
@@ -395,6 +456,11 @@ int main(void) {
         case ConfigureRequest:
             demande_config(&e.xconfigurerequest);
             break;
+        case ClientMessage:         /* la barre (ou une application) demande */
+            if (!(c = trouver(e.xclient.window))) break;
+            if (e.xclient.message_type == a_active) donner_focus(c);
+            else if (e.xclient.message_type == a_changer_etat && e.xclient.data.l[0] == IconicState) reduire(c);
+            break;
         case UnmapNotify:
             c = trouver(e.xunmap.window);
             if (c && e.xunmap.window == c->fen) {
@@ -403,12 +469,13 @@ int main(void) {
             }
             break;
         case DestroyNotify:
+            if (barre && e.xdestroywindow.window == barre) { changer_barre(None, 0); break; }
             c = trouver(e.xdestroywindow.window);
             if (c && e.xdestroywindow.window == c->fen) oublier(c, 1);
             break;
         case PropertyNotify:
             c = trouver(e.xproperty.window);
-            if (c && (e.xproperty.atom == XA_WM_NAME || e.xproperty.atom == a_nom_net)) { lire_titre(c); dessiner(c); }
+            if (c && (e.xproperty.atom == XA_WM_NAME || e.xproperty.atom == a_nom_net)) { lire_titre(d, c->fen, c->titre, sizeof c->titre); dessiner(c); }
             else if (c && (e.xproperty.atom == XA_WM_HINTS || e.xproperty.atom == a_protocoles)) lire_protocoles(c);
             break;
         case Expose:
@@ -423,6 +490,7 @@ int main(void) {
                 tire->x = e.xmotion.x_root - tire_dx;
                 tire->y = e.xmotion.y_root - tire_dy;
                 if (tire->y < 0) tire->y = 0;
+                if (tire->y > hauteur_utile() - TITRE) tire->y = hauteur_utile() - TITRE;
                 XMoveWindow(d, tire->cadre, tire->x, tire->y);
             }
             break;

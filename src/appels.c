@@ -2441,7 +2441,7 @@ static int32_t sys_execve(struct registres *r, uint32_t chemin_u, uint32_t argv_
     if (e < 0) {
         kfree(zone);
         return e == -1 || e == -6 ? -ENOENT : e == -4 ? -ENOMEM : e == -7 ? -ENOMEM : e == -8 || e == -9 ? -EACCES
-             : e == -10 ? -ENAMETOOLONG : -ENOEXEC;
+             : e == -10 ? -ENAMETOOLONG : e == -11 ? -E2BIG : e == -12 ? -40 /* ELOOP */ : -ENOEXEC;
     }
     struct processus_info *moi = tache_processus();
     int i = 0;

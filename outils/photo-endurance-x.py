@@ -4,7 +4,7 @@
 # retour d'un aller-retour par le Portail, contre la photo du tour d'avant.
 # Usage : outils/photo-endurance-x.py <avant.ppm> <apres.ppm>
 #   - l'ecran n'est pas noir (ni presque) ;
-#   - il bouge : ico (en +745+10) et l'aiguille des secondes de xclock (en +745+290)
+#   - il bouge : ico (en +745+10) et l'aiguille des secondes de xclock (en +745+305)
 #     ont change depuis la photo d'avant ;
 #   - le Bloc-notes de Wine est toujours la (outils/photo-blocnotes.py).
 import os
@@ -58,7 +58,7 @@ part = allumes / (l2 * h2 / 7)
 voir(part > 0.25, "l'ecran n'est pas noir (%d %% des points allumes)" % round(part * 100))
 ico = differents(avant, apres, l, 745, 10, 1015, 260)
 voir(ico > 200, "ico tourne : %d points ont change depuis la photo d'avant" % ico)
-horloge = differents(avant, apres, l, 745, 290, 875, 420)
+horloge = differents(avant, apres, l, 745, 305, 875, 435)
 voir(horloge > 10, "xclock avance : %d points ont change depuis la photo d'avant" % horloge)
 
 fenetre = subprocess.run([sys.executable, os.path.join(ICI, "photo-blocnotes.py"), "fenetre", sys.argv[2]])
