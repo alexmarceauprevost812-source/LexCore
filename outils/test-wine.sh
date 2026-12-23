@@ -155,7 +155,19 @@ AVANT=$PWD/build/blocnotes-avant.ppm
 APRES=$PWD/build/blocnotes-apres.ppm
 moniteur() { printf '%s\n' "$1" | nc -q 1 127.0.0.1 "$MONITEUR" > /dev/null; }
 photo() { rm -f "$1"; printf 'screendump %s\n' "$1" | nc -q 2 127.0.0.1 "$MONITEUR" > /dev/null; sleep 1; }
-rm -f "$AVANT" "$APRES"
+REDUIT=$PWD/build/blocnotes-reduit.ppm
+REVENU=$PWD/build/blocnotes-revenu.ppm
+TIRE=$PWD/build/blocnotes-tire.ppm
+X=512; Y=384                                # Xorg met le pointeur au centre
+souris() {                                  # aller en ($1, $2), par pas de 100 au plus
+    while [ $X -ne "$1" ] || [ $Y -ne "$2" ]; do
+        sx=$(($1 - X)); [ $sx -gt 100 ] && sx=100; [ $sx -lt -100 ] && sx=-100
+        sy=$(($2 - Y)); [ $sy -gt 100 ] && sy=100; [ $sy -lt -100 ] && sy=-100
+        moniteur "mouse_move $sx $sy"; X=$((X + sx)); Y=$((Y + sy))
+    done
+}
+clic() { moniteur "mouse_button 1"; moniteur "mouse_button 0"; }
+rm -f "$AVANT" "$APRES" "$REDUIT" "$REVENU" "$TIRE"
 demarrer "$TRAVAIL/essai.img,snapshot=on" "$TRAVAIL/x.txt"
 if attendre 'LexCore est pret' 300; then
     taper "sh -i"
@@ -173,11 +185,24 @@ if attendre 'LexCore est pret' 300; then
     sleep 10; photo "$AVANT"                # le curseur de texte est pose
     for t in b o n j o u r spc q u e b e c; do moniteur "sendkey $t"; sleep 0.5; done
     sleep 20; photo "$APRES"
+    # Reduire, revenir par la barre des taches, taper encore, puis tirer le coin
+    if CADRE=$(python3 "$(dirname "$0")/photo-blocnotes.py" cadre "$APRES"); then
+        # shellcheck disable=SC2086
+        set -- $CADRE                       # gauche haut droite bas
+        souris $(($3 + 1 - 4 - 3 - 9 - 42)) $(($2 + 12)); clic; sleep 10; photo "$REDUIT"
+        souris 150 752; clic; sleep 15
+        for t in spc o k o k; do moniteur "sendkey $t"; sleep 0.5; done
+        sleep 10; photo "$REVENU"
+        souris $(($3 - 1)) $(($4 - 1)); moniteur "mouse_button 1"
+        souris $(($3 - 61)) $(($4 - 41)); souris $(($3 - 121)) $(($4 - 81)); moniteur "mouse_button 0"
+        sleep 20; photo "$TIRE"
+    fi
 fi
 arreter
 cp "$TRAVAIL/x.txt" "$(dirname "$RACINE")/test-blocnotes.txt"
 SORTIE=$TRAVAIL/essai.txt                   # le journal garde (test-wine.txt) reste celui des .exe
 python3 "$(dirname "$0")/photo-blocnotes.py" "$AVANT" "$APRES" || echecs=$((echecs + 1))
+python3 "$(dirname "$0")/photo-blocnotes.py" fenetres "$APRES" "$REDUIT" "$REVENU" "$TIRE" || echecs=$((echecs + 1))
 if tr -d '\r' < "$TRAVAIL/x.txt" | sed -n '/sh -i/,$p' | grep -aqE 'Programme arrete|PANIQUE'; then
     echo "  [ECHEC] un programme ou le noyau a plante sous X :"
     tr -d '\r' < "$TRAVAIL/x.txt" | sed -n '/sh -i/,$p' | grep -aE -A1 'Programme arrete|PANIQUE' | head -8

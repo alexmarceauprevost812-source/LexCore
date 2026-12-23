@@ -13,20 +13,25 @@
 #      shell de B qui cree /tmp/b/quebec ;
 #   5. clic dans A, pointeur pose sur B, "touch beta" : /tmp/a/beta ;
 #   6. clic sur le bouton Fermer de B : photo (B est partie) ;
+#      elle tire le coin en bas a droite de A de +43+54, puis son bord gauche de -30 :
+#      photo (A a grandi, par lettres entieres), et le terminal de A le sait (stty size) ;
 #   7. clic sur le bouton Reduire de A : photo (A est cachee, son bouton reste dans la
 #      barre des taches) ; clic sur ce bouton : photo (A est revenue), et "touch gamma"
 #      cree /tmp/a/gamma : elle a repris le clavier ;
 #   8. clic sur le bouton Agrandir de A : photo (A couvre l'ecran, sauf la barre) ;
 #   9. clic sur le bouton LexOS : photo (le menu) ; clic sur Terminal : photo (un xterm
-#      de plus, et son bouton dans la barre), et "touch delta" cree /delta.
+#      de plus, et son bouton dans la barre), et "touch delta" cree /delta ;
+#  10. le menu, Eteindre : photo (il demande de recliquer, la machine tourne encore) ;
+#      encore un clic : les programmes finissent, et le courant est coupe.
 # Le disque est en -snapshot : rien n'est ecrit sur le vrai.
-# Usage : outils/test-x.sh <disque> <port du moniteur QEMU>
+# Usage : outils/test-x.sh <disque> <port du moniteur QEMU> <racine du disque>
 DISQUE=$1
 MONITEUR=${2:-45454}
+RACINE=${3:-build/racine}
 DISQUE_AHCI="-drive file=$DISQUE,format=raw,if=none,id=disque,snapshot=on -device ahci,id=ahci -device ide-hd,drive=disque,bus=ahci.0"
 echo "==> Le serveur X : Xorg, le bureau de LexOS, xterm, la souris et le clavier (build/test-x.txt)"
 rm -f build/x-depart.ppm build/x-souris.ppm build/x-deplace.ppm build/x-texte.ppm build/x-ferme.ppm build/x-agrandi.ppm \
-   build/x-reduit.ppm build/x-revenu.ppm build/x-menu.ppm build/x-terminal.ppm
+   build/x-reduit.ppm build/x-revenu.ppm build/x-menu.ppm build/x-terminal.ppm build/x-tire.ppm build/x-question.ppm
 
 ETAPES=""               # les commandes pour clavier-serie.sh, une par ligne
 X=512; Y=384            # Xorg met le pointeur au centre de l'ecran (1024 x 768)
@@ -47,7 +52,7 @@ clavier() {  # une touche par lettre, puis Entree
     ajouter "SUITE=${suite#|}|sendkey ret"
 }
 clic() { ajouter "QEMU=mouse_button 1"; ajouter "QEMU=mouse_button 0"; ajouter "PAUSE=3"; }
-# le cadre d'une fenetre en +x+y commence en (x-1, y-24) : la barre de titre est au-dessus
+# le cadre d'une fenetre en +x+y commence en (x-4, y-24), et finit 4 plus loin qu'elle
 souris 200 66;  ajouter "PAUSE=2"; ajouter "PHOTO=build/x-souris.ppm"         # sur la barre de titre de A
 ajouter "QEMU=mouse_button 1"; souris 230 86; souris 260 106; ajouter "QEMU=mouse_button 0"
 ajouter "PAUSE=5"; ajouter "PHOTO=build/x-deplace.ppm"                           # A est en +160+120
@@ -56,29 +61,37 @@ souris 300 250; ajouter "PAUSE=2"; clavier "touch quebec"                       
 ajouter "PAUSE=10"; ajouter "PHOTO=build/x-texte.ppm"
 clic                                                                            # clic dans A
 souris 700 200; ajouter "PAUSE=2"; clavier "touch beta"; ajouter "PAUSE=8"     # pointeur sur B
-souris 912 68;  clic; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-ferme.ppm"     # Fermer de B
-souris 470 108; clic; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-reduit.ppm"    # Reduire de A
+souris 904 68;  clic; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-ferme.ppm"     # Fermer de B
+souris 517 346; ajouter "QEMU=mouse_button 1"; souris 560 400; ajouter "QEMU=mouse_button 0"; ajouter "PAUSE=2"   # le coin de A
+souris 157 250; ajouter "QEMU=mouse_button 1"; souris 127 250; ajouter "QEMU=mouse_button 0"                      # son bord gauche
+souris 700 200; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-tire.ppm"            # A va de (132,96) a (560,400)
+ajouter "stty -F /dev/pts/0 size; stty -F /dev/pts/1 size; echo fin de taille"
+souris 502 108; clic; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-reduit.ppm"    # Reduire de A
 souris 150 752; clic; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-revenu.ppm"    # A dans la barre
 clavier "touch gamma"; ajouter "PAUSE=5"
-souris 491 108; clic; ajouter "PAUSE=8"; ajouter "PHOTO=build/x-agrandi.ppm"   # Agrandir de A
+souris 523 108; clic; ajouter "PAUSE=8"; ajouter "PHOTO=build/x-agrandi.ppm"   # Agrandir de A
 souris 40 752;  clic; ajouter "PAUSE=3"; ajouter "PHOTO=build/x-menu.ppm"      # le bouton LexOS
 souris 80 720;  clic; ajouter "PAUSE=40"; ajouter "PHOTO=build/x-terminal.ppm" # Terminal
 clavier "touch delta"; ajouter "PAUSE=5"
+PREMIERES=$ETAPES; ETAPES=""
+MENU_LIGNES=$(( 5 + $([ -f "$RACINE/opt/wine/lib/wine/i386-windows/notepad.exe" ] && echo 1 || echo 0) ))
+souris 40 752;  clic; ajouter "PAUSE=2"
+souris 80 $((736 - 30 * MENU_LIGNES + 15)); clic; ajouter "PAUSE=3"; ajouter "PHOTO=build/x-question.ppm"    # Eteindre
+ajouter "echo encore=la"; clic; ajouter "PAUSE=25"                              # et on reclique
 IFS='
 '
 # shellcheck disable=SC2086
-set -- $ETAPES
+set -- $PREMIERES "ls /tmp/a /tmp/b; echo fin de ls" "cat /tmp/bureau.err; echo fin des erreurs" "[ -f /delta ] && echo delta=oui" "date" \
+   "grep -E 'Fatal|\(EE\) .*(fbdev|evdev|FBDEV)' /tmp/xorg.log ; echo fin du journal" PAUSE=3 $ETAPES
 unset IFS
 # shellcheck disable=SC2086
 SORTIE=build/test-x.txt MONITEUR=$MONITEUR sh outils/clavier-serie.sh 400 \
    "sh -i" "export PATH=/bin:/usr/bin" "mkdir -p /tmp/a /tmp/b" \
    "/usr/lib/xorg/Xorg :0 -retro -logfile /tmp/xorg.log > /tmp/xorg.err 2>&1 &" PAUSE=60 \
    "export DISPLAY=:0" "lexos-bureau > /tmp/bureau.err 2>&1 &" PAUSE=15 \
-   "xterm -geometry 60x15+100+80 -e sh -c 'cd /tmp/a; exec sh' > /dev/null 2>&1 &" \
-   "xterm -geometry 60x15+560+80 -e sh -c 'cd /tmp/b; exec sh' > /dev/null 2>&1 &" PAUSE=90 PHOTO=build/x-depart.ppm \
-   "$@" \
-   "ls /tmp/a /tmp/b; echo fin de ls" "cat /tmp/bureau.err; echo fin des erreurs" "[ -f /delta ] && echo delta=oui" "date" \
-   "grep -E 'Fatal|\(EE\) .*(fbdev|evdev|FBDEV)' /tmp/xorg.log ; echo fin du journal" PAUSE=3 QEMU=quit | \
+   "xterm -geometry 44x13+100+80 -e sh -c 'cd /tmp/a; exec sh' > /dev/null 2>&1 &" \
+   "xterm -geometry 44x13+560+80 -e sh -c 'cd /tmp/b; exec sh' > /dev/null 2>&1 &" PAUSE=90 PHOTO=build/x-depart.ppm \
+   "$@" QEMU=quit | \
    timeout 1200 qemu-system-i386 -m 512 -cdrom build/lexcore.iso -boot d $DISQUE_AHCI -display none -serial stdio \
      -monitor tcp:127.0.0.1:"$MONITEUR",server,nowait > build/test-x.txt 2>&1
 tr -d '\r' < build/test-x.txt > build/test-x-net.txt
@@ -99,6 +112,9 @@ if sed -n '/cat \/tmp\/bureau.err/,/^fin des erreurs/p' build/test-x-net.txt | g
 else
     echo "  [ok] le bureau (fond, fenetres, barre) n'a rien eu a redire"
 fi
+verifier "^16 52" "le terminal de A connait sa nouvelle taille (16 lignes de 52 lettres)"
+verifier "^encore=la" "Eteindre ne part pas au premier clic (la machine tourne encore)"
+verifier "^LexCore s'eteint" "Eteindre, reclique : les programmes finissent et LexCore s'eteint"
 verifier "^fin du journal" "Xorg a tourne jusqu'au bout"
 if sed -n '/grep -E .Fatal/,/^fin du journal/p' build/test-x-net.txt | grep -aqE "^\[ *[0-9.]+\] (\(EE\)|.*Fatal)"; then
     echo "  [ECHEC] Xorg : une erreur de fbdev, d'evdev ou une erreur fatale (voir build/test-x.txt)"; echecs=$((echecs + 1))
@@ -107,6 +123,6 @@ else
 fi
 python3 outils/photo-x.py build/x-depart.ppm build/x-souris.ppm build/x-deplace.ppm build/x-texte.ppm \
     build/x-ferme.ppm build/x-agrandi.ppm build/x-reduit.ppm build/x-revenu.ppm \
-    build/x-menu.ppm build/x-terminal.ppm || echecs=$((echecs + 1))
+    build/x-menu.ppm build/x-terminal.ppm build/x-tire.ppm build/x-question.ppm || echecs=$((echecs + 1))
 if [ $echecs -ne 0 ]; then echo "ECHEC : le serveur X ($echecs)"; exit 1; fi
 echo "==> Le serveur X : tout est juste"

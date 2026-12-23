@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - lexsh : le premier shell de LexOS */
+#include "arret.h"
 #include "heure.h"
 #include <stdint.h>
 #include "shell.h"
@@ -173,6 +174,7 @@ static void cmd_aide(void) {
           "  trace [non|manques|tout]  journal des appels systeme (strace maison)\n"
           "  portail [wine|natif]  qui fait rouler les .exe : Wine ou le chargeur de LexCore\n"
           "  horloge [on|off]  la barre d'etat (date et heure) en haut de l'ecran\n"
+          "  eteindre        eteindre la machine (le disque est mis a jour avant)\n"
           "  redemarrer      redemarrer la machine\n"
           "  <programme>     lancer un programme de /bin (ls /bin pour la liste)\n");
 }
@@ -238,7 +240,8 @@ static void executer(char *ligne) {
     else if (egal(ligne, "trace"))      cmd_trace(arg);
     else if (egal(ligne, "portail"))    cmd_portail(arg);
     else if (egal(ligne, "horloge"))    cmd_horloge(arg);
-    else if (egal(ligne, "redemarrer")) outb(0x64, 0xFE);
+    else if (egal(ligne, "eteindre"))   arret_machine(ARRET_ETEINDRE);
+    else if (egal(ligne, "redemarrer")) arret_machine(ARRET_REDEMARRER);
     else lancer(ligne, arg);
 }
 

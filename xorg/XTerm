@@ -1,0 +1,7 @@
+! SPDX-License-Identifier: GPL-3.0-or-later
+! LexOS - xterm en DejaVu lisse (FreeType). Ajoute a la fin de
+! /etc/X11/app-defaults/XTerm : le dernier reglage gagne.
+*VT100.renderFont: true
+*VT100.faceName: DejaVu Sans Mono
+*VT100.faceSize: 10
+*VT100.utf8: 2

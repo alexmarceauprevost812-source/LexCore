@@ -2,6 +2,7 @@
 /* LexCore - couche de compatibilite Linux : appels systeme i386
  * Les numeros, les structures et les codes d'erreur sont ceux de Linux,
  * pour qu'un programme compile pour Linux (gcc + glibc) tourne tel quel. */
+#include "arret.h"
 #include "touches.h"
 #include "pty.h"
 #include "appels.h"
@@ -36,7 +37,7 @@ enum {
     SYS_FACCESSAT2 = 439, SYS_PAUSE = 29, SYS_SIGRETURN = 119, SYS_RT_SIGRETURN = 173,
     SYS_RT_SIGPENDING = 176, SYS_RT_SIGSUSPEND = 179, SYS_SIGALTSTACK = 186, SYS_TKILL = 238,
     SYS_POLL = 168, SYS_PPOLL = 309, SYS_PPOLL64 = 414, SYS_NEWSELECT = 142, SYS_PRCTL = 172, SYS_MSYNC = 144, SYS_SENDFILE = 187, SYS_SENDFILE64 = 239, SYS_UNLINK = 10, SYS_TIME = 13, SYS_RENAME = 38,
-    SYS_MKDIR = 39, SYS_RMDIR = 40, SYS_GETTIMEOFDAY = 78, SYS_TRUNCATE = 92, SYS_FTRUNCATE = 93,
+    SYS_REBOOT = 88, SYS_MKDIR = 39, SYS_RMDIR = 40, SYS_GETTIMEOFDAY = 78, SYS_TRUNCATE = 92, SYS_FTRUNCATE = 93,
     SYS_FSYNC = 118, SYS_FDATASYNC = 148, SYS_TRUNCATE64 = 193, SYS_FTRUNCATE64 = 194,
     SYS_GETDENTS64 = 220, SYS_MKDIRAT = 296, SYS_UNLINKAT = 301, SYS_RENAMEAT = 302,
     SYS_RENAMEAT2 = 353, SYS_WAITPID = 7, SYS_EXECVE = 11, SYS_GETPPID = 64,
@@ -1441,6 +1442,20 @@ static int32_t sys_setpgid(int pid, int pgid) {
     return 0;
 }
 
+/* reboot : root seulement, avec les deux nombres magiques de Linux */
+static int32_t sys_reboot(uint32_t magie1, uint32_t magie2, uint32_t commande) {
+    if (identite_courante()->euid != 0) return -EPERM;
+    if (magie1 != 0xFEE1DEADu || (magie2 != 672274793u && magie2 != 85072278u && magie2 != 369367448u && magie2 != 537993216u))
+        return -EINVAL;
+    switch (commande) {
+    case 0x4321FEDCu: arret_machine(ARRET_ETEINDRE);
+    case 0x01234567u: arret_machine(ARRET_REDEMARRER);
+    case 0xCDEF0123u: arret_machine(ARRET_FIGER);
+    case 0x89ABCDEFu: case 0: return 0;        /* Ctrl+Alt+Suppr : LexCore ne s'en sert pas */
+    default: return -EINVAL;
+    }
+}
+
 static int32_t sys_kill(int pid, int sig) {
     if (pid > 0) {
         struct processus_info *p = tache_processus_de((uint32_t)pid);
@@ -2640,6 +2655,7 @@ uint32_t appel_systeme(struct registres *r) {
         res = !p ? -ESRCH : (int32_t)(r->eax == SYS_GETSID ? p->sid : p->pgid);
         break;
     }
+    case SYS_REBOOT:        res = sys_reboot(b, c, d); break;
     case SYS_KILL:          res = sys_kill((int)b, (int)c); break;
     case SYS_TKILL:         res = (int)b <= 0 ? -EINVAL : signal_thread(b, (int)c); break;
     case SYS_TGKILL:                           /* le thread c doit appartenir au processus b */

@@ -117,14 +117,16 @@ static void arreter_port(void);
 
 /* Une commande qui ne finit pas, ou une erreur : arreter le port annule tout ce qui est en
  * cours (la carte n'ecrit plus en memoire derriere nous), puis il repart pour la suivante
- * (AHCI 1.3, 6.2.2). Si le disque reste occupe, un COMRESET le remet a zero. */
-static void remettre_port(const char *pourquoi, uint8_t cmd) {
+ * (AHCI 1.3, 6.2.2). Si le disque reste occupe, ou s'il n'a pas repondu (lien), un COMRESET
+ * le remet a zero, comme Linux. Sans lui, apres un delai depasse, TFD ne dit pas toujours
+ * que le disque travaille encore (QEMU), et la commande suivante "finit" sans rien faire. */
+static void remettre_port(const char *pourquoi, uint8_t cmd, int lien) {
     kprintf("Disque : commande %x %s ; le port AHCI est remis a zero\n", cmd, pourquoi);
     nb_remises++;
     arreter_port();
     ecrire(port, P_SERR, 0xFFFFFFFFu);
     ecrire(port, P_IS, 0xFFFFFFFFu);
-    if (lire(port, P_TFD) & (TFD_BSY | TFD_DRQ)) {
+    if (lien || (lire(port, P_TFD) & (TFD_BSY | TFD_DRQ))) {
         ecrire(port, P_SCTL, (lire(port, P_SCTL) & ~0xFu) | 1);
         for (volatile uint32_t i = 0; i < 1000000; i++) { }          /* au moins 1 ms */
         ecrire(port, P_SCTL, lire(port, P_SCTL) & ~0xFu);
@@ -138,19 +140,27 @@ static void remettre_port(const char *pourquoi, uint8_t cmd) {
 
 uint32_t ahci_remises(void) { return nb_remises; }
 
-/* Lancer et attendre d'un seul bloc, interruptions coupees : l'interruption de fin ne
+#define SANS_REPONSE (-2)
+
+/* Une commande sans reponse est refaite une fois, le lien remis a zero (lire, ecrire les
+ * memes octets ou vider deux fois ne change rien). Un refus du disque, lui, est definitif.
+ * Lancer et attendre d'un seul bloc, interruptions coupees : l'interruption de fin ne
  * peut pas arriver entre le depart et le moment ou la tache s'endort. */
 static int commande(uint8_t cmd, uint32_t lba, uint32_t nombre, int ecrire_disque) {
     uint32_t f = irq_couper();
     int r = commande_seule(cmd, lba, nombre, ecrire_disque);
+    if (r == SANS_REPONSE) {
+        r = commande_seule(cmd, lba, nombre, ecrire_disque);
+        kprintf("Disque : commande %x refaite : %s\n", cmd, r == 0 ? "reussie" : "sans succes");
+    }
     irq_restaurer(f);
-    return r;
+    return r < 0 ? -1 : 0;
 }
 
 static int commande_seule(uint8_t cmd, uint32_t lba, uint32_t nombre, int ecrire_disque) {
     uint32_t octets = nombre * 512, pages = (octets + TAILLE_PAGE - 1) / TAILLE_PAGE;
     if (attendre_zero(port, P_TFD, TFD_BSY | TFD_DRQ) < 0) {
-        remettre_port("occupe avant la commande", cmd);
+        remettre_port("occupe avant la commande", cmd, 1);
         if (attendre_zero(port, P_TFD, TFD_BSY | TFD_DRQ) < 0) return -1;
     }
     ecrire(port, P_IS, 0xFFFFFFFFu);
@@ -183,12 +193,16 @@ static int commande_seule(uint8_t cmd, uint32_t lba, uint32_t nombre, int ecrire
     ecrire(port, P_CI, 1);                      /* c'est parti : la carte fait tout le travail */
     attendre_commande();
     if (lire(port, P_CI) & 1) {                 /* toujours en cours : l'annuler avant toute autre */
-        remettre_port("sans reponse en 30 s", cmd);
-        return -1;
+        remettre_port("sans reponse en 30 s", cmd, 1);
+        return SANS_REPONSE;
     }
     if (((is_vu | lire(port, P_IS)) & IS_TFES) || (lire(port, P_TFD) & TFD_ERR)) {
-        remettre_port("erreur du disque", cmd);    /* AHCI : apres une erreur, le port doit repartir */
+        remettre_port("erreur du disque", cmd, 0);    /* AHCI : apres une erreur, le port doit repartir */
         return -1;
+    }
+    if (liste[0].prdbc != octets) {             /* "finie", mais la carte n'a pas tout transfere */
+        remettre_port("finie sans ses donnees", cmd, 1);
+        return SANS_REPONSE;
     }
     return 0;
 }

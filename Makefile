@@ -148,12 +148,13 @@ build/windows/%.exe: windows/%.c $(if $(findstring externe/,$(MINGW_CC)),$(MINGW
 	@mkdir -p build/windows
 	$(MINGW_CC) -O2 -Wall -Wextra -nostdlib -ffreestanding -e _debut -s $< -o $@ -lkernel32
 
-$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) $(XORG_FAIT) $(BUREAU) bureau/lexos-bureau.sh xorg/xorg.conf xorg/twmrc Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
+$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) $(XORG_FAIT) $(BUREAU) bureau/lexos-bureau.sh xorg/XTerm xorg/xorg.conf xorg/twmrc Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
 	@mkdir -p build
 	rm -rf $(RACINE) && mkdir -p $(dir $(RACINE)) && cp -r racine $(RACINE)
 	mkdir -p $(RACINE)/bin && cp $(PROGS) $(LINUX) $(RACINE)/bin/
 	cp $(BUSYBOX) $(RACINE)/bin/busybox
 	cp -a $(XORG_RACINE)/etc $(XORG_RACINE)/usr $(XORG_RACINE)/var $(RACINE)/ && rm -f $(RACINE)/.fait && cp xorg/xorg.conf $(RACINE)/etc/X11/xorg.conf && mkdir -p $(RACINE)/etc/X11/twm && cp xorg/twmrc $(RACINE)/etc/X11/twm/system.twmrc
+	cat xorg/XTerm >> $(RACINE)/etc/X11/app-defaults/XTerm
 	cp $(BUREAU) $(RACINE)/usr/bin/
 	install -m 755 bureau/lexos-bureau.sh $(RACINE)/usr/bin/lexos-bureau
 	cp $(WINDOWS) $(RACINE)/bin/
@@ -261,6 +262,8 @@ test: all
 	$(MAKE) --no-print-directory test-pio
 	$(MAKE) --no-print-directory test-panne
 	$(MAKE) --no-print-directory test-texte
+	$(MAKE) --no-print-directory test-arret
+	$(MAKE) --no-print-directory test-lent
 	$(MAKE) --no-print-directory test-x
 
 # Jamais d'ecran noir : sans ecran graphique (QEMU -kernel) et avec ecran=texte (GRUB),
@@ -269,9 +272,17 @@ test: all
 test-texte: all
 	sh outils/test-texte.sh $(NOYAU) $(DISQUE)
 
+# Un disque qui met plus de 30 s a repondre : refaire la commande, ne rien abimer
+test-lent: all
+	sh outils/test-lent.sh $(NOYAU) $(DISQUE) $(dir $(RACINE))
+
+# "arret redemarrer" et la commande "eteindre" du shell : la machine repart, puis s'eteint
+test-arret: all
+	sh outils/test-arret.sh $(NOYAU) $(DISQUE) $(dir $(RACINE))
+
 # Le serveur X (Xorg de Debian) : xterm, la souris, et une ligne tapee au clavier
 test-x: all
-	sh outils/test-x.sh $(DISQUE) $(MONITEUR)
+	sh outils/test-x.sh $(DISQUE) $(MONITEUR) $(RACINE)
 
 # Le disque refuse une ecriture : ext2 doit passer en lecture seule (sur une copie du disque)
 test-panne: all
@@ -338,4 +349,4 @@ test-wine: all
 clean:
 	rm -rf build
 
-.PHONY: all run test test-pio test-panne test-texte test-endurance test-endurance-wine test-endurance-x test-wine clean
+.PHONY: all run test test-pio test-panne test-texte test-arret test-lent test-x test-endurance test-endurance-wine test-endurance-x test-wine clean

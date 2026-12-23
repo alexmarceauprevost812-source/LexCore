@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexCore - le coeur de LexOS
  * kmain : premier code C execute apres boot.S */
+#include "arret.h"
 #include "touches.h"
 #include "heure.h"
 #include <stdint.h>
@@ -27,7 +28,7 @@
 #include "io.h"
 
 static size_t tas_net(void);
-#define LEXCORE_VERSION "0.47"
+#define LEXCORE_VERSION "0.48"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -1142,6 +1143,7 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
 
     tache_fpu_init();
     essais_pci();
+    arret_init();
     if (option("disque=pio")) disque_forcer_pio();
     if (option("ahci=boucle")) ahci_sans_interruption();
     if (essais_disque() == 0) {

@@ -35,12 +35,15 @@
 struct fenetre { Window w; int reduite; char titre[256]; };
 
 /* le menu, de haut en bas (la plus utile en bas, pres du bouton) ; une application
- * absente du disque n'y est pas */
-static const struct { const char *nom, *chemin; } applis[] = {
-    { "Yeux",       "/usr/bin/xeyes" },
-    { "Horloge",    "/usr/bin/xclock" },
-    { "Bloc-notes", "/opt/wine/lib/wine/i386-windows/notepad.exe" },
-    { "Terminal",   "/usr/bin/xterm" },
+ * absente du disque n'y est pas. Celles qui ont une question (tout va se fermer) ne
+ * partent qu'au deuxieme clic. */
+static const struct { const char *nom, *chemin, *argument, *question; } applis[] = {
+    { "Éteindre",   "/bin/arret", "eteindre",   "Éteindre ? Reclique" },
+    { "Redémarrer", "/bin/arret", "redemarrer", "Redémarrer ? Reclique" },
+    { "Yeux",       "/usr/bin/xeyes", NULL, NULL },
+    { "Horloge",    "/usr/bin/xclock", NULL, NULL },
+    { "Bloc-notes", "/opt/wine/lib/wine/i386-windows/notepad.exe", NULL, NULL },
+    { "Terminal",   "/usr/bin/xterm", NULL, NULL },
 };
 #define NB_APPLIS ((int)(sizeof applis / sizeof *applis))
 
@@ -56,7 +59,7 @@ static Atom a_liste, a_active, a_etat, a_nom_net, a_etat_net, a_sans_barre;
 static struct fenetre fens[MAX_FEN];
 static int nb_fens;
 static Window active;
-static int menu_ouvert, survol = -1;
+static int menu_ouvert, survol = -1, a_confirmer = -1;
 static int au_menu[NB_APPLIS], nb_menu;
 
 static int erreur(Display *dd, XErrorEvent *e) {
@@ -145,7 +148,12 @@ static void dessiner_menu(void) {
     for (int i = 0; i < nb_menu; i++) {
         XSetForeground(d, gc, i == survol ? c_actif : c_fond);
         XFillRectangle(d, menu, gc, 0, i * H_LIGNE, L_MENU, H_LIGNE);
-        ecrire(dessin_menu, police, 16, i * H_LIGNE, L_MENU - 24, H_LIGNE, applis[au_menu[i]].nom);
+        ecrire(dessin_menu, police, 16, i * H_LIGNE, L_MENU - 24, H_LIGNE,
+               i == a_confirmer ? applis[au_menu[i]].question : applis[au_menu[i]].nom);
+        if (i > 0 && applis[au_menu[i - 1]].question && !applis[au_menu[i]].question) {   /* un trait sous l'arret */
+            XSetForeground(d, gc, c_trait);
+            XFillRectangle(d, menu, gc, 8, i * H_LIGNE, L_MENU - 16, 1);
+        }
     }
 }
 
@@ -162,7 +170,7 @@ static void ouvrir_menu(Time quand) {
     for (int i = 0; i < NB_APPLIS; i++)
         if (access(applis[i].chemin, R_OK) == 0) au_menu[nb_menu++] = i;
     if (!nb_menu) return;
-    survol = -1;
+    survol = a_confirmer = -1;
     int h = nb_menu * H_LIGNE;
     XMoveResizeWindow(d, menu, MARGE, hauteur - HAUTEUR - h - 2, L_MENU, (unsigned)h);
     XMapRaised(d, menu);
@@ -177,7 +185,7 @@ static void ouvrir_menu(Time quand) {
 }
 
 /* Deux fork : l'application devient la fille d'init, la barre n'a pas a l'attendre. */
-static void lancer(const char *chemin) {
+static void lancer(const char *chemin, const char *argument) {
     pid_t p = fork();
     if (p < 0) { perror("lexos-barre : fork"); return; }
     if (p == 0) {
@@ -185,7 +193,7 @@ static void lancer(const char *chemin) {
         setsid();
         int nul = open("/dev/null", O_RDWR);
         if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); if (nul > 2) close(nul); }
-        execl(chemin, chemin, (char *)NULL);
+        execl(chemin, chemin, argument, (char *)NULL);
         _exit(127);
     }
     while (waitpid(p, NULL, 0) < 0 && errno == EINTR) { }
@@ -205,8 +213,10 @@ static void demander_active(Window w, Time quand) {
 static void clic(XButtonEvent *e) {
     if (e->window == menu) {
         int i = e->y / H_LIGNE;
+        if (e->y < 0 || i >= nb_menu) { fermer_menu(); return; }
+        if (applis[au_menu[i]].question && a_confirmer != i) { a_confirmer = i; dessiner_menu(); return; }
         fermer_menu();
-        if (e->y >= 0 && i < nb_menu) lancer(applis[au_menu[i]].chemin);
+        lancer(applis[au_menu[i]].chemin, applis[au_menu[i]].argument);
         return;
     }
     if (menu_ouvert) { fermer_menu(); return; }

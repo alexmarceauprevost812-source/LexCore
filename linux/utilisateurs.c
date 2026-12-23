@@ -15,6 +15,7 @@
 #include <grp.h>
 #include <signal.h>
 #include <unistd.h>
+#include <sys/reboot.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -78,6 +79,7 @@ static int en_wine(void) {
     verifier(refuse(kill(getppid(), 0), EPERM), "kill du processus de root qui l'a lance : EPERM");
     verifier(refuse(kill(getppid(), SIGKILL), EPERM), "SIGKILL au processus de root : EPERM (et il survit)");
     verifier(refuse(kill(-1, SIGTERM), EPERM), "kill(-1) : personne a sa portee (EPERM)");
+    verifier(refuse(reboot(RB_POWER_OFF), EPERM), "eteindre la machine : EPERM (et elle est encore la)");
     pid_t frere = fork();
     if (frere == 0) { pause(); _exit(0); }
     verifier(kill(frere, SIGKILL) == 0, "mais il peut tuer son propre enfant");

@@ -41,10 +41,12 @@ jobs:
     steps:
       - name: Outils de Debian
         run: |
+          dpkg --add-architecture i386     # les en-tetes 32 bits de X11 et Xft, pour le bureau
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends \
             build-essential gcc-multilib make git ca-certificates curl xz-utils file \
-            qemu-system-x86 e2fsprogs fakeroot grub-pc-bin grub-common xorriso mtools python3 netcat-openbsd > /dev/null
+            qemu-system-x86 e2fsprogs fakeroot grub-pc-bin grub-common xorriso mtools python3 netcat-openbsd \
+            libx11-dev:i386 libxft-dev:i386 > /dev/null
 
       - uses: actions/checkout@v4
 

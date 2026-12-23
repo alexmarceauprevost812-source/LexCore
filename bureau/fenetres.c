@@ -4,7 +4,7 @@
  * boutons Reduire, Agrandir et Fermer. Un clic n'importe ou dans une fenetre lui donne le
  * clavier et la passe devant, puis le clic est rejoue a l'application (le cadre
  * l'attrape en mode synchrone, XAllowEvents(ReplayPointer)). Tirer la barre de titre
- * deplace la fenetre. Ce que l'ICCCM demande a un gestionnaire : WM_STATE,
+ * deplace la fenetre ; tirer un bord ou un coin change sa taille. Ce que l'ICCCM demande a un gestionnaire : WM_STATE,
  * WM_DELETE_WINDOW, WM_TAKE_FOCUS, et un ConfigureNotify envoye au programme quand
  * son cadre bouge (Wine en a besoin pour savoir ou sont ses fenetres a l'ecran).
  * La barre des taches (lexos-barre, une fenetre de type DOCK) n'a pas de cadre, reste
@@ -19,12 +19,15 @@
 #include <X11/cursorfont.h>
 #include <X11/Xft/Xft.h>
 #include "commun.h"
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define TITRE   24      /* hauteur de la barre de titre */
-#define BORD    1       /* bord autour du programme */
+#define BORD    4       /* bord autour du programme (assez large pour le tirer) */
+#define COIN    16      /* pres d'un coin, on tire les deux bords */
 #define BOUTON  18      /* cote d'un bouton de la barre de titre */
 #define MARGE   3
 
@@ -62,6 +65,15 @@ static int cascade_x = 40, cascade_y = 40;
 /* tirer une fenetre */
 static struct client *tire;
 static int tire_dx, tire_dy;
+/* ... ou ses bords (0 : on la deplace) : la souris au depart en (tire_dx, tire_dy) */
+#define GAUCHE 1
+#define DROITE 2
+#define HAUT   4
+#define BAS    8
+static int tire_bords, tire_x, tire_y, tire_l, tire_h;
+static Cursor curseurs[16];
+static struct client *montre;       /* le cadre qui montre un curseur de bord */
+static int montre_bords;
 
 static int erreur_depart(Display *dd, XErrorEvent *e) {
     (void)dd;
@@ -190,28 +202,76 @@ static void montrer(struct client *c) {        /* une fenetre reduite revient */
     etat_wm(c, NormalState);
 }
 
+/* "Prends le clavier" (WM_TAKE_FOCUS), pour les programmes qui le demandent */
+static void offrir_clavier(struct client *c) {
+    XClientMessageEvent m = { 0 };
+    m.type = ClientMessage;
+    m.window = c->fen;
+    m.message_type = a_protocoles;
+    m.format = 32;
+    m.data.l[0] = (long)a_focus;
+    m.data.l[1] = CurrentTime;
+    XSendEvent(d, c->fen, False, NoEventMask, (XEvent *)&m);
+}
+
+/* Une fenetre qui revient et qui prend le clavier elle-meme (Wine) le perdrait :
+ *  - Wine se croit encore reduit le temps de traiter son retour, et ignore WM_TAKE_FOCUS :
+ *    on le lui offre donc encore, tous les RAPPEL_MS, jusqu'a ce qu'il l'ait pris ;
+ *  - il a active sa fenetre pendant qu'elle etait encore reduite, et la zone de texte du
+ *    Bloc-notes n'a pas pu recevoir le clavier. Une fois pris, on le lui retire et on le
+ *    lui redonne, comme un clic ailleurs puis un retour : cette fois tout suit. */
+#define RAPPEL_MS  200
+#define RAPPELS    25                 /* 5 secondes au plus */
+static struct client *a_rappeler;
+static int rappels;
+static long rappel_ms;
+
+static long maintenant_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* L'evenement suivant ; en l'attendant, les rappels dus */
+static void evenement_suivant(XEvent *e) {
+    while (a_rappeler && !XPending(d)) {
+        long reste = rappel_ms - maintenant_ms();
+        if (reste > 0) {
+            struct pollfd p = { ConnectionNumber(d), POLLIN, 0 };
+            poll(&p, 1, (int)reste);
+            continue;
+        }
+        if (a_rappeler != actif) { a_rappeler = NULL; break; }
+        Window w; int retour;
+        XGetInputFocus(d, &w, &retour);
+        int pris = (w == a_rappeler->fen);
+        if (pris) XSetInputFocus(d, PointerRoot, RevertToPointerRoot, CurrentTime);
+        offrir_clavier(a_rappeler);
+        rappel_ms = maintenant_ms() + RAPPEL_MS;
+        if (pris || --rappels == 0) a_rappeler = NULL;
+    }
+    XNextEvent(d, e);
+}
+
 static void donner_focus(struct client *c) {
     struct client *avant = actif;
     Window w = c ? c->fen : None;
     actif = c;
     XChangeProperty(d, racine, a_active, XA_WINDOW, 32, PropModeReplace, (unsigned char *)&w, 1);
-    if (c) { c->tour = ++tours; if (c->reduit) montrer(c); }
+    if (c) {
+        c->tour = ++tours;
+        if (c->reduit) {
+            montrer(c);
+            if (c->prend_focus && !c->accepte_clavier) { a_rappeler = c; rappels = RAPPELS; rappel_ms = maintenant_ms() + RAPPEL_MS; }
+        }
+    }
     if (avant && avant != c) { attraper_clics(avant); dessiner(avant); }
     if (!c) { XSetInputFocus(d, PointerRoot, RevertToPointerRoot, CurrentTime); return; }
     XUngrabButton(d, AnyButton, AnyModifier, c->fen);    /* celle qui a le clavier recoit ses clics directement */
     XRaiseWindow(d, c->cadre);
     if (barre) XRaiseWindow(d, barre);
     if (c->accepte_clavier) XSetInputFocus(d, c->fen, RevertToPointerRoot, CurrentTime);
-    if (c->prend_focus) {
-        XClientMessageEvent m = { 0 };
-        m.type = ClientMessage;
-        m.window = c->fen;
-        m.message_type = a_protocoles;
-        m.format = 32;
-        m.data.l[0] = (long)a_focus;
-        m.data.l[1] = CurrentTime;
-        XSendEvent(d, c->fen, False, NoEventMask, (XEvent *)&m);
-    }
+    if (c->prend_focus) offrir_clavier(c);
     dessiner(c);
 }
 
@@ -280,7 +340,7 @@ static void gerer(Window w, int deja_la) {
     XSetWindowAttributes sa = { 0 };
     sa.background_pixel = c_inactif;
     sa.event_mask = SubstructureRedirectMask | SubstructureNotifyMask | ButtonPressMask | ButtonReleaseMask |
-                    ExposureMask;
+                    ExposureMask | PointerMotionMask | LeaveWindowMask;
     c->cadre = XCreateWindow(d, racine, c->x, c->y, (unsigned)largeur_cadre(c), (unsigned)(c->h + TITRE + BORD), 0,
                              CopyFromParent, InputOutput, CopyFromParent, CWBackPixel | CWEventMask, &sa);
     c->dessin = XftDrawCreate(d, c->cadre, DefaultVisual(d, ecran), DefaultColormap(d, ecran));
@@ -314,6 +374,8 @@ static void oublier(struct client *c, int detruite) {
     if (c->dessin) XftDrawDestroy(c->dessin);
     XDestroyWindow(d, c->cadre);
     if (tire == c) { tire = NULL; XUngrabPointer(d, CurrentTime); }
+    if (montre == c) montre = NULL;
+    if (a_rappeler == c) a_rappeler = NULL;
     if (actif == c) {
         actif = NULL;
         focus_suivant();
@@ -351,6 +413,70 @@ static void agrandir(struct client *c) {
     dessiner(c);
 }
 
+/* Quels bords du cadre sont sous (x, y) ? Pres d'un coin, les deux. */
+static int bords_sous(struct client *c, int x, int y) {
+    int l = largeur_cadre(c), h = c->h + TITRE + BORD, b = 0;
+    if (c->agrandi) return 0;
+    if (x < BORD) b |= GAUCHE; else if (x >= l - BORD) b |= DROITE;
+    if (y < MARGE) b |= HAUT; else if (y >= h - BORD) b |= BAS;
+    if (b & (GAUCHE | DROITE)) { if (y < COIN) b |= HAUT; else if (y >= h - COIN) b |= BAS; }
+    if (b & (HAUT | BAS)) { if (x < COIN) b |= GAUCHE; else if (x >= l - COIN) b |= DROITE; }
+    return b;
+}
+
+static void montrer_curseur(struct client *c, int bords) {
+    if (montre == c && montre_bords == bords) return;
+    if (montre && montre != c) XUndefineCursor(d, montre->cadre);
+    if (bords) XDefineCursor(d, c->cadre, curseurs[bords]); else XUndefineCursor(d, c->cadre);
+    montre = c;
+    montre_bords = bords;
+}
+
+/* La taille que le programme accepte (un terminal : des lettres entieres) */
+static void borner(struct client *c, int *l, int *h) {
+    XSizeHints t; long fournis = 0;
+    int min_l = 100, min_h = 40, pas_l = 1, pas_h = 1, base_l = 0, base_h = 0;
+    if (XGetWMNormalHints(d, c->fen, &t, &fournis)) {
+        if (t.flags & PMinSize) {
+            if (t.min_width > min_l) min_l = t.min_width;
+            if (t.min_height > min_h) min_h = t.min_height;
+        }
+        if (t.flags & PMaxSize) {
+            if (t.max_width > 0 && *l > t.max_width) *l = t.max_width;
+            if (t.max_height > 0 && *h > t.max_height) *h = t.max_height;
+        }
+        if (t.flags & PResizeInc) {
+            if (t.width_inc > 0) pas_l = t.width_inc;
+            if (t.height_inc > 0) pas_h = t.height_inc;
+        }
+        if (t.flags & PBaseSize) { base_l = t.base_width; base_h = t.base_height; }
+        else if (t.flags & PMinSize) { base_l = t.min_width; base_h = t.min_height; }
+    }
+    if (*l < min_l) *l = min_l + pas_l - 1;
+    if (*h < min_h) *h = min_h + pas_h - 1;
+    if (*l > base_l) *l -= (*l - base_l) % pas_l;
+    if (*h > base_h) *h -= (*h - base_h) % pas_h;
+}
+
+static void redimensionner(struct client *c, int x_souris, int y_souris) {
+    int dl = x_souris - tire_dx, dh = y_souris - tire_dy, l = tire_l, h = tire_h;
+    if (tire_bords & DROITE) l += dl;
+    if (tire_bords & GAUCHE) l -= dl;
+    if (tire_bords & BAS) h += dh;
+    if (tire_bords & HAUT) h -= dh;
+    /* ni au-dessus de l'ecran, ni sous la barre des taches */
+    if ((tire_bords & HAUT) && h > tire_y + tire_h) h = tire_y + tire_h;
+    if ((tire_bords & BAS) && h > hauteur_utile() - tire_y - TITRE - BORD) h = hauteur_utile() - tire_y - TITRE - BORD;
+    borner(c, &l, &h);
+    if (l == c->l && h == c->h) return;
+    c->l = l;
+    c->h = h;
+    c->x = tire_bords & GAUCHE ? tire_x + tire_l - l : tire_x;      /* le bord d'en face ne bouge pas */
+    c->y = tire_bords & HAUT ? tire_y + tire_h - h : tire_y;
+    placer(c);
+    dessiner(c);
+}
+
 static void clic(XButtonEvent *e) {
     struct client *c = trouver(e->window);
     if (!c) return;
@@ -371,8 +497,19 @@ static void clic(XButtonEvent *e) {
         }
     }
     donner_focus(c);
+    int bords = e->subwindow == None ? bords_sous(c, e->x, e->y) : 0;
+    if (bords) {                           /* tirer un bord ou un coin */
+        tire = c;
+        tire_bords = bords;
+        tire_dx = e->x_root; tire_dy = e->y_root;
+        tire_x = c->x; tire_y = c->y; tire_l = c->l; tire_h = c->h;
+        XGrabPointer(d, c->cadre, False, ButtonReleaseMask | PointerMotionMask, GrabModeAsync, GrabModeAsync,
+                     None, curseurs[bords], e->time);
+        return;
+    }
     if (e->y < TITRE && !c->agrandi) {     /* tirer la barre de titre */
         tire = c;
+        tire_bords = 0;
         tire_dx = e->x_root - c->x;
         tire_dy = e->y_root - c->y;
         XGrabPointer(d, c->cadre, False, ButtonReleaseMask | PointerMotionMask, GrabModeAsync, GrabModeAsync,
@@ -433,6 +570,14 @@ int main(void) {
     if (!police) fprintf(stderr, "lexos-fenetres : police DejaVu introuvable, titres sans texte\n");
     XftColorAllocName(d, DefaultVisual(d, ecran), DefaultColormap(d, ecran), "#ffffff", &texte);
     XDefineCursor(d, racine, XCreateFontCursor(d, XC_left_ptr));
+    curseurs[GAUCHE] = XCreateFontCursor(d, XC_left_side);
+    curseurs[DROITE] = XCreateFontCursor(d, XC_right_side);
+    curseurs[HAUT] = XCreateFontCursor(d, XC_top_side);
+    curseurs[BAS] = XCreateFontCursor(d, XC_bottom_side);
+    curseurs[HAUT | GAUCHE] = XCreateFontCursor(d, XC_top_left_corner);
+    curseurs[HAUT | DROITE] = XCreateFontCursor(d, XC_top_right_corner);
+    curseurs[BAS | GAUCHE] = XCreateFontCursor(d, XC_bottom_left_corner);
+    curseurs[BAS | DROITE] = XCreateFontCursor(d, XC_bottom_right_corner);
 
     publier_liste();
 
@@ -446,7 +591,7 @@ int main(void) {
 
     for (;;) {
         XEvent e;
-        XNextEvent(d, &e);
+        evenement_suivant(&e);
         struct client *c;
         switch (e.type) {
         case MapRequest:
@@ -487,12 +632,18 @@ int main(void) {
         case MotionNotify:
             if (tire) {
                 while (XCheckTypedEvent(d, MotionNotify, &e)) { }   /* seulement la derniere position */
+                if (tire_bords) { redimensionner(tire, e.xmotion.x_root, e.xmotion.y_root); break; }
                 tire->x = e.xmotion.x_root - tire_dx;
                 tire->y = e.xmotion.y_root - tire_dy;
                 if (tire->y < 0) tire->y = 0;
                 if (tire->y > hauteur_utile() - TITRE) tire->y = hauteur_utile() - TITRE;
                 XMoveWindow(d, tire->cadre, tire->x, tire->y);
+            } else if ((c = trouver(e.xmotion.window)) && e.xmotion.window == c->cadre) {
+                montrer_curseur(c, e.xmotion.subwindow == None ? bords_sous(c, e.xmotion.x, e.xmotion.y) : 0);
             }
+            break;
+        case LeaveNotify:           /* sorti du cadre, ou entre dans le programme : son curseur a lui */
+            if (!tire && (c = trouver(e.xcrossing.window)) && c == montre) montrer_curseur(c, 0);
             break;
         case ButtonRelease:
             if (tire) {

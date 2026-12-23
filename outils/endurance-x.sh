@@ -68,17 +68,20 @@ sleep 60
 taper "export DISPLAY=:0 WINEDEBUG=-all"
 taper "lexos-bureau > /tmp/bureau.err 2>&1 & PIDS=\"\$PIDS \$!\""
 sleep 15
-taper "ico -geometry 270x250+745+10 > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
+# Le Bloc-notes d'abord, la charge ensuite : Wine n'attend son explorateur que 10 secondes
+# (win32u), et sous TCG, avec toute la charge deja la, il les depasse et abandonne.
 taper "/opt/wine/lib/wine/i386-windows/notepad.exe > /tmp/notepad.err 2>&1 & PIDS=\"\$PIDS \$!\""
-taper "xclock -update 1 -geometry 130x130+745+305 > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
-taper "xeyes -geometry 120x100+890+305 > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
-taper "xterm -geometry 80x12+10+572 -e sh -c 'while :; do ls -R /usr/share/X11; done' > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
-taper "xterm -geometry 40x12+745+572 -e sh -c 'while :; do cat /proc/meminfo; sleep 1; done' > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
 t=0                                     # le Bloc-notes vient apres le demarrage de Wine sous TCG
 until photo "$PHOTOS/depart.ppm"; python3 "$OUTILS/photo-blocnotes.py" fenetre "$PHOTOS/depart.ppm"; do
     sleep 15; t=$((t + 15))
     if [ $t -ge 1200 ]; then echo "  [ECHEC] la fenetre du Bloc-notes n'est pas venue"; finir; exit 1; fi
 done
+taper "ico -geometry 270x250+745+10 > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
+taper "xclock -update 1 -geometry 130x130+745+305 > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
+taper "xeyes -geometry 120x100+890+305 > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
+taper "xterm -geometry 80x9+10+572 -e sh -c 'while :; do ls -R /usr/share/X11; done' > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
+taper "xterm -geometry 33x9+745+572 -e sh -c 'while :; do cat /proc/meminfo; sleep 1; done' > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
+sleep 60; photo "$PHOTOS/depart.ppm"
 echo "  [ok] la charge est en place : Xorg, le bureau de LexOS, ico, xclock, xeyes, deux xterm et le Bloc-notes"
 cp "$PHOTOS/depart.ppm" "$PHOTOS/avant.ppm"
 

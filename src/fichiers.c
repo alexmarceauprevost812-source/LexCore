@@ -576,6 +576,9 @@ static void passer_lecture_seule(void) {
     uint8_t tampon[1024];
     if (disque_lire(2, 2, tampon) < 0) return;
     struct superbloc *s = (struct superbloc *)tampon;
+    /* un disque malade peut rendre n'importe quoi : ne pas le croire, et surtout ne pas le reecrire */
+    if (s->magie != EXT2_MAGIE || s->blocs_total != sb.blocs_total || s->blocs_par_groupe != sb.blocs_par_groupe ||
+        s->inodes_par_groupe != sb.inodes_par_groupe) return;
     sb = *s;                                    /* les compteurs vrais, ceux du disque */
     uint32_t nb_blocs = (nb_groupes * sizeof(struct groupe) + taille_bloc - 1) / taille_bloc;
     for (uint32_t i = 0; i < nb_blocs; i++)

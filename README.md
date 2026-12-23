@@ -39,7 +39,54 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.47 (la barre des tâches de LexOS)
+## État actuel : v0.48 (l'habillage du bureau est fini)
+
+**On peut maintenant éteindre l'ordinateur, tirer les bords des fenêtres, et écrire dans un terminal aux lettres lisses.** Ce sont les trois manques notés à la v0.47.
+
+![Le bureau de LexOS : un xterm en DejaVu lisse, le menu ouvert, et « Éteindre ? Reclique »](docs/v0.48-bureau.png)
+
+- **Éteindre et redémarrer** :
+  - le menu LexOS a deux lignes de plus. Le premier clic pose la question (« Éteindre ? Reclique »), le deuxième part : un clic de travers ne ferme rien ;
+  - **`/bin/arret`** (`linux/arret.c`) fait comme l'arrêt d'un Linux : il demande à tous les programmes de finir (`SIGTERM`), attend jusqu'à 8 secondes, tue ceux qui restent, vide le disque, puis appelle `reboot` ;
+  - **l'appel `reboot`** existe dans le noyau, avec les nombres magiques de Linux, pour root seulement. Le noyau attend que plus personne ne soit au milieu d'une écriture ;
+  - **`src/arret.c`** coupe le courant par l'ACPI, écrit d'après la norme publique : il lit les tables du BIOS (RSDP, RSDT, FADT, DSDT) et y trouve le port et la valeur de l'état « éteint » (S5). Rien n'est réglé d'avance pour QEMU ;
+  - dans le shell de LexCore : `eteindre` et `redemarrer`.
+- **Tirer les bords** : un bord ou un coin change la taille de la fenêtre, et le pointeur change de forme au-dessus. Le bord d'en face ne bouge pas. Un terminal grandit par lettres entières, et la fenêtre ne passe ni sous la barre ni au-dessus de l'écran.
+- **xterm en DejaVu Sans Mono**, lissé (`xorg/XTerm`).
+- **Réduire, essayé avec le Bloc-notes de Wine**, et cela a montré un vrai bogue : il revenait à l'écran, mais sans le clavier. Wine se croit encore réduit un court instant et refuse le clavier qu'on lui offre ; et quand il le prend, sa zone de texte ne le reçoit pas. `lexos-fenetres` le lui offre donc jusqu'à ce qu'il le prenne, puis le lui retire et le lui redonne une fois, comme un clic ailleurs suivi d'un retour.
+
+- **Un disque qui ne répond pas en 30 secondes n'abîme plus rien.** C'est un vieux défaut, trouvé pendant les essais, quand sept machines virtuelles écrivaient en même temps sur le PC. LexCore abandonnait la commande, mais la carte y travaillait encore ; la lecture suivante « réussissait » avec des zéros, et ext2 les réécrivait à la place du superbloc, ou le noyau paniquait. Maintenant :
+  - le lien avec le disque est remis à zéro, comme le fait Linux, et la commande est refaite une fois ;
+  - le pilote vérifie que la carte a vraiment transféré tous les octets ;
+  - ext2 ne croit ni ne réécrit un superbloc invalide.
+
+**Essais :**
+- **`make test-lent`** (nouveau, dans `make test`) freine le disque de QEMU au-delà de 30 secondes. Frein levé : la commande refaite réussit et la copie est juste, octet par octet. Frein gardé : lecture seule, sans panique, superbloc intact.
+- **`make test-arret`** (nouveau, dans `make test`) : `arret redemarrer` pendant qu'un programme écrit sur le disque et refuse `SIGTERM`, puis `e2fsck` trouve le disque sain ; `eteindre` coupe le courant, et QEMU s'arrête tout seul.
+- **`make test-x`** tire le coin puis le bord gauche d'un xterm : sa place est juste au pixel près, et `stty size` y répond « 16 52 ». Il vérifie que les lettres sont lisses, et finit par Éteindre, dans le menu.
+- **`make test-wine`** réduit le Bloc-notes, le ramène, y tape encore, puis tire son coin : Wine redessine dedans.
+- `/bin/utilisateurs` : l'utilisateur `wine` ne peut pas éteindre la machine (`EPERM`).
+
+**Contre-épreuve :** huit choses cassées exprès, dans des copies du dépôt. Chacune fait tomber son essai :
+- les bords débranchés : le xterm et le Bloc-notes gardent leur taille ;
+- la question enlevée : la machine s'éteint au premier clic ;
+- xterm remis en police bitmap : 0 point gris au bord des lettres, au lieu de 1281 ;
+- le clavier offert une seule fois : ce qu'on tape n'arrive plus dans le Bloc-notes revenu ;
+- la coupure du courant, puis le redémarrage, enlevés : QEMU ne s'arrête plus ;
+- la garde « root seulement » enlevée : l'utilisateur `wine` éteint vraiment la machine au milieu des essais ;
+- l'ancien pilote du disque : la commande n'est jamais refaite.
+
+**Erreur trouvée en chemin :** l'endurance de la nuit du 23 décembre était rouge, dans la partie « Linux » seulement. LexCore n'y était pour rien : cette partie n'installait pas les en-têtes de X11, dont le bureau a besoin depuis la v0.46. C'est corrigé.
+
+**Limites honnêtes :**
+- **Wine n'attend son explorateur que 10 secondes** (c'est fixé dans son code). Sous QEMU sans accélération, si la machine est déjà très chargée, un programme Windows graphique peut donc refuser de s'ouvrir (« The explorer process failed to start »). La v0.47 fait pareil avec la même charge. `make test-endurance-x` ouvre maintenant le Bloc-notes avant de mettre la charge ;
+- `test-lent` prouve que la commande est refaite, mais il ne reproduit pas le superbloc abîmé : je l'ai vu une fois, sous la vraie surcharge du PC, et la cause (des zéros crus puis réécrits) est déduite du code. La vérification du superbloc n'a donc pas sa propre contre-épreuve ;
+- éteindre n'a été essayé que sous QEMU. Sur un vrai PC, certains BIOS demandent en plus d'exécuter leur code AML (`_PTS`), ce que LexCore ne fait pas. Si le courant ne se coupe pas, il écrit « Tu peux couper le courant » : le disque est déjà à jour ;
+- un programme qui a un texte non enregistré ne pose pas de question avant de se fermer ;
+- pas de clavier dans le menu, et pas d'Alt+Tab ;
+- les programmes de Wine gardent leur propre police, pas DejaVu.
+
+## v0.47 (la barre des tâches de LexOS)
 
 **Le bureau de LexOS est complet pour le quotidien :** une barre des tâches en bas de l'écran, un menu pour lancer les applications, et un bouton Réduire sur chaque fenêtre. Une seule commande lance tout : `lexos-bureau`.
 
