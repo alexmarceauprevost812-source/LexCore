@@ -295,6 +295,8 @@ test-arret: all
 
 # La securite des vrais PC : la racine en memoire, et le disque du PC verrouille
 MEMOIRE := $(dir $(RACINE))memoire.img
+# avant toutes les regles qui s'en servent : plus bas, $(CLE) serait vide dans leurs dependances
+CLE := build/lexos-cle.iso
 $(MEMOIRE): $(DISQUE) outils/disque-memoire.sh outils/disque.sh
 	sh outils/disque-memoire.sh $(RACINE) $@
 test-verrou: all $(MEMOIRE)
@@ -317,7 +319,6 @@ test-horloge: all
 	sh outils/test-horloge.sh $(NOYAU)
 
 # L'ISO de la cle USB : LexOS en memoire, pour essayer sans installer, sur un PC BIOS ou UEFI
-CLE := build/lexos-cle.iso
 $(CLE): $(NOYAU) $(MEMOIRE) outils/iso.sh
 	MEMOIRE=$(MEMOIRE) sh outils/iso.sh $(NOYAU) $@ vraie-machine bureau
 iso-cle: $(CLE)
