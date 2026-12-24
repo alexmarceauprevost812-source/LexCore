@@ -268,6 +268,7 @@ test: all
 	$(MAKE) --no-print-directory test-arret
 	$(MAKE) --no-print-directory test-lent
 	$(MAKE) --no-print-directory test-verrou
+	$(MAKE) --no-print-directory test-horloge
 	$(MAKE) --no-print-directory test-iso
 	$(MAKE) --no-print-directory test-x
 
@@ -291,6 +292,10 @@ $(MEMOIRE): $(DISQUE) outils/disque-memoire.sh outils/disque.sh
 	sh outils/disque-memoire.sh $(RACINE) $@
 test-verrou: all $(MEMOIRE)
 	sh outils/test-verrou.sh $(NOYAU) $(MEMOIRE) $(dir $(RACINE))
+
+# Le temps : TSC, HPET ou aucun compteur, en emulation et sous KVM (2 secondes contre l'horloge CMOS)
+test-horloge: all
+	sh outils/test-horloge.sh $(NOYAU)
 
 # L'ISO de la cle USB : LexOS en memoire, pour essayer sans installer, sur un PC BIOS ou UEFI
 CLE := build/lexos-cle.iso
@@ -374,4 +379,4 @@ test-wine: all
 clean:
 	rm -rf build
 
-.PHONY: voir test-verrou iso-cle test-iso all run test test-pio test-panne test-texte test-arret test-lent test-x test-endurance test-endurance-wine test-endurance-x test-wine clean
+.PHONY: test-horloge voir test-verrou iso-cle test-iso all run test test-pio test-panne test-texte test-arret test-lent test-x test-endurance test-endurance-wine test-endurance-x test-wine clean

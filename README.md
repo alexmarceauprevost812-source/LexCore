@@ -39,7 +39,29 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.52 (le bureau noir et orange, le dock, le logo animé)
+## État actuel : v0.53 (l'heure juste, même sous KVM et sur les vieux PC)
+
+**L'horloge avançait de 20 à 30 % trop vite sous KVM.** Au démarrage, le noyau mesurait la vitesse du processeur en comptant 50 interruptions du minuteur. Mais KVM redonne d'un coup celles qui se sont perdues pendant que le noyau s'installait : les 50 tics passaient trop vite. Le noyau croyait le processeur à environ 1900 MHz, au lieu de 2381.
+
+- **La mesure lit maintenant un compteur, pas des interruptions** : le canal 2 du minuteur, cinq fois 50 ms, et la plus courte est gardée (un retard ne peut qu'allonger).
+- **Le temps vient du meilleur compteur du PC** (`src/compteur.c`) :
+  1. le **TSC**, le compteur du processeur, seulement s'il est **invariant** (CPUID le dit) : le même pas à toutes les vitesses ;
+  2. sinon le **HPET**, une puce à part qui dit elle-même son pas ; le noyau vérifie qu'il compte vraiment ;
+  3. sinon un tic par interruption, comme avant.
+- Le démarrage dit lequel est pris. L'option `compteur=tsc`, `hpet` ou `pit` force le choix.
+- L'heure fine (nanosecondes) est calculée exactement, au lieu d'être arrondie au pas d'une microseconde.
+
+**Essais :** `make test-horloge` (dans `make test`) démarre six machines : le HPET, le TSC demandé et aucun compteur en émulation ; le HPET, le TSC demandé et le TSC invariant sous KVM. Chacune compte 2 secondes contre l'horloge CMOS : 200 ou 201 tics partout.
+
+**Contre-épreuve :** l'ancien étalonnage remis (243 à 246 tics, et 241 à 264 avec le noyau v0.52), le pas du HPET faussé de 10 % (222 et 223), un TSC pas invariant pris quand même : les trois tombent. Ma première copie de l'ancien étalonnage passait : elle comptait après les nouvelles mesures, donc une fois les interruptions en retard rattrapées.
+
+**Limites honnêtes :**
+- sans `/dev/kvm`, les trois machines KVM sont sautées, et l'essai le dit ;
+- sans TSC invariant ni HPET, un tic perdu l'est pour de bon ;
+- certains PC récents peuvent arrêter le vieux minuteur (PIT). LexCore s'en sert encore pour ses 100 interruptions par seconde : sur un tel PC, il ne démarrerait pas ;
+- rien n'est encore essayé sur un vrai PC.
+
+## v0.52 (le bureau noir et orange, le dock, le logo animé)
 
 **Le bureau de LexOS prend le look de lexos-gamer** : métal noir brossé, courbe de lumière orange, barre des tâches aux coins en biais et dock à droite. Tout reste en C, léger, et sans aucune image de départ.
 

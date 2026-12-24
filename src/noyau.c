@@ -8,6 +8,7 @@
 #include "console.h"
 #include "souris.h"
 #include "interruptions.h"
+#include "compteur.h"
 #include "memoire.h"
 #include "multiboot.h"
 #include "tache.h"
@@ -28,7 +29,7 @@
 #include "io.h"
 
 static size_t tas_net(void);
-#define LEXCORE_VERSION "0.52"
+#define LEXCORE_VERSION "0.53"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -238,21 +239,24 @@ static void essais_pci(void) {
  * (le disque, les appels systeme). Temoin independant : l'horloge CMOS, qui change
  * de seconde toute seule. On coupe les interruptions pendant 2 secondes CMOS. */
 static void essais_horloge(void) {
-    if (!horloge_tsc_par_tic()) return;
+    int coupees = compteur_par_tic() != 0;     /* sans compteur, un tic perdu l'est pour de bon */
     uint8_t s = temps_cmos_seconde();
     while (temps_cmos_seconde() == s) { }      /* juste apres un changement de seconde */
     uint32_t t0 = horloge_ticks();
-    uint32_t f = irq_couper();
+    uint32_t f = coupees ? irq_couper() : 0;
     for (int k = 0; k < 2; k++) {
         s = temps_cmos_seconde();
         while (temps_cmos_seconde() == s) { }
     }
-    irq_restaurer(f);
-    while (horloge_ticks() == t0) __asm__ volatile ("hlt");   /* l'interruption en attente rattrape */
+    if (coupees) {
+        irq_restaurer(f);
+        while (horloge_ticks() == t0) __asm__ volatile ("hlt");   /* l'interruption en attente rattrape */
+    }
     uint32_t ecart = horloge_ticks() - t0;
-    verifier(ecart >= 190 && ecart <= 215,
-             "Horloge : 2 s interruptions coupees (temoin : l'horloge CMOS), aucun tic perdu");
-    kprintf("       %u tics comptes pour 2 secondes (200 attendus)\n", ecart);
+    verifier(ecart >= 194 && ecart <= 208, coupees ?
+             "Horloge : 2 s interruptions coupees (temoin : l'horloge CMOS), aucun tic perdu" :
+             "Horloge : 2 s sans compteur (temoin : l'horloge CMOS), un tic par interruption");
+    kprintf("       %u tics comptes pour 2 secondes (200 attendus), compteur %s\n", ecart, compteur_nom());
 }
 
 /* ---------- L'heure locale (America/Toronto) ----------
@@ -605,7 +609,7 @@ apres_pilote:
 
     /* Le disque brut, sans ext2 : 4 Mo lus par paquets de 64 Ko (la vitesse du pilote seul).
      * Compte avec le compteur du processeur (TSC), etalonne au demarrage. */
-    uint32_t par_ms = horloge_tsc_par_tic() / 2560;               /* en unites de 256 cycles */
+    uint32_t par_ms = tsc_par_tic() / 2560;               /* en unites de 256 cycles */
     tsc_par_ms = par_ms;
     uint8_t *paquet = kmalloc(64 * 1024);
     uint32_t t0 = tsc_haut();
@@ -1192,13 +1196,20 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
     else kprintf("       Souris : aucune souris PS/2\n");
     __asm__ volatile ("sti");
 
-    if (horloge_etalonner())
-        kprintf("[ OK ] Interruptions actives ; horloge etalonnee (%u Mhz)\n", horloge_tsc_par_tic() / 10000);
-    else {                                     /* pas de TSC : l'ancienne verification, 50 tics */
+    switch (horloge_etalonner(option("compteur=tsc") ? "tsc" : option("compteur=hpet") ? "hpet" : option("compteur=pit") ? "pit" : 0)) {
+    case COMPTEUR_TSC:
+        kprintf("[ OK ] Interruptions actives ; le temps vient du TSC%s (%u Mhz)\n",
+                tsc_invariant() ? " invariant" : ", demande", tsc_par_tic() / 10000);
+        break;
+    case COMPTEUR_HPET:
+        kprintf("[ OK ] Interruptions actives ; le temps vient du HPET (%u kHz ; TSC %s)\n",
+                compteur_par_tic() / 10, tsc_invariant() ? "invariant" : "pas invariant");
+        break;
+    default: {                                 /* l'ancienne verification, 50 tics */
         uint32_t depart = horloge_ticks();
         while (horloge_ticks() - depart < 50) __asm__ volatile ("hlt");
-        ok("Interruptions actives (pas de compteur TSC : un tic par interruption)");
-    }
+        ok("Interruptions actives (ni TSC invariant ni HPET : un tic par interruption)");
+    } }
     essais_horloge();
     essais_heure();
 
