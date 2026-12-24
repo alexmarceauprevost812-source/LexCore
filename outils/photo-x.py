@@ -4,6 +4,7 @@
 # Usage : outils/photo-x.py <depart> <souris> <deplace> <texte> <ferme> <agrandi>
 #                            <reduit> <revenu> <menu> <terminal> <tire> <question>
 #                            <wine> <linux> <wine2> <bouton> <nu> <nu-wine> <menu-wine> <favoris> <horloge> <refermee>
+#                            <vie-menu> <vie-ouvert> <vie-autre> <bord-01> ... <bord-12>
 #   depart  : le bureau de lexos-ecran couvre l'ecran ; les deux xterm sont la (A en
 #             +100+80, B en +560+80), chacun avec sa barre de titre : bleue pour celle
 #             qui a le clavier (la derniere ouverte), grise pour l'autre ;
@@ -30,7 +31,10 @@
 #   menu-wine : le L du centre a ouvert le menu, avec ses icones ;
 #   favoris : au bord droit, les cinq ronds sont sortis, et un nom est ecrit a cote ;
 #   horloge : l'horloge a aiguilles est ouverte, et montre l'heure et le jour de la photo ;
-#   refermee: un 2e clic l'a fermee.
+#   refermee: un 2e clic l'a fermee ;
+#   vie-*   : l'icone Fichiers s'ouvre sous la souris, comme dans bureau/icones/fichiers-anime.pam
+#             (dans le menu, puis dans les favoris) ; sur Terminal, elle s'est refermee ;
+#   bord-*  : la souris collee au bord droit : les favoris restent sortis.
 import math
 import os
 import sys
@@ -128,7 +132,12 @@ try:
         lire(c)[2] for c in sys.argv[2:17])
     LINUX, WINE = (lire(c)[2] for c in sys.argv[17:19])        # le bureau nu, de chaque cote
     menu_wine, favoris, horloge, refermee = (lire(c)[2] for c in sys.argv[19:23])
-except (OSError, IndexError, ValueError) as e:
+    vie_menu, vie_ouvert, vie_autre = (lire(c)[2] for c in sys.argv[23:26])
+    bords = [lire(c)[2] for c in sys.argv[26:]]
+    assert len(bords) == 12
+    with open("bureau/icones/fichiers-anime.pam", "rb") as f:
+        BANDE = f.read()
+except (OSError, IndexError, ValueError, AssertionError) as e:
     print("  [ECHEC] les photos du serveur X manquent (%s)" % e)
     sys.exit(1)
 
@@ -213,8 +222,15 @@ voir(menu_wine(250, 290) == B_FOND and menu_wine(775, 715) == B_FOND and min(cou
      "le L du centre ouvre le menu du cote Wine, avec ses icones (%d couleurs dans la premiere)" % couleurs[0])
 # bureau/favoris.c : des ronds de 54, tous les 66 (le premier est centre en y = 232), a 14 points du bord
 cx = 1024 - 14 - 27
-voisins = [sum(1 for x in range(cx - 27, cx - 20) for dy in (-1, 0, 1) if favoris(x, 232 + 66 * k + dy)[0] > 200) for k in (0, 1, 3, 4)]
-voir(min(voisins) >= 3 and sum(1 for y in range(286, 316) for x in range(850, 940) if min(favoris(x, y)) > 200) > 40,
+
+
+def sortis(rvb):
+    """Les ronds 0, 1, 3 et 4 sont tout a fait sortis : leur bord gauche est a sa place."""
+    return all(sum(rvb(x, 232 + 66 * k + dy)[0] > 200 for x in range(cx - 27, cx - 20) for dy in (-1, 0, 1)) >= 3 for k in (0, 1, 3, 4))
+
+
+voir(all(map(sortis, bords)), "la souris collee au bord : les favoris sortent et restent sortis (%d photos sur 12)" % sum(map(sortis, bords)))
+voir(sortis(favoris) and sum(1 for y in range(286, 316) for x in range(850, 940) if min(favoris(x, y)) > 200) > 40,
      "au bord droit, les favoris sortent, et le nom de celui qu'on vise est ecrit")
 heure = [(x, y) for y in range(736, 762) for x in range(966, 1022)]
 voir(sum(1 for p in heure if min(WINE(*p)) > 200) > 60 and any(WINE(*p) != wine2(*p) for p in heure),
@@ -260,4 +276,43 @@ voir(cadran(horloge) > 65 and montre(horloge),
 voir(rond == 4, "son calendrier a le bon jour dans le rond orange (le %d)" % t.tm_mday)
 voir(cadran(refermee) < 20 and une_heure(refermee), "un autre clic la referme")
 voir(cadran(bouton) < 5 and not une_heure(bouton), "ouverte, elle s'en va avec le cote Wine (anneau %d sur 72)" % cadran(bouton))
+
+
+# bureau/vie.h : les 16 images de l'icone Fichiers, reduites comme lire_bande() (bureau/dessin.h)
+bande = BANDE[BANDE.index(b"ENDHDR\n") + 7:]
+
+
+def reduire(k, c):
+    """L'image k de la bande, en c x c points : {(x, y): (r, v, b)} pour ses points tout a fait opaques."""
+    vus = {}
+    for y in range(c):
+        for x in range(c):
+            pts = [bande[((j * 16 + k) * 80 + i) * 4:][:4] for j in range(y * 80 // c, (y + 1) * 80 // c) for i in range(x * 80 // c, (x + 1) * 80 // c)]
+            if all(p[3] == 255 for p in pts):
+                vus[x, y] = tuple(sum(p[n] for p in pts) // len(pts) for n in range(3))
+    return vus
+
+
+def image_vue(rvb, x0, y0, c, souris):
+    """Les images de la bande (0 : fermee, 15 : ouverte) qu'on voit en (x0, y0), point pour point, loin du pointeur."""
+    def pareille(k):
+        points = [(x0 + x, y0 + y, v) for (x, y), v in reduire(k, c).items()
+                  if not (-6 < x0 + x - souris[0] < 24 and -6 < y0 + y - souris[1] < 28)]
+        return len(points) > 300 and all(max(abs(a - b) for a, b in zip(rvb(x, y), v)) <= 1 for x, y, v in points)
+    return [k for k in range(16) if pareille(k)]
+
+
+# le menu : Fichiers est la 2e case ; les favoris : le 2e rond, son icone a 38 points
+m0, m1 = (image_vue(p, 392, 389, 40, s) for p, s in ((menu_wine, (399, 748)), (vie_menu, (370, 440))))
+autres = [(262 + 100 * k + 30 + x, 389 + y) for k in (0, 2, 3, 4) for x in range(40) for y in range(-4, 40)]
+voir(m0 == [0] and m1 == [15] and all(menu_wine(*p) == vie_menu(*p) for p in autres),
+     "dans le menu, l'icone Fichiers s'ouvre sous la souris (image %s, puis %s sur 15), et elle seule" % (m0, m1))
+f0, f1, f2 = (image_vue(p, 964, 279, 38, s) for p, s in ((favoris, (965, 312)), (vie_ouvert, (965, 312)), (vie_autre, (965, 246))))
+voir(f0 and 0 < min(f0) and max(f0) < 15, "dans les favoris, elle est prise en train de s'ouvrir (image %s sur 15)" % f0)
+voir(f1 == [15] and f2 == [0], "puis elle est ouverte (%s), et la souris partie, elle s'est refermee (%s)" % (f1, f2))
+boite = [(x, y) for y in range(220, 238) for x in range(968, 999)]
+levee, sur_place = (sum(vie_autre(x, y - n) == favoris(x, y) for x, y in boite) / len(boite) for n in (4, 0))
+lentille = sum(min(vie_autre(x, y)[:2]) > 180 for y in (249, 250) for x in range(984, 990))
+voir(levee > 0.97 > sur_place and lentille > 9,
+     "une icone sans bande (Terminal) est soulevee par la projection (%d %% de ses points 4 plus haut, lentille %d sur 12)" % (100 * levee, lentille))
 sys.exit(1 if echecs else 0)

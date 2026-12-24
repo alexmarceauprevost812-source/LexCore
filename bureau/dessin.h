@@ -26,44 +26,52 @@ static inline void melanger(unsigned char *p, int r, int v, int b, int alpha) { 
     p[2] = (unsigned char)(p[2] + (b - p[2]) * alpha / 255);
 }
 
-/* Lit une icone carree (PAM, RVBA) et la ramene a `taille` points (moyenne des points). */
-static inline struct icone lire_icone(const char *chemin, int taille) {
-    struct icone ic = { taille, NULL };
-    int l = 0, h = 0, prof = 0;
+/* Lit une bande d'icones carrees posees cote a cote (PAM, RVBA) et ramene chacune a `taille`
+ * points (moyenne des points). Rend leur nombre : 0 si le fichier manque, ne va pas, ou en a
+ * plus de `max`. */
+static inline int lire_bande(const char *chemin, int taille, struct icone *but, int max) {
+    int l = 0, h = 0, prof = 0, nb = 0;
     char ligne[128];
     FILE *f = fopen(chemin, "rb");
-    if (!f) return ic;
+    if (!f) return 0;
     if (fgets(ligne, sizeof ligne, f) && !strncmp(ligne, "P7", 2))
         while (fgets(ligne, sizeof ligne, f) && strncmp(ligne, "ENDHDR", 6)) {
             sscanf(ligne, "WIDTH %d", &l);
             sscanf(ligne, "HEIGHT %d", &h);
             sscanf(ligne, "DEPTH %d", &prof);
         }
-    if (l == h && l >= taille && l <= 1024 && prof == 4) {
-        size_t n = (size_t)l * (size_t)l * 4;
-        unsigned char *source = malloc(n), *but = malloc((size_t)taille * (size_t)taille * 4);
-        if (source && but && fread(source, 1, n, f) == n) {
-            for (int y = 0; y < taille; y++)
-                for (int x = 0; x < taille; x++) {
-                    int s[4] = { 0, 0, 0, 0 }, nb = 0;
-                    for (int j = y * l / taille; j < (y + 1) * l / taille; j++)
-                        for (int i = x * l / taille; i < (x + 1) * l / taille; i++) {
-                            unsigned char *p = source + (j * l + i) * 4;
-                            for (int k = 0; k < 3; k++) s[k] += p[k] * p[3];
-                            s[3] += p[3];
-                            nb++;
-                        }
-                    unsigned char *q = but + (y * taille + x) * 4;
-                    for (int k = 0; k < 3; k++) q[k] = (unsigned char)(s[3] ? s[k] / s[3] : 0);
-                    q[3] = (unsigned char)(s[3] / nb);
-                }
-            ic.rvba = but;
-            but = NULL;
-        }
+    if (h >= taille && h <= 1024 && l >= h && l % h == 0 && l / h <= max && prof == 4) {
+        size_t n = (size_t)l * (size_t)h * 4;
+        unsigned char *source = malloc(n);
+        if (source && fread(source, 1, n, f) == n)
+            for (; nb < l / h; nb++) {
+                but[nb] = (struct icone){ taille, malloc((size_t)taille * (size_t)taille * 4) };
+                if (!but[nb].rvba) break;
+                for (int y = 0; y < taille; y++)
+                    for (int x = 0; x < taille; x++) {
+                        int s[4] = { 0, 0, 0, 0 }, vus = 0;
+                        for (int j = y * h / taille; j < (y + 1) * h / taille; j++)
+                            for (int i = x * h / taille; i < (x + 1) * h / taille; i++) {
+                                unsigned char *p = source + (j * l + nb * h + i) * 4;
+                                for (int k = 0; k < 3; k++) s[k] += p[k] * p[3];
+                                s[3] += p[3];
+                                vus++;
+                            }
+                        unsigned char *q = but[nb].rvba + (y * taille + x) * 4;
+                        for (int k = 0; k < 3; k++) q[k] = (unsigned char)(s[3] ? s[k] / s[3] : 0);
+                        q[3] = (unsigned char)(s[3] / vus);
+                    }
+            }
         free(source);
-        free(but);
     }
     fclose(f);
+    return nb;
+}
+
+/* Une seule icone ; rvba reste NULL si elle ne se lit pas. */
+static inline struct icone lire_icone(const char *chemin, int taille) {
+    struct icone ic = { taille, NULL };
+    lire_bande(chemin, taille, &ic, 1);
     return ic;
 }
 

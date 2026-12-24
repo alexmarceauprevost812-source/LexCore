@@ -39,7 +39,30 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.59 (une horloge à aiguilles, du côté Wine)
+## État actuel : v0.60 (des icônes vivantes, du côté Wine)
+
+**La souris passe sur Fichiers, et le dossier s'ouvre ; elle part, il se referme.** L'icône et son animation sont d'Alex, faites avec son outil 3-2-1-action. Ça marche dans les favoris et dans le menu, à la souris comme aux flèches du clavier.
+
+![Fichiers ouvert dans le menu, puis fermé et ouvert dans les favoris](docs/v0.60-icones.png)
+
+- **Une animation est une bande** : `<nom>-anime.pam`, jusqu'à 16 images carrées côte à côte, de fermée à ouverte, dans `bureau/icones/`. On ajoute le fichier, et l'icône bouge : pas une ligne de code à changer (`bureau/vie.h`).
+- **Les icônes sans bande** ont la projection de l'horloge : une lentille s'allume dessous et les soulève.
+- Le mouvement dure 0,42 seconde. Seule l'icône visée bouge, et le menu ne redessine que son carré ; quand rien ne bouge, aucune image n'est dessinée.
+- Les icônes des favoris passent de 30 à 38 points, pour qu'on voie les feuilles.
+- **Un défaut corrigé** : la souris collée au bord droit, les favoris sortaient et rentraient sans arrêt, deux fois par seconde. Ils restent maintenant sortis (`au_bord`, dans `bureau/favoris.c`).
+- **LexOS dans VirtualBox en une commande**, sous Windows, une fois l'ISO construite (`make iso-cle`) : `powershell -ExecutionPolicy Bypass -File outils/essayer-vm.ps1`. Le script crée la machine « LexOS » et la démarre ; il ne touche à aucune autre.
+
+**Essais :** `make test-x` ralentit le mouvement (`LEXOS_VIE`), puis compare l'écran avec les images d'Alex, point par point : fermée, en chemin, ouverte, refermée. Il vérifie aussi que les autres icônes du menu ne bougent pas, et que Terminal est soulevé de 4 points avec sa lentille allumée. La souris collée au bord, 12 photos en 2,4 secondes montrent les favoris bien sortis. Un défaut des essais est réparé aussi : ils lisaient parfois le journal de l'essai d'avant et tapaient au clavier avant que LexCore soit prêt.
+
+**Contre-épreuves :** sept copies cassées exprès : l'icône figée dans les favoris, puis dans le menu, celle qui ne se referme plus, celle qui saute d'un coup à la fin, la projection qui ne soulève rien, tout le menu qui bouge ensemble, et les favoris qui dansent au bord de l'écran. Les sept font tomber l'essai, au bon endroit.
+
+**Limites honnêtes :**
+- une seule icône a sa propre animation pour l'instant : Fichiers ;
+- la barre des tâches et le côté Linux ne bougent pas encore ;
+- l'essai regarde un moment du trajet, pas chacune des 16 images ;
+- dans VirtualBox, le démarrage, l'heure et Ctrl+Alt+L ont été essayés avec cette commande, pas encore la souris ; l'ISO n'a pas les programmes Wine.
+
+## v0.59 (une horloge à aiguilles, du côté Wine)
 
 **Un clic sur l'heure, en bas à droite, ouvre une horloge à aiguilles** (`lexos-horloge`, `bureau/horloge.c`, dessinée et codée par Alex avec Claude). La fenêtre monte de la barre, une lentille s'allume et projette sa lumière, l'horloge grandit dedans, et ses aiguilles tournent de midi jusqu'à l'heure qu'il est. Dessous : la date et le mois, avec le jour dans un rond orange.
 

@@ -68,6 +68,8 @@ IFS='
 # shellcheck disable=SC2086
 set -- $ETAPES
 unset IFS
+# Le journal de l'essai d'avant dit deja "LexCore est pret" : clavier-serie.sh taperait trop tot
+rm -f "$S.txt"
 SORTIE=$S.txt MONITEUR=$MONITEUR sh outils/clavier-serie.sh 400 \
    "sh -i" "export PATH=/bin:/usr/bin" \
    "/usr/lib/xorg/Xorg :0 -retro -logfile /tmp/xorg.log > /tmp/xorg.err 2>&1 &" PAUSE=${ATTENTE_X:-60} \

@@ -150,7 +150,7 @@ build/windows/%.exe: windows/%.c $(if $(findstring externe/,$(MINGW_CC)),$(MINGW
 	@mkdir -p build/windows
 	$(MINGW_CC) -O2 -Wall -Wextra -nostdlib -ffreestanding -e _debut -s $< -o $@ -lkernel32
 
-$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) $(XORG_FAIT) $(BUREAU) bureau/lexos-bureau.sh bureau/lexos-demarrer.sh bureau/materiel.sh bureau/terminal.sh $(wildcard bureau/*.conf) bureau/fonds/lexos-pro.png outils/fond-image.py bureau/a-propos.txt $(wildcard polices/*) outils/icones.py xorg/XTerm xorg/xorg.conf xorg/twmrc Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
+$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) $(XORG_FAIT) $(BUREAU) bureau/lexos-bureau.sh bureau/lexos-demarrer.sh bureau/materiel.sh bureau/terminal.sh $(wildcard bureau/*.conf) bureau/fonds/lexos-pro.png outils/fond-image.py bureau/a-propos.txt $(wildcard polices/*) outils/icones.py $(wildcard bureau/icones/*.pam) xorg/XTerm xorg/xorg.conf xorg/twmrc Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
 	@mkdir -p build
 	rm -rf $(RACINE) && mkdir -p $(dir $(RACINE)) && cp -r racine $(RACINE)
 	mkdir -p $(RACINE)/bin && cp $(PROGS) $(LINUX) $(RACINE)/bin/
@@ -165,7 +165,7 @@ $(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) 
 	mkdir -p $(RACINE)/etc/lexos && cp bureau/*.conf bureau/a-propos.txt $(RACINE)/etc/lexos/
 	mkdir -p $(RACINE)/usr/share/fonts/truetype/lexos && cp polices/*.ttf polices/LICENCE-Audiowide.txt polices/LICENCE-JetBrainsMono.txt $(RACINE)/usr/share/fonts/truetype/lexos/
 	mkdir -p $(RACINE)/usr/share/lexos/fonds && python3 outils/fond-image.py bureau/fonds/lexos-pro.png $(RACINE)/usr/share/lexos/fonds/wine.ppm
-	python3 outils/icones.py $(RACINE)/usr/share/lexos/icones
+	python3 outils/icones.py $(RACINE)/usr/share/lexos/icones && cp bureau/icones/*.pam $(RACINE)/usr/share/lexos/icones/
 	cp $(WINDOWS) $(RACINE)/bin/
 	mkdir -p $(RACINE)/lib $(RACINE)/lib32
 	for l in $(LIBS_I386); do cp -L $$($(CC) -m32 -print-file-name=$$l) $(RACINE)/lib32/$$l; done

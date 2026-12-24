@@ -25,7 +25,11 @@
 #      s'ouvre du cote Wine (photo). Ctrl+Alt+L : retour du cote Linux (photo), le clavier
 #      revient au Terminal ("touch retour" cree /retour). Ctrl+Alt+L encore : photo, et
 #      "touch encore" cree /tmp/c/encore. Le L du centre : photo (le menu
-#      du cote Wine), Echap ; la souris au bord droit : photo (les favoris sont sortis).
+#      du cote Wine), la souris sur Fichiers : photo (son icone s'est ouverte), Echap ;
+#      la souris collee au bord droit : 12 photos en 2,4 s (les favoris restent sortis) ;
+#      sur Fichiers : photo (les favoris sont sortis, l'icone est en train
+#      de s'ouvrir), photo (ouverte) ; la souris sur Terminal : photo (Fichiers s'est refermee,
+#      Terminal est soulevee). LEXOS_VIE : 14 s au lieu de 0,42, pour la photo du milieu.
 #      Un clic sur l'heure : photo (l'horloge a aiguilles), encore un : photo (refermee) ; ouverte, elle s'en va avec le cote Wine.
 #      Ctrl+Alt+W fait comme Ctrl+Alt+L : retour (photo) ;
 #  11. le bouton d'arret du bureau, Eteindre : photo (il demande de recliquer, la machine tourne encore) ;
@@ -41,7 +45,7 @@ echo "==> Le serveur X : Xorg, le bureau de LexOS, xterm, la souris et le clavie
 rm -f build/x-depart.ppm build/x-souris.ppm build/x-deplace.ppm build/x-texte.ppm build/x-ferme.ppm build/x-agrandi.ppm \
    build/x-reduit.ppm build/x-revenu.ppm build/x-menu.ppm build/x-terminal.ppm build/x-tire.ppm build/x-question.ppm \
    build/x-wine.ppm build/x-linux.ppm build/x-wine2.ppm build/x-bouton.ppm build/x-nu.ppm build/x-nu-wine.ppm build/x-menu-wine.ppm build/x-favoris.ppm \
-   build/x-horloge.ppm build/x-refermee.ppm
+   build/x-horloge.ppm build/x-refermee.ppm build/x-vie-menu.ppm build/x-vie-ouvert.ppm build/x-vie-autre.ppm build/x-bord-*.ppm
 
 ETAPES=""               # les commandes pour clavier-serie.sh, une par ligne
 X=512; Y=384            # Xorg met le pointeur au centre de l'ecran (1024 x 768)
@@ -91,8 +95,13 @@ clavier "touch retour"; ajouter "PAUSE=3"
 ajouter "SUITE=sendkey ctrl-alt-l"; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-wine2.ppm"
 clavier "touch encore"; ajouter "PAUSE=3"
 souris 399 748; clic; ajouter "PAUSE=3"; ajouter "PHOTO=build/x-menu-wine.ppm"  # le L du centre : (1024 - 284) / 2 + 10 + 19
+souris 370 440; ajouter "PAUSE=18"; ajouter "PHOTO=build/x-vie-menu.ppm"         # Fichiers, dans le menu
 ajouter "SUITE=sendkey esc"; ajouter "PAUSE=3"
-souris 1016 300; ajouter "PAUSE=2"; souris 981 300; ajouter "PAUSE=4"; ajouter "PHOTO=build/x-favoris.ppm"
+souris 1023 300; ajouter "PAUSE=3"; suite=""                                # collee au bord
+for i in 01 02 03 04 05 06 07 08 09 10 11 12; do suite="$suite|screendump build/x-bord-$i.ppm"; done; ajouter "SUITE=${suite#|}"
+souris 965 312; ajouter "PAUSE=4"; ajouter "PHOTO=build/x-favoris.ppm"   # Fichiers, sans cacher son icone
+ajouter "PAUSE=16"; ajouter "PHOTO=build/x-vie-ouvert.ppm"
+souris 965 246; ajouter "PAUSE=18"; ajouter "PHOTO=build/x-vie-autre.ppm"         # Terminal
 souris 980 748; clic; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-horloge.ppm"     # un clic sur l'heure : l'horloge
 clic; ajouter "PHOTO=build/x-refermee.ppm"
 clic; ajouter "PAUSE=3"; souris 700 650; ajouter "PAUSE=3"                       # ouverte encore : le changement de cote la ferme
@@ -109,11 +118,13 @@ IFS='
 set -- $PREMIERES "ls /tmp/a /tmp/b; echo fin de ls" "cat /tmp/bureau.err; echo fin des erreurs" "[ -f /delta ] && echo delta=oui" "date" \
    "grep -E 'Fatal|\(EE\) .*(fbdev|evdev|FBDEV)' /tmp/xorg.log ; echo fin du journal" PAUSE=3 $ETAPES
 unset IFS
+# Le journal de l'essai d'avant dit deja "LexCore est pret" : clavier-serie.sh taperait trop tot
+rm -f build/test-x.txt
 # shellcheck disable=SC2086
 SORTIE=build/test-x.txt MONITEUR=$MONITEUR sh outils/clavier-serie.sh 400 \
    "sh -i" "export PATH=/bin:/usr/bin" "mkdir -p /tmp/a /tmp/b /tmp/c" \
    "/usr/lib/xorg/Xorg :0 -retro -logfile /tmp/xorg.log > /tmp/xorg.err 2>&1 &" PAUSE=60 \
-   "export DISPLAY=:0 LEXOS_CALME=1" "lexos-bureau > /tmp/bureau.err 2>&1 &" BUREAU PHOTO=build/x-nu.ppm \
+   "export DISPLAY=:0 LEXOS_CALME=1 LEXOS_VIE=14000" "lexos-bureau > /tmp/bureau.err 2>&1 &" BUREAU PHOTO=build/x-nu.ppm \
    "SUITE=sendkey ctrl-alt-l" PAUSE=4 PHOTO=build/x-nu-wine.ppm "SUITE=sendkey ctrl-alt-l" PAUSE=3 \
    "xterm -geometry 44x13+100+80 -e sh -c 'cd /tmp/a; exec sh' > /dev/null 2>&1 &" \
    "xterm -geometry 44x13+560+80 -e sh -c 'cd /tmp/b; exec sh' > /dev/null 2>&1 &" PAUSE=90 PHOTO=build/x-depart.ppm \
@@ -158,6 +169,7 @@ python3 outils/photo-x.py build/x-depart.ppm build/x-souris.ppm build/x-deplace.
     build/x-ferme.ppm build/x-agrandi.ppm build/x-reduit.ppm build/x-revenu.ppm \
     build/x-menu.ppm build/x-terminal.ppm build/x-tire.ppm build/x-question.ppm \
     build/x-wine.ppm build/x-linux.ppm build/x-wine2.ppm build/x-bouton.ppm build/x-nu.ppm build/x-nu-wine.ppm \
-    build/x-menu-wine.ppm build/x-favoris.ppm build/x-horloge.ppm build/x-refermee.ppm || echecs=$((echecs + 1))
+    build/x-menu-wine.ppm build/x-favoris.ppm build/x-horloge.ppm build/x-refermee.ppm \
+    build/x-vie-menu.ppm build/x-vie-ouvert.ppm build/x-vie-autre.ppm build/x-bord-*.ppm || echecs=$((echecs + 1))
 if [ $echecs -ne 0 ]; then echo "ECHEC : le serveur X ($echecs)"; exit 1; fi
 echo "==> Le serveur X : tout est juste"

@@ -6,6 +6,7 @@
  *   ETATS   : le Wi-Fi, le Bluetooth et le son. LexCore n'a pas encore ces pilotes : le
  *             panneau le dit, il n'invente rien ;
  *   FAVORIS : choisir une application a ajouter au dock des favoris.
+ * L'icone de l'application visee (souris ou fleches) bouge : voir vie.h.
  * Les applications viennent de /etc/lexos/menu.conf, relu a chaque ouverture.
  * La barre trouve ce programme par _LEXOS_MENU (sur la racine) et lui envoie un message
  * du meme nom ; _LEXOS_MENU_OUVERT lui dit quel panneau est ouvert (0 : aucun).
@@ -25,6 +26,7 @@
 #include "commun.h"
 #include "dessin.h"
 #include "conf.h"
+#include "vie.h"
 
 #define L_MENU   540
 #define H_MENU   446
@@ -52,7 +54,7 @@ static XftFont *police, *grasse;
 static XftColor blanc, pale, orange;
 static const char *f_menu = "/etc/lexos/menu.conf", *f_favoris = "/etc/lexos/dock-wine.conf";
 static struct liste applis;
-static struct { char nom[128]; struct icone grande, petite; } images[MAX_APPLIS + 8];
+static struct image { char nom[128]; struct icone grande, petite; struct vie v_grande, v_petite; } images[MAX_APPLIS + 8];
 static int nb_images;
 
 static int mode, lp, hp;                /* le panneau ouvert, et sa taille */
@@ -67,6 +69,14 @@ static char cherche[48];
 
 static struct { XftFont *f; XftColor *c; int x, y, l, haut, bas, centre; char t[160]; } textes[256];
 static int nb_textes;
+
+/* Ou est l'icone de chaque application montree, et sur quelle couleur : elle bouge sans que le
+ * reste du panneau soit redessine. */
+static struct pose { int i, petite, x, y, haut, bas, fond; } poses[MAX_APPLIS];
+static int nb_poses;
+static int ou_vie[MAX_APPLIS];         /* ou en est le mouvement de chaque application, en ms */
+static long image_ms;
+static int vivantes;                   /* une icone bougeait a la derniere image */
 
 static int erreur(Display *dd, XErrorEvent *e) { (void)dd; (void)e; return 0; }
 
@@ -111,7 +121,7 @@ static void texte(XftFont *f, XftColor *c, int x, int y, int l, int centre, int 
     nb_textes++;
 }
 
-static const struct icone *trouver_image(const char *nom, int petite) {
+static struct image *trouver_image(const char *nom) {
     int i = 0;
     while (i < nb_images && strcmp(images[i].nom, nom)) i++;
     if (i == nb_images) {
@@ -119,19 +129,37 @@ static const struct icone *trouver_image(const char *nom, int petite) {
         if (nb_images == (int)(sizeof images / sizeof *images)) i = nb_images - 1;      /* plein : la derniere place sert encore */
         else nb_images++;
         free(images[i].grande.rvba); free(images[i].petite.rvba);
+        oublier_vie(&images[i].v_grande); oublier_vie(&images[i].v_petite);
         snprintf(images[i].nom, sizeof images[i].nom, "%s", nom);
         if (*nom == '/') snprintf(chemin, sizeof chemin, "%s", nom);
         else snprintf(chemin, sizeof chemin, ICONES "%s.pam", nom);
         images[i].grande = lire_icone(chemin, ICONE);
         images[i].petite = lire_icone(chemin, PETITE);
+        lire_vie(&images[i].v_grande, nom, ICONE);
+        lire_vie(&images[i].v_petite, nom, PETITE);
     }
-    return petite ? &images[i].petite : &images[i].grande;
+    return &images[i];
 }
 
 static void icone(const char *nom, int petite, int x, int y, int haut, int bas, int force) {
-    const struct icone *ic = trouver_image(nom, petite);
+    const struct image *im = trouver_image(nom);
+    const struct icone *ic = petite ? &im->petite : &im->grande;
     if (ic->rvba) poser_icone(&toile, ic, x, y, haut, bas, force);
-    else rectangle(x, y, petite ? PETITE : ICONE, petite ? PETITE : ICONE, 0xff6a00, 255, haut, bas);
+    else rectangle(x, y, ic->c, ic->c, 0xff6a00, 255, haut, bas);
+}
+
+static void poser(const struct pose *p) {       /* l'icone d'une application, la ou elle en est */
+    const struct image *im = trouver_image(applis.a[p->i].icone);
+    const struct icone *ic = p->petite ? &im->petite : &im->grande;
+    rectangle(p->x, p->y - vie_saut(ic->c), ic->c, ic->c + vie_saut(ic->c), p->fond, 255, p->haut, p->bas);
+    if (ic->rvba) poser_vivante(&toile, ic, p->petite ? &im->v_petite : &im->v_grande, ou_vie[p->i], p->x, p->y, p->haut, p->bas, 255);
+    else rectangle(p->x, p->y, ic->c, ic->c, 0xff6a00, 255, p->haut, p->bas);
+}
+
+static void icone_appli(int i, int petite, int x, int y, int haut, int bas, int lue) {
+    if (nb_poses == MAX_APPLIS) return;
+    poses[nb_poses] = (struct pose){ i, petite, x, y, haut, bas, lue ? 0xb84a00 : 0x0c0d0f };
+    poser(&poses[nb_poses++]);
 }
 
 static void zone(int x, int y, int l, int h, int action, int i) {
@@ -237,10 +265,10 @@ static void dessiner_menu(void) {
         if (yy + hc <= Y_GRILLE || yy >= bas) continue;
         if (lue) rectangle(x, yy, lc, hc - 2, 0xb84a00, 255, Y_GRILLE, bas);
         if (en_liste()) {
-            icone(a->icone, 1, x + 10, yy + (H_RANG - PETITE) / 2, Y_GRILLE, bas, 255);
+            icone_appli(montrees[k], 1, x + 10, yy + (H_RANG - PETITE) / 2, Y_GRILLE, bas, lue);
             texte(police, &blanc, x + 46, yy + H_RANG / 2, l - 60, 0, Y_GRILLE, bas, a->nom);
         } else {
-            icone(a->icone, 0, x + (L_CASE - ICONE) / 2, yy + 9, Y_GRILLE, bas, 255);
+            icone_appli(montrees[k], 0, x + (L_CASE - ICONE) / 2, yy + 9, Y_GRILLE, bas, lue);
             nom_case(a->nom, x, yy + 61, Y_GRILLE, bas);
         }
         int z0 = yy < Y_GRILLE ? Y_GRILLE : yy, z1 = yy + hc - 2 > bas ? bas : yy + hc - 2;
@@ -256,7 +284,7 @@ static void dessiner_menu(void) {
     for (int i = 0, x = BORD; i < applis.nb; i++) {
         if (strcmp(applis.a[i].section, "bas") || applis.a[i].absente || mode != MENU) continue;
         if (dessus(A_LANCER, -1 - i)) rectangle(x, y, 38, 38, 0xb84a00, 255, 0, hp);
-        icone(applis.a[i].icone, 1, x + 8, y + 8, 0, hp, 255);
+        icone_appli(i, 1, x + 8, y + 8, 0, hp, dessus(A_LANCER, -1 - i));
         zone(x, y, 38, 38, A_LANCER, -1 - i);
         x += 44;
     }
@@ -274,8 +302,9 @@ static void dessiner_outils(void) {
     int y = 6;
     for (int k = 0; k < nb_montrees; k++, y += H_LIGNE) {
         const struct appli *a = &applis.a[montrees[k]];
-        if (dessus(A_LANCER, k) || k == choisie) rectangle(1, y, lp - 2, H_LIGNE, 0xb84a00, 255, 0, hp);
-        icone(a->icone, 1, 10, y + (H_LIGNE - PETITE) / 2, 0, hp, 255);
+        int lue = dessus(A_LANCER, k) || k == choisie;
+        if (lue) rectangle(1, y, lp - 2, H_LIGNE, 0xb84a00, 255, 0, hp);
+        icone_appli(montrees[k], 1, 10, y + (H_LIGNE - PETITE) / 2, 0, hp, lue);
         texte(police, &blanc, 42, y + H_LIGNE / 2, lp - 52, 0, 0, hp, a->nom);
         zone(0, y, lp, H_LIGNE, A_LANCER, k);
     }
@@ -298,7 +327,7 @@ static void dessiner_etats(void) {
 static void dessiner(void) {
     if (!mode) return;
     GC gc = DefaultGC(d, ecran);
-    nb_textes = nb_zones = 0;
+    nb_textes = nb_zones = nb_poses = 0;
     for (int i = 0; i < lp * hp; i++) { toile.rvb[i * 3] = 0x0c; toile.rvb[i * 3 + 1] = 0x0d; toile.rvb[i * 3 + 2] = 0x0f; }
     if (mode == MENU || mode == FAVORIS) dessiner_menu();
     else if (mode == OUTILS) dessiner_outils();
@@ -314,6 +343,44 @@ static void dessiner(void) {
         XftDrawStringUtf8(dessin, textes[i].c, f, x, textes[i].y + (f->ascent - f->descent) / 2, (const FcChar8 *)textes[i].t, (int)strlen(textes[i].t));
     }
     XCopyArea(d, image, fen, gc, 0, 0, (unsigned)lp, (unsigned)hp, 0, 0);
+}
+
+/* L'application visee (souris, sinon fleches), ou -1 */
+static int visee(void) {
+    int k = survol >= 0 && zones[survol].action == A_LANCER ? zones[survol].i : choisie;
+    if (survol >= 0 && zones[survol].action == A_LANCER && k < 0) return -1 - k;
+    return k >= 0 && k < nb_montrees ? montrees[k] : -1;
+}
+
+static int en_mouvement(void) {
+    int v = visee();
+    for (int k = 0; mode && k < nb_poses; k++) if (ou_vie[poses[k].i] != (poses[k].i == v ? vie_duree() : 0)) return 1;
+    return 0;
+}
+
+/* Une image du mouvement : seulement les carres des icones qui bougent. */
+static void vivre(void) {
+    long t = vie_heure(), ms = vivantes ? t - image_ms : VIE_MS;        /* au repos, le temps ne compte pas */
+    int v = visee();
+    if (!mode) { vivantes = 0; return; }
+    if (vivantes && ms < VIE_MS - 5) return;
+    image_ms = t;
+    vivantes = 0;
+    for (int k = 0; k < nb_poses; k++) {
+        const struct pose *p = &poses[k];
+        if (!avancer_vie(&ou_vie[p->i], p->i == v, ms)) continue;
+        int c = p->petite ? PETITE : ICONE, y0 = p->y - vie_saut(c), y1 = p->y + c;
+        unsigned char points[ICONE * (ICONE + ICONE / 9) * 3];
+        if (y0 < p->haut) y0 = p->haut;
+        if (y1 > p->bas) y1 = p->bas;
+        vivantes = 1;
+        poser(p);
+        if (y1 <= y0) continue;
+        struct toile carre = { c, y1 - y0, points };
+        for (int y = y0; y < y1; y++) memcpy(points + (y - y0) * c * 3, toile.rvb + (y * lp + p->x) * 3, (size_t)c * 3);
+        envoyer_toile_a(d, &carre, fen, DefaultGC(d, ecran), p->x, y0);
+    }
+    XFlush(d);
 }
 
 /* Les zones dependent de ce qu'on dessine : dessiner, puis chercher sous la souris. */
@@ -352,6 +419,7 @@ static void ouvrir(int m, Time quand) {
     toutes = m == FAVORIS;
     arret_ouvert = a_confirmer = 0;
     survol = -1;
+    memset(ou_vie, 0, sizeof ou_vie);
     remplir();
     lp = m == OUTILS ? L_OUTILS : m == MENU || m == FAVORIS ? L_MENU : L_PETIT;
     hp = m == OUTILS ? nb_montrees * H_LIGNE + 2 * H_LIGNE + 21 : m == MENU || m == FAVORIS ? H_MENU : 194;
@@ -515,6 +583,12 @@ int main(int argc, char **argv) {
 
     for (;;) {
         XEvent e;
+        vivre();
+        if (!XPending(d)) {             /* au repos, on attend sans fin */
+            struct pollfd p = { ConnectionNumber(d), POLLIN, 0 };
+            poll(&p, 1, en_mouvement() ? VIE_MS : -1);
+            continue;
+        }
         XNextEvent(d, &e);
         switch (e.type) {
         case Expose: if (e.xexpose.count == 0) dessiner(); break;

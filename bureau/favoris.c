@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* LexOS - les favoris du cote Wine (lexos-favoris), comme sur l'accueil d'OnionNav, mais a
  * droite : des ronds caches aux deux tiers au bord de l'ecran. Quand la souris approche, ils
- * sortent l'un apres l'autre ; celui qu'on vise montre son nom.
+ * sortent l'un apres l'autre ; celui qu'on vise montre son nom, et son icone bouge (vie.h).
  *   - un clic lance l'application ; un clic droit l'enleve des favoris ;
  *   - un point vert : elle est ouverte (du cote de l'ecran : il se voit meme rentre) ;
  *   - le rond "+" ouvre le menu pour en ajouter une (lexos-menu) ;
@@ -25,9 +25,10 @@
 #include "commun.h"
 #include "dessin.h"
 #include "conf.h"
+#include "vie.h"
 
 #define ROND     54
-#define ICONE    30
+#define ICONE    38
 #define PAS      66      /* d'un rond au suivant */
 #define VUS      5
 #define SORTI    14      /* sorti : a tant du bord */
@@ -50,6 +51,10 @@ static const char *fichier = "/etc/lexos/dock-wine.conf";
 static struct liste favoris;
 static char *contenu;
 static struct icone icones[MAX_APPLIS];
+static struct vie vies[MAX_APPLIS];
+static int ou_vie[MAX_APPLIS];         /* ou en est le mouvement de chaque icone, en ms */
+static long image_ms;                  /* la derniere image */
+static int vivantes;                   /* une icone bougeait a la derniere image */
 static int ouverts[MAX_APPLIS];
 static int h_fen, montree;              /* sa hauteur ; montree : du cote Wine */
 static int pos, vise;                   /* le defilement, en points */
@@ -63,11 +68,7 @@ static XftDraw *dessin, *dessin_bulle;
 
 static int erreur(Display *dd, XErrorEvent *e) { (void)dd; (void)e; return 0; }
 
-static long maintenant(void) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return t.tv_sec * 1000 + t.tv_nsec / 1000000;
-}
+static long maintenant(void) { return vie_heure(); }
 
 static int nb_ronds(void) { return favoris.nb + 1; }            /* le dernier est le "+" */
 static int nb_vus(void) { return nb_ronds() < VUS ? nb_ronds() : VUS; }
@@ -148,7 +149,7 @@ static void dessiner(void) {
             }
             continue;
         }
-        poser_icone(&toile, &icones[k], x + (ROND - ICONE) / 2, y + (ROND - ICONE) / 2, 0, h_fen, absente ? 90 : 255);
+        poser_vivante(&toile, &icones[k], &vies[k], absente ? 0 : ou_vie[k], x + (ROND - ICONE) / 2, y + (ROND - ICONE) / 2, 0, h_fen, absente ? 90 : 255);
         if (ouverts[k]) {
             XFillArc(d, forme, gf, x - 2, y - 2, 16, 16, 0, 360 * 64);
             pastille(x + 6, y + 6, 8, 5, 5, 5);
@@ -213,8 +214,9 @@ static int relire(void) {               /* 1 si le fichier a change */
     if (!t || (contenu && !strcmp(t, contenu))) { free(t); return 0; }
     free(contenu);
     contenu = t;
-    for (int i = 0; i < favoris.nb; i++) free(icones[i].rvba);
+    for (int i = 0; i < favoris.nb; i++) { free(icones[i].rvba); oublier_vie(&vies[i]); }
     memset(icones, 0, sizeof icones);
+    memset(ou_vie, 0, sizeof ou_vie);
     if (!lire_liste(fichier, &favoris)) favoris.nb = 0;
     if (favoris.nb == MAX_APPLIS) favoris.nb--;
     for (int i = 0; i < favoris.nb; i++) {
@@ -222,6 +224,7 @@ static int relire(void) {               /* 1 si le fichier a change */
         if (favoris.a[i].icone[0] == '/') snprintf(chemin, sizeof chemin, "%s", favoris.a[i].icone);
         else snprintf(chemin, sizeof chemin, ICONES "%s.pam", favoris.a[i].icone);
         icones[i] = lire_icone(chemin, ICONE);
+        lire_vie(&vies[i], favoris.a[i].icone, ICONE);
     }
     survol = -1;
     lire_ouverts();
@@ -276,8 +279,18 @@ static int bouger(void) {               /* une image du mouvement ; 1 si quelque
     return change;
 }
 
+/* L'icone visee s'anime, les autres reviennent ; 1 si quelque chose a bouge. */
+static int vivre(void) {
+    long t = maintenant(), ms = vivantes ? t - image_ms : IMAGE_MS;     /* au repos, le temps ne compte pas */
+    image_ms = t;
+    vivantes = 0;
+    for (int k = 0; k < favoris.nb; k++) vivantes |= avancer_vie(&ou_vie[k], dehors && k == survol && !favoris.a[k].absente, ms);
+    return vivantes;
+}
+
 static int en_mouvement(void) {
     int but = dehors ? SORTI : CACHE;
+    for (int k = 0; k < favoris.nb; k++) if (ou_vie[k] != (dehors && k == survol && !favoris.a[k].absente ? vie_duree() : 0)) return 1;
     for (int i = 0; i <= VUS; i++) if (positions[i] != but) return 1;
     return pos != vise;
 }
@@ -291,12 +304,24 @@ static int sous(void) {
     return -1;
 }
 
+/* La souris est-elle collee au bord de l'ecran, a droite des ronds sortis ? La fenetre n'y est pas
+ * (elle a la forme des ronds) : sans cette question, ils rentreraient, reviendraient sous la
+ * souris, ressortiraient, sans fin. */
+static int au_bord(void) {
+    Window r, enfant;
+    int x, y, a, b;
+    unsigned m;
+    int haut = (hauteur - H_BARRE - h_fen) / 2;
+    return XQueryPointer(d, racine, &r, &enfant, &x, &y, &a, &b, &m) && x >= largeur - SORTI - 2 && y >= haut && y < haut + h_fen;
+}
+
 static void suivre_cote(void) {         /* du cote Wine seulement */
     int wine = lire_nombre(d, racine, a_cote, XA_CARDINAL, COTE_LINUX) == COTE_WINE;
     if (wine == montree) return;
     montree = wine;
     dehors = dedans = 0;
     survol = -1;
+    memset(ou_vie, 0, sizeof ou_vie);
     for (int i = 0; i <= VUS; i++) positions[i] = debuts[i] = CACHE;
     if (wine) { preparer_fond(); dessiner(); XMapWindow(d, fen); }
     else { XUnmapWindow(d, fen); XUnmapWindow(d, bulle); }
@@ -376,11 +401,13 @@ int main(int argc, char **argv) {
             default: break;
             }
         }
+        if (dehors && !dedans && au_bord()) partie_ms = maintenant();
         if (dehors && !dedans && maintenant() - partie_ms >= ATTENTE) sortir(0);
         redessiner |= bouger();
         int k = sous();
         if (k != survol) { survol = k; redessiner = 1; montrer_bulle(); }
         else if (redessiner) montrer_bulle();
+        redessiner |= vivre();
         if (redessiner) dessiner();
         XFlush(d);
         if (XEventsQueued(d, QueuedAlready)) continue;
