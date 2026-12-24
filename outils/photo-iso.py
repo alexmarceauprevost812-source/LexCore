@@ -4,7 +4,7 @@
 # Usage : outils/photo-iso.py console|accueil|bureau <photo>
 #   console : du texte sur fond noir ;
 #   accueil : le logo LexOS en neon, au centre d'un ecran noir ; ecrit sa luminosite ;
-#   bureau  : le fond de lexos-fond (sa courbe orange, son logo), la barre des taches et le dock.
+#   bureau  : la grande horloge et les tuiles de lexos-ecran, la barre des taches et le dock.
 # Le code de sortie dit si c'est bien ca (test-iso attend le bureau en reessayant) ;
 # 2 : la console est la, mais abimee (test-iso n'essaie plus : c'est un echec).
 import sys
@@ -50,10 +50,10 @@ if quoi == "accueil":
     print(max(traits))
     sys.exit(0)
 
-courbe = sum(orange(rvb(x, y)) for y in range(h * 6 // 10, h - 60, 2) for x in range(0, l - 90, 2))
-titre = sum(min(rvb(x, y)) > 200 for y in range(18, 48) for x in range(74, 190))
+horloge = sum(min(rvb(x, y)) > 200 for y in range(22, 96) for x in range(31, 392))
+tuiles = sum(orange(rvb(x, y)) for y in range(190, 350, 2) for x in range(96, 830, 2))
 barre = sum(rvb(x, h - 40) == (0xff, 0x6a, 0) for x in range(l))
 heure = sum(min(rvb(x, y)) > 180 for y in range(h - 32, h - 6) for x in range(l - 58, l - 2))
 dock = sum(min(rvb(x, y)) > 100 for y in range(260, 276) for x in range(l - 70, l - 2))
-if not (courbe > 600 and titre > 500 and barre == l and heure > 40 and dock > 20):
-    sys.exit("pas le bureau : courbe %d, titre %d, barre %d, heure %d, dock %d" % (courbe, titre, barre, heure, dock))
+if not (horloge > 5000 and tuiles > 300 and barre == l and heure > 40 and dock > 20):
+    sys.exit("pas le bureau : horloge %d, tuiles %d, barre %d, heure %d, dock %d" % (horloge, tuiles, barre, heure, dock))

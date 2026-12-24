@@ -1,0 +1,77 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# LexCore - le bureau du cote Linux (lexos-ecran), dans une machine a lui, en meme temps que test-x.sh :
+#   1. l'horloge, la date, les tuiles, la barre "chercher" ; 10 secondes plus tard, le script
+#      derriere a avance ;
+#   2. bureau.conf passe a 2 tuiles (dont une application absente), puis revient : la grille suit ;
+#   3. la souris sur Calculatrice : la tuile s'eclaire ; un clic : lexos-titres lit le titre ;
+#   4. chercher : "hor" et Entree ; "te", la fleche du bas et Entree (l'editeur) ; Echap et un
+#      clic a cote ferment sans rien lancer ; "eteindre" pose d'abord la question ;
+#   5. Ctrl+Alt+L : le bureau n'est pas du cote Wine, et il revient ; l'horloge a avance.
+# Le disque est en -snapshot : rien n'est ecrit sur le vrai.
+# Usage : outils/test-ecran.sh <disque> <port du moniteur QEMU> [<iso>]
+DISQUE=$1
+MONITEUR=${2:-15458}
+ISO=${3:-build/lexcore.iso}
+S=${SORTIE_ECRAN:-build/ecran}          # le debut du nom des photos et du journal
+echo "==> Le bureau du cote Linux : l'horloge, les tuiles, chercher ($S.txt, $S-*.ppm)"
+rm -f "$S"-*.ppm
+
+ETAPES=""
+X=512; Y=384
+ajouter() { ETAPES="$ETAPES$1
+"; }
+souris() {
+    dx=$(($1 - X)); dy=$(($2 - Y)); X=$1; Y=$2; suite=""
+    while [ $dx -ne 0 ] || [ $dy -ne 0 ]; do
+        sx=$dx; [ $sx -gt 100 ] && sx=100; [ $sx -lt -100 ] && sx=-100
+        sy=$dy; [ $sy -gt 100 ] && sy=100; [ $sy -lt -100 ] && sy=-100
+        suite="$suite|mouse_move $sx $sy"; dx=$((dx - sx)); dy=$((dy - sy))
+    done
+    ajouter "SUITE=${suite#|}"
+}
+clic() { ajouter "QEMU=mouse_button 1"; ajouter "QEMU=mouse_button 0"; }
+photo() { ajouter "PHOTO=$S-$1.ppm"; }
+titres() { ajouter "echo titres-$1; lexos-titres; echo fin-$1"; }
+touches() { suite=""; for t in "$@"; do suite="$suite|sendkey $t"; done; ajouter "SUITE=${suite#|}"; ajouter "PAUSE=3"; }
+
+photo nu; ajouter "PAUSE=10"; photo script
+ajouter "cp /etc/lexos/bureau.conf /tmp/bureau.avant"
+ajouter "printf 'Verte | #28c878 | /usr/bin/xclock\\\\nabsente | l-info | /usr/bin/nulle-part\\\\n' > /etc/lexos/bureau.conf"
+ajouter "PAUSE=8"; photo deux
+ajouter "cp /tmp/bureau.avant /etc/lexos/bureau.conf"; ajouter "PAUSE=8"
+souris 570 214; ajouter "PAUSE=3"; photo survol
+clic; ajouter "PAUSE=20"; titres calcul
+souris 300 660; clic; ajouter "PAUSE=3"; photo ouvert
+touches h o r; photo cherche; touches ret; ajouter "PAUSE=15"; titres horloge
+clic; ajouter "PAUSE=2"; touches t e down ret; ajouter "PAUSE=20"; titres editeur
+clic; ajouter "PAUSE=2"; touches y e u esc; touches ret; photo echap
+clic; ajouter "PAUSE=2"; souris 800 480; clic; ajouter "PAUSE=3"; photo dehors; titres rien
+souris 300 660; clic; ajouter "PAUSE=2"; touches e t e i n d r e; touches ret; photo question; touches esc
+ajouter "SUITE=sendkey ctrl-alt-l"; ajouter "PAUSE=5"; photo wine
+ajouter "SUITE=sendkey ctrl-alt-l"; ajouter "PAUSE=5"; photo retour
+ajouter "cat /tmp/bureau.err; echo fin des erreurs"
+IFS='
+'
+# shellcheck disable=SC2086
+set -- $ETAPES
+unset IFS
+SORTIE=$S.txt MONITEUR=$MONITEUR sh outils/clavier-serie.sh 400 \
+   "sh -i" "export PATH=/bin:/usr/bin" \
+   "/usr/lib/xorg/Xorg :0 -retro -logfile /tmp/xorg.log > /tmp/xorg.err 2>&1 &" PAUSE=${ATTENTE_X:-60} \
+   "export DISPLAY=:0" "lexos-bureau > /tmp/bureau.err 2>&1 &" PAUSE=20 "$@" QEMU=quit | \
+   timeout 1200 qemu-system-i386 -m 512 -cdrom "$ISO" -boot d \
+     -drive file="$DISQUE",format=raw,if=none,id=disque,snapshot=on -device ahci,id=ahci -device ide-hd,drive=disque,bus=ahci.0 \
+     -display none -serial stdio -monitor tcp:127.0.0.1:"$MONITEUR",server,nowait > "$S.txt" 2>&1
+tr -d '\r' < "$S.txt" > "$S-net.txt"
+echecs=0
+dire() { if [ "$1" = 0 ]; then echo "  [ok] $2"; else echo "  [ECHEC] $2"; echecs=$((echecs + 1)); fi; }
+entre() { sed -n "/^titres-$1\$/,/^fin-$1\$/p" "$S-net.txt" | grep -avE '^titres-|^fin-'; }
+entre calcul | grep -qE '^0 .* \* (xcalc|Calculator)$'; dire $? "un clic sur la tuile Calculatrice ouvre xcalc, avec le clavier ($(entre calcul | tr '\n' ' '))"
+entre horloge | grep -qE '^0 .* \* xclock$'; dire $? "chercher : \"hor\" puis Entree ouvre l'horloge ($(entre horloge | tr '\n' ' '))"
+entre editeur | grep -qE '^0 .* \* xedit$'; dire $? "\"te\", la fleche du bas et Entree : le deuxieme, l'editeur ($(entre editeur | tr '\n' ' '))"
+[ "$(entre rien)" = "$(entre editeur)" ]; dire $? "Echap, puis un clic a cote : rien n'est lance"
+sed -n '/cat \/tmp\/bureau.err/,/^fin des erreurs/p' "$S-net.txt" | grep -aq "^lexos-"; [ $? -ne 0 ]; dire $? "le bureau n'a rien eu a redire"
+python3 outils/photo-ecran.py "$S" || echecs=$((echecs + 1))
+if [ $echecs -ne 0 ]; then echo "ECHEC : le bureau du cote Linux ($echecs)"; exit 1; fi
+echo "==> Le bureau du cote Linux : tout est juste"

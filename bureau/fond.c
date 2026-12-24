@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* LexOS - le fond d'ecran (lexos-fond) : du metal noir brosse, une courbe de lumiere
- * orange, et le logo LexOS en haut a gauche. Tout est calcule ici, a la taille de
- * l'ecran (aucune image de depart) : c'est un dessin original, dans le style de
- * lexos-gamer. L'image devient le fond de la fenetre racine, puis le programme
- * s'arrete : X garde l'image (RetainPermanent), et les programmes qui veulent la
- * connaitre la trouvent dans _XROOTPMAP_ID.
- * Il prepare aussi le fond du cote Wine (la courbe est rose), range dans
- * _LEXOS_FOND_WINE : lexos-fenetres change de fond quand on change de cote.
- * Usage : lexos-fond [sous-titre] */
+/* LexOS - le fond d'ecran (lexos-fond), un par cote, calcule ici a la taille de l'ecran :
+ *   - cote Linux, le look Professionnel de lexOS-2.0 : presque noir, une lueur chaude au
+ *     centre, une ligne orange sous l'horloge (l'horloge et le reste : lexos-ecran) ;
+ *   - cote Wine : du metal noir brosse, une courbe de lumiere rose, et le logo LexOS.
+ * L'image devient le fond de la fenetre racine, puis le programme s'arrete : X garde
+ * l'image (RetainPermanent), et les programmes qui veulent la connaitre la trouvent dans
+ * _XROOTPMAP_ID ; celle de Wine est rangee dans _LEXOS_FOND_WINE, et lexos-fenetres change
+ * de fond quand on change de cote.
+ * Usage : lexos-fond */
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <X11/Xft/Xft.h>
@@ -20,10 +20,8 @@
 
 #define LUEUR 160       /* jusqu'a combien de points de la courbe on voit sa lumiere */
 
-/* du cote Linux, puis du cote Wine : la lumiere, son coeur, et la teinte du metal */
-static const int lumiere[2][3] = { { 255, 98, 0 }, { 226, 40, 106 } };
-static const int coeur[2][3]   = { { 255, 214, 130 }, { 255, 176, 206 } };
-static const int teinte[2][3]  = { { 0, 0, 1 }, { 9, 0, 4 } };
+/* la lumiere de la courbe, son coeur, et la teinte du metal */
+static const int lumiere[3] = { 226, 40, 106 }, coeur[3] = { 255, 176, 206 }, teinte[3] = { 9, 0, 4 };
 
 static unsigned hachis(unsigned x) {            /* un nombre au hasard, toujours le meme pour x */
     x ^= x >> 15; x *= 0x2c1b3c6du; x ^= x >> 12; x *= 0x297a2d39u; x ^= x >> 15;
@@ -31,7 +29,7 @@ static unsigned hachis(unsigned x) {            /* un nombre au hasard, toujours
 }
 
 /* Les calculs a virgule sont faits une fois par colonne ou par ligne, le reste est entier. */
-static int peindre_metal(struct toile *t, int cote) {
+static int peindre_metal(struct toile *t) {
     int l = t->l, h = t->h;
     int *courbe = malloc((size_t)l * sizeof *courbe), *eclat = malloc((size_t)l * sizeof *eclat), *jour = malloc((size_t)l * sizeof *jour);
     int dessus[LUEUR], dessous[LUEUR], fil[LUEUR];
@@ -57,18 +55,37 @@ static int peindre_metal(struct toile *t, int cote) {
             int a = (int)(hachis((unsigned)(rang * 977 + n)) & 255), b = (int)(hachis((unsigned)(rang * 977 + n + 1)) & 255);
             int raie = (a * (128 - f) + b * f) / 128 - 128;     /* de -128 a 127 */
             int m = (jour[x] * nuit / 256) * (256 + raie) / 65536;
-            int c[3] = { m + teinte[cote][0], m + teinte[cote][1], m + teinte[cote][2] };
+            int c[3] = { m + teinte[0], m + teinte[1], m + teinte[2] };
             int dy = y * 16 - courbe[x], ad = dy < 0 ? -dy : dy;
             if (ad < LUEUR * 16) {
                 int g = (dy < 0 ? dessus : dessous)[ad / 16] * eclat[x] / 256;
                 int q = ad / 4 < LUEUR ? fil[ad / 4] * (128 + eclat[x] / 2) / 256 : 0;
-                for (int i = 0; i < 3; i++) c[i] += lumiere[cote][i] * g / 256 + coeur[cote][i] * q / 256;
+                for (int i = 0; i < 3; i++) c[i] += lumiere[i] * g / 256 + coeur[i] * q / 256;
             }
             for (int i = 0; i < 3; i++) p[i] = (unsigned char)(c[i] > 255 ? 255 : c[i]);
         }
     }
     free(courbe); free(eclat); free(jour);
     return 1;
+}
+
+/* Une ellipse de lumiere, centree a 50 % et 38 %, qui finit aux coins ; `hachis` casse les
+ * marches entre deux couleurs voisines. Puis la ligne orange, qui s'efface aux deux bouts. */
+static void peindre_pro(struct toile *t) {
+    static const double etapes[3][4] = { { 0, 0x17, 0x11, 0x0c }, { 0.55, 0x0b, 0x0b, 0x0c }, { 1, 0x06, 0x06, 0x06 } };
+    double rx = t->l * 0.5 * 1.41421356, ry = t->h * 0.62 * 1.41421356;
+    for (int y = 0; y < t->h; y++)
+        for (int x = 0; x < t->l; x++) {
+            double dx = (x + 0.5 - t->l * 0.5) / rx, dy = (y + 0.5 - t->h * 0.38) / ry, k = sqrt(dx * dx + dy * dy);
+            const double *a = etapes[k < 0.55 ? 0 : 1], *b = a + 4;
+            double part = k >= 1 ? 1 : (k - a[0]) / (b[0] - a[0]), grain = (hachis((unsigned)(y * t->l + x)) & 255) / 256.0;
+            for (int i = 0; i < 3; i++) t->rvb[(y * t->l + x) * 3 + i] = (unsigned char)(a[i + 1] + (b[i + 1] - a[i + 1]) * part + grain);
+        }
+    int l = 410 * t->l / 1024, x0 = 461 * t->l / 1024 - l / 2, y0 = 159 * t->h / 768;
+    for (int x = 0; x < l; x++) {
+        int bout = x < l / 2 ? x : l - 1 - x;
+        for (int y = y0; y < y0 + 2; y++) melanger(t->rvb + (y * t->l + x0 + x) * 3, 0xff, 0x6a, 0x1a, 140 * bout * 2 / l);
+    }
 }
 
 static void ecrire(Display *d, XftDraw *dessin, const char *police, const char *nom_couleur, int x, int y, const char *texte) {
@@ -81,11 +98,17 @@ static void ecrire(Display *d, XftDraw *dessin, const char *police, const char *
     XftFontClose(d, f);
 }
 
-static Pixmap peindre(Display *d, int cote, const char *sous_titre, const char *aide) {
+static Pixmap peindre(Display *d, int cote) {
     int ecran = DefaultScreen(d), largeur = DisplayWidth(d, ecran), hauteur = DisplayHeight(d, ecran);
     Pixmap image = XCreatePixmap(d, RootWindow(d, ecran), (unsigned)largeur, (unsigned)hauteur, (unsigned)DefaultDepth(d, ecran));
     struct toile t = { largeur, hauteur, malloc((size_t)largeur * (size_t)hauteur * 3) };
-    if (!t.rvb || !peindre_metal(&t, cote)) { fprintf(stderr, "lexos-fond : plus de memoire\n"); exit(1); }
+    if (!t.rvb || (cote == COTE_WINE && !peindre_metal(&t))) { fprintf(stderr, "lexos-fond : plus de memoire\n"); exit(1); }
+    if (cote == COTE_LINUX) {
+        peindre_pro(&t);
+        envoyer_toile(d, &t, image, DefaultGC(d, ecran));
+        free(t.rvb);
+        return image;
+    }
     struct icone logo = lire_icone(ICONES "lexos.pam", 44);
     if (!logo.rvba) fprintf(stderr, "lexos-fond : " ICONES "lexos.pam introuvable, fond sans logo\n");
     poser_icone(&t, &logo, 20, 14, 0, hauteur, 255);
@@ -94,15 +117,14 @@ static Pixmap peindre(Display *d, int cote, const char *sous_titre, const char *
     free(t.rvb);
 
     XftDraw *dessin = XftDrawCreate(d, image, DefaultVisual(d, ecran), DefaultColormap(d, ecran));
-    const char *pale = cote == COTE_WINE ? "#c79aac" : "#a9a49f";
     XftMatrix penche = { 1, 0.2, 0, 1 };                /* le nom penche, comme son L */
     XftFont *f = XftFontOpen(d, ecran, XFT_FAMILY, XftTypeString, "DejaVu Sans", XFT_WEIGHT, XftTypeInteger, XFT_WEIGHT_BOLD,
                              XFT_PIXEL_SIZE, XftTypeDouble, 30.0, XFT_MATRIX, XftTypeMatrix, &penche, NULL);
     XftColor blanc;
     XftColorAllocName(d, DefaultVisual(d, ecran), DefaultColormap(d, ecran), "#f6f6f8", &blanc);
     if (f) XftDrawStringUtf8(dessin, &blanc, f, 74, 45, (const FcChar8 *)"LexOS", 5);
-    ecrire(d, dessin, "DejaVu Sans:pixelsize=13", pale, 24, 80, sous_titre);
-    ecrire(d, dessin, "DejaVu Sans:pixelsize=12", pale, 24, 100, aide);
+    ecrire(d, dessin, "DejaVu Sans:pixelsize=13", "#c79aac", 24, 80, "le côté Wine : les programmes Windows");
+    ecrire(d, dessin, "DejaVu Sans:pixelsize=12", "#c79aac", 24, 100, "Ctrl+Alt+L : revenir du côté Linux");
     if (dessin) XftDrawDestroy(dessin);
     return image;
 }
@@ -112,12 +134,11 @@ static void ranger(Display *d, const char *nom, Pixmap image) {
                     (unsigned char *)&image, 1);
 }
 
-int main(int argc, char **argv) {
+int main(void) {
     Display *d = XOpenDisplay(NULL);
     if (!d) { fprintf(stderr, "lexos-fond : pas de serveur X (DISPLAY ?)\n"); return 1; }
     Window racine = DefaultRootWindow(d);
-    Pixmap image = peindre(d, COTE_LINUX, argc > 1 ? argv[1] : "le cœur : LexCore", "Ctrl+Alt+L : aller du côté Wine");
-    Pixmap wine = peindre(d, COTE_WINE, "le côté Wine : les programmes Windows", "Ctrl+Alt+L : revenir du côté Linux");
+    Pixmap image = peindre(d, COTE_LINUX), wine = peindre(d, COTE_WINE);
 
     /* l'image devient le fond de la racine, et reste apres nous */
     XSetWindowBackgroundPixmap(d, racine, image);

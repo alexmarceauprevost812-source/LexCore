@@ -27,6 +27,8 @@
 #      "touch encore" cree /tmp/c/encore. Le bouton "Wine" de la barre : retour (photo) ;
 #  11. le menu, Eteindre : photo (il demande de recliquer, la machine tourne encore) ;
 #      encore un clic : les programmes finissent, et le courant est coupe.
+# LEXOS_CALME : le script du bureau est ecrit d'un coup ; le fond se compare alors point
+# pour point d'une photo a l'autre (l'animation : outils/test-ecran.sh).
 # Le disque est en -snapshot : rien n'est ecrit sur le vrai.
 # Usage : outils/test-x.sh <disque> <port du moniteur QEMU>
 DISQUE=$1
@@ -101,7 +103,7 @@ unset IFS
 SORTIE=build/test-x.txt MONITEUR=$MONITEUR sh outils/clavier-serie.sh 400 \
    "sh -i" "export PATH=/bin:/usr/bin" "mkdir -p /tmp/a /tmp/b /tmp/c" \
    "/usr/lib/xorg/Xorg :0 -retro -logfile /tmp/xorg.log > /tmp/xorg.err 2>&1 &" PAUSE=60 \
-   "export DISPLAY=:0" "lexos-bureau > /tmp/bureau.err 2>&1 &" PAUSE=15 PHOTO=build/x-nu.ppm \
+   "export DISPLAY=:0 LEXOS_CALME=1" "lexos-bureau > /tmp/bureau.err 2>&1 &" PAUSE=15 PHOTO=build/x-nu.ppm \
    "SUITE=sendkey ctrl-alt-l" PAUSE=4 PHOTO=build/x-nu-wine.ppm "SUITE=sendkey ctrl-alt-l" PAUSE=3 \
    "xterm -geometry 44x13+100+80 -e sh -c 'cd /tmp/a; exec sh' > /dev/null 2>&1 &" \
    "xterm -geometry 44x13+560+80 -e sh -c 'cd /tmp/b; exec sh' > /dev/null 2>&1 &" PAUSE=90 PHOTO=build/x-depart.ppm \

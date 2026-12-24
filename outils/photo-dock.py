@@ -76,11 +76,6 @@ haut, bas = bornes(nu)
 voir((haut, bas) == (212, 516), "le dock est a droite, centre entre le haut de l'ecran et la barre (de %d a %d)" % (haut, bas))
 voir(noms(nu, haut, bas) == 4 or noms(nu, haut, bas) == 3 and compter(nu, G + 2, 328, 1022, 344, lambda c: min(c) > 60) > 20,
      "il a ses 4 applications, avec leur nom")
-gris = {nu(x, y)[0] for y in range(130, 330, 3) for x in range(450, 800, 3)}
-courbe = compter(nu, 0, 450, 944, 700, orange)
-voir(len(gris) > 25 and courbe > 2500, "le fond : du metal brosse (%d gris) et la courbe orange (%d points)" % (len(gris), courbe))
-voir(compter(nu, 20, 14, 64, 58, orange) > 350 and compter(nu, 74, 18, 190, 48, lambda c: min(c) > 200) > 500,
-     "le logo LexOS, avec son L orange, est en haut a gauche")
 a, b = (compter(p, 963, 232, 1013, 282, orange) for p in (nu, survol))
 voir(b > a + 400 and pareil(nu, survol, G, 300, 1024, 516), "sous la souris, l'icone s'eclaire en orange (%d -> %d points), et elle seule" % (a, b))
 voir(all(agrandi(943, y) == CADRE for y in range(40, 720)) and pareil(agrandi, nu, 944, 0, 951, 728)

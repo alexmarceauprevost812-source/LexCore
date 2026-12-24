@@ -20,6 +20,7 @@
 #include <unistd.h>
 #include "commun.h"
 #include "dessin.h"
+#include "applis.h"
 
 #define LARGEUR  72      /* la colonne */
 #define RESERVE  80      /* la bande que les fenetres agrandies ne prennent pas */
@@ -32,8 +33,6 @@
 #define PAS_MS   25
 #define RELIRE_MS 2000   /* dock.conf a-t-il change ? */
 
-struct entree { char *nom, *commande; struct icone icone; int r, v, b; int absente; };
-
 static Display *d;
 static int ecran, largeur, hauteur;
 static Window racine, dock;
@@ -44,8 +43,7 @@ static XftColor blanc, pale;
 static Atom a_cote;
 static const char *fichier = "/etc/lexos/dock.conf";
 static char *contenu;                   /* dock.conf, tel que lu la derniere fois */
-static struct entree *entrees;
-static int nb;
+static struct entrees liste;
 static int haut_dock;                   /* sa hauteur ; 0 : cache */
 static int pos, vise;                   /* le defilement, en points : ou il est, ou il va */
 static int survol = -1, souris_y = -1;
@@ -54,67 +52,7 @@ static struct toile dessous, toile;     /* le fond du dock (deja sombre), et ce 
 static int erreur(Display *dd, XErrorEvent *e) { (void)dd; (void)e; return 0; }
 
 static int visible(void) { return haut_dock - 2 * BOUT; }
-static int fin(void) { int f = nb * ENTREE - visible(); return f > 0 ? f : 0; }
-
-static char *lire_fichier(void) {
-    FILE *f = fopen(fichier, "rb");
-    size_t n = 0, place = 4096, lu;
-    char *t = malloc(place);
-    while (f && t && (lu = fread(t + n, 1, place - n - 1, f)) > 0) {
-        n += lu;
-        if (n + 1 == place) { char *p = realloc(t, place *= 2); if (!p) break; t = p; }
-    }
-    if (f) fclose(f);
-    if (t) t[n] = 0;
-    return t;
-}
-
-static char *nettoyer(char *s) {        /* sans les espaces du debut et de la fin */
-    while (*s == ' ' || *s == '\t') s++;
-    char *f = s + strlen(s);
-    while (f > s && (f[-1] == ' ' || f[-1] == '\t' || f[-1] == '\r')) *--f = 0;
-    return s;
-}
-
-/* Un mot de la commande qui commence par / et qui n'existe pas : l'icone sera pale. */
-static int est_absente(const char *commande) {
-    char mot[256];
-    return sscanf(commande, "%255s", mot) == 1 && mot[0] == '/' && access(mot, R_OK) != 0;
-}
-
-static void lire_entrees(void) {
-    for (int i = 0; i < nb; i++) { free(entrees[i].nom); free(entrees[i].commande); free(entrees[i].icone.rvba); }
-    nb = 0;
-    char *copie = contenu ? strdup(contenu) : NULL, *suite = NULL;
-    for (char *l = copie ? strtok_r(copie, "\n", &suite) : NULL; l; l = strtok_r(NULL, "\n", &suite)) {
-        l = nettoyer(l);
-        char *icone = strchr(l, '|'), *commande = icone ? strchr(icone + 1, '|') : NULL;
-        if (*l == '#' || !*l) continue;
-        if (!commande) { fprintf(stderr, "lexos-dock : ligne ignoree (nom | icone | commande) : %s\n", l); continue; }
-        *icone++ = 0; *commande++ = 0;
-        l = nettoyer(l); icone = nettoyer(icone); commande = nettoyer(commande);
-        struct entree *plus = realloc(entrees, (size_t)(nb + 1) * sizeof *entrees);
-        if (!plus) break;
-        entrees = plus;
-        struct entree *e = &entrees[nb];
-        unsigned coul = 0x3a3d44;
-        char chemin[512];
-        memset(e, 0, sizeof *e);
-        e->nom = strdup(l);
-        e->commande = strdup(commande);
-        if (!e->nom || !e->commande) { free(e->nom); free(e->commande); break; }
-        if (*icone == '#') sscanf(icone + 1, "%6x", &coul);         /* une couleur : un carre et la premiere lettre */
-        else {
-            if (*icone == '/') snprintf(chemin, sizeof chemin, "%s", icone);
-            else snprintf(chemin, sizeof chemin, ICONES "%s.pam", icone);
-            e->icone = lire_icone(chemin, ICONE);
-        }
-        e->r = coul >> 16 & 255; e->v = coul >> 8 & 255; e->b = coul & 255;
-        e->absente = est_absente(commande);
-        nb++;
-    }
-    free(copie);
-}
+static int fin(void) { int f = liste.nb * ENTREE - visible(); return f > 0 ? f : 0; }
 
 /* Le fond du dock : le fond d'ecran du cote ou l'on est, assombri, dans un rectangle aux coins ronds. */
 static void preparer_fond(void) {
@@ -159,8 +97,8 @@ static void dessiner(void) {
     int bas = haut_dock - BOUT;
     memcpy(toile.rvb, dessous.rvb, (size_t)LARGEUR * (size_t)haut_dock * 3);
     int premiere = pos / ENTREE, x = (LARGEUR - ICONE) / 2;
-    for (int i = premiere; i < nb && BOUT + i * ENTREE - pos < bas; i++) {
-        struct entree *e = &entrees[i];
+    for (int i = premiere; i < liste.nb && BOUT + i * ENTREE - pos < bas; i++) {
+        struct entree *e = &liste.t[i];
         int y = BOUT + i * ENTREE - pos + 4, force = e->absente ? 90 : 255;
         for (int j = -5; j < ICONE + 5; j++)            /* un carre : la lueur sous la souris, puis l'icone sans image */
             for (int k = -5; k < ICONE + 5; k++) {
@@ -178,8 +116,8 @@ static void dessiner(void) {
 
     XRectangle zone = { 2, BOUT, LARGEUR - 2, (unsigned short)(bas - BOUT) };
     XftDrawSetClipRectangles(dessin, 0, 0, &zone, 1);
-    for (int i = premiere; police && grande && i < nb && BOUT + i * ENTREE - pos < bas; i++) {
-        struct entree *e = &entrees[i];
+    for (int i = premiere; police && grande && i < liste.nb && BOUT + i * ENTREE - pos < bas; i++) {
+        struct entree *e = &liste.t[i];
         int y = BOUT + i * ENTREE - pos, n = (int)strlen(e->nom);
         char nom[256];
         snprintf(nom, sizeof nom, "%s", e->nom);
@@ -203,13 +141,13 @@ static void dessiner(void) {
 static int sous(int y) {                /* l'application a la hauteur y, ou -1 */
     if (y < BOUT || y >= haut_dock - BOUT) return -1;
     int i = (y - BOUT + pos) / ENTREE;
-    return i < nb ? i : -1;
+    return i < liste.nb ? i : -1;
 }
 
 /* Autant de place qu'il en faut, au plus celle qui reste au-dessus de la barre (des applications entieres). */
 static void placer(void) {
     int entieres = (hauteur - H_BARRE - 2 * ECART - 2 * BOUT) / ENTREE;
-    int h = nb ? 2 * BOUT + (nb < entieres ? nb : entieres) * ENTREE : 0;
+    int h = liste.nb ? 2 * BOUT + (liste.nb < entieres ? liste.nb : entieres) * ENTREE : 0;
     if (h && h != haut_dock) {
         if (dessin) XftDrawDestroy(dessin);
         if (image) XFreePixmap(d, image);
@@ -229,11 +167,11 @@ static void placer(void) {
 }
 
 static void relire(void) {
-    char *t = lire_fichier();
+    char *t = lire_fichier(fichier);
     if (!t || (contenu && !strcmp(t, contenu))) { free(t); return; }
     free(contenu);
     contenu = t;
-    lire_entrees();
+    lire_entrees("lexos-dock", contenu, &liste, ICONE);
     placer();
 }
 
@@ -263,7 +201,7 @@ int main(int argc, char **argv) {
     XSelectInput(d, dock, ExposureMask | ButtonPressMask | PointerMotionMask | LeaveWindowMask);
     XSelectInput(d, racine, PropertyChangeMask);
     relire();
-    if (!nb) fprintf(stderr, "lexos-dock : aucune application dans %s\n", fichier);
+    if (!liste.nb) fprintf(stderr, "lexos-dock : aucune application dans %s\n", fichier);
 
     for (;;) {
         int redessiner = 0;
@@ -277,7 +215,7 @@ int main(int argc, char **argv) {
             else if (e.type == ButtonPress) {
                 souris_y = e.xbutton.y;
                 int i = sous(souris_y);
-                if (e.xbutton.button == Button1 && i >= 0) lancer(entrees[i].commande);
+                if (e.xbutton.button == Button1 && i >= 0) lancer(liste.t[i].commande);
                 if (e.xbutton.button == Button4) vise -= ENTREE;            /* un cran vers le haut */
                 if (e.xbutton.button == Button5) vise += ENTREE;
                 if (vise > fin()) vise = fin();

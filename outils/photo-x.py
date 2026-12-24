@@ -4,7 +4,7 @@
 # Usage : outils/photo-x.py <depart> <souris> <deplace> <texte> <ferme> <agrandi>
 #                            <reduit> <revenu> <menu> <terminal> <tire> <question>
 #                            <wine> <linux> <wine2> <bouton>
-#   depart  : le degrade de lexos-fond couvre l'ecran ; les deux xterm sont la (A en
+#   depart  : le bureau de lexos-ecran couvre l'ecran ; les deux xterm sont la (A en
 #             +100+80, B en +560+80), chacun avec sa barre de titre : bleue pour celle
 #             qui a le clavier (la derniere ouverte), grise pour l'autre ;
 #   souris  : le pointeur a quitte le centre ;
@@ -105,11 +105,11 @@ except (OSError, IndexError, ValueError) as e:
     print("  [ECHEC] les photos du serveur X manquent (%s)" % e)
     sys.exit(1)
 
-courbes = [sum(1 for y in range(400, 700) for x in range(0, 944) if p(x, y)[0] > 150 and p(x, y)[0] > p(x, y)[1] + 50) for p in (LINUX, WINE)]
 rose = sum(1 for y in range(400, 700) for x in range(0, 944) if WINE(x, y)[0] > 150 and WINE(x, y)[2] > WINE(x, y)[1])
-voir(min(courbes) > 2500 and rose > 2000 and fond(depart, h, 20, 650, 300, 725),
-     "le fond de LexOS : la courbe orange du cote Linux, rose du cote Wine (%d et %d points)" % tuple(courbes))
-voir(sum(1 for y in range(18, 48) for x in range(74, 190) if min(depart(x, y)) > 200) > 500, "\"LexOS\" est ecrit en haut a gauche")
+sombre = sum(1 for y in range(400, 630, 3) for x in range(0, 944, 3) if max(LINUX(x, y)) < 60)
+voir(rose > 2000 and sombre > 0.99 * 77 * 315 and fond(depart, h, 20, 600, 300, 725),
+     "les fonds de LexOS : presque noir du cote Linux, la courbe rose du cote Wine (%d points)" % rose)
+voir(sum(1 for y in range(22, 96) for x in range(31, 392) if min(depart(x, y)) > 200) > 5000, "la grande horloge est en haut a gauche")
 blancs = sum(1 for y in range(180, 270) for x in range(104, 454) if min(depart(x, y)) > 200)
 voir(blancs > 0.90 * 90 * 350, "la fenetre de xterm A est ouverte (blanche, en +100+80)")
 gris = sum(1 for y in range(120, 220) for x in range(102, 450)
@@ -124,7 +124,7 @@ voir(sorted(boutons(depart)) == sorted([B_NORMAL, B_ACTIF]) and sum(1 for y in r
 cx, cy = l // 2, h // 2
 centre = [(x, y) for y in range(cy - 2, cy + 20) for x in range(cx - 2, cx + 14)]
 voir(sum(1 for p in centre if depart(*p) != souris(*p)) > 20, "la souris a bouge : le pointeur a quitte le centre")
-voir(barre_titre(deplace, 156, 96, ACTIF) and fond(deplace, h, 100, 60, 150, 92),
+voir(barre_titre(deplace, 156, 96, ACTIF) and fond(deplace, h, 97, 100, 154, 300),
      "tiree par sa barre de titre, la fenetre A a suivi la souris (+100+80 -> +160+120) et pris le clavier")
 avant, apres = sombres(deplace, 562, 82, 914, 300), sombres(texte, 562, 82, 914, 300)
 voir(apres > avant + 150, "la ligne tapee au clavier est dessinee dans B, cliquee (%d -> %d pixels sombres)" % (avant, apres))

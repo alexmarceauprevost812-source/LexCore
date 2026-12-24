@@ -39,7 +39,31 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.56 (la souris marche dans la fenêtre, sans cliquer)
+## État actuel : v0.57 (le bureau Linux au look de lexOS-2.0)
+
+**Le côté Linux prend le look « Professionnel » de [lexOS-2.0](https://github.com/alexmarceauprevost812-source/lexOS-2.0)**, le bureau d'Alex : fond presque noir, grande horloge blanche, tuiles orange. Là-bas, c'est une page web. Ici, il est **redessiné en C**, léger, pour marcher sur la clé USB et sur un vieux PC.
+
+![Le bureau Linux de LexOS : la grande horloge, les tuiles orange et la barre « chercher »](docs/v0.57-bureau.png)
+
+- **`lexos-ecran`** (nouveau, `bureau/ecran.c`) dessine l'horloge, la date et les tuiles. Un bout de script de LexOS s'écrit derrière, très pâle.
+- **Les tuiles** viennent de **`/etc/lexos/bureau.conf`** (nom | icône | commande), comme le dock. La grille se refait toute seule quand le fichier change. Il y a huit tuiles : terminal, éditeur, calculatrice, horloge, bloc-notes, matériel, yeux et à propos.
+- **La barre « chercher »** : un clic, un bout du nom, Entrée. Les flèches choisissent, Échap ferme. Elle cherche des deux côtés, Linux et Wine.
+- **Le terminal montre les accents** : il lisait l'UTF-8 de travers (« Ã© » au lieu de « é »).
+- Le côté Wine ne change pas. La barre du bas et le dock non plus, pour l'instant : c'est le prochain morceau.
+
+**En règle :** le look et le script viennent de lexOS-2.0 (MIT, même auteur). Les polices Audiowide et JetBrains Mono sont sous licence OFL, avec leurs textes dans `polices/`. Les icônes sont dessinées par `outils/icones.py`.
+
+**Essais :** `make test-x` a une troisième machine pour ce bureau (`outils/test-ecran.sh`) : l'horloge avance, le script s'écrit sans toucher aux tuiles, un clic lance l'application (titre vérifié), « chercher » avec Entrée, la flèche, Échap et un clic à côté, `bureau.conf` changé en marche, et l'aller-retour par le côté Wine.
+
+**Contre-épreuves :** sept copies cassées exprès, et l'essai tombe à chaque fois : le script qui écrit sur les tuiles, l'horloge figée, `bureau.conf` jamais relu, Échap qui lance quand même, le bureau Linux qui reste du côté Wine, une tuile de couleur sans sa couleur (un vrai défaut, trouvé par cet essai) et « Éteindre » sans la question.
+
+**Limites honnêtes :**
+- pas encore de gestionnaire de fichiers ni de réglages du côté Linux : les tuiles « mes fichiers », « paramètres » et « corbeille » de lexOS-2.0 n'y sont donc pas ;
+- l'éditeur (xedit) et la calculatrice (xcalc) sont de vieux programmes de X, en anglais et sans le look ;
+- seul le 1024 x 768 est essayé ; une grille de plus de seize tuiles ne montre que les premières ;
+- sur la clé USB (sans Wine), la tuile bloc-notes est pâle et ne lance rien.
+
+## v0.56 (la souris marche dans la fenêtre, sans cliquer)
 
 **Dans la fenêtre de `make voir`, la souris ne bougeait pas tant qu'on n'avait pas cliqué dedans** (trouvé par Alex). Une souris PS/2 envoie des petits pas, et QEMU ne les donne qu'à une fenêtre qui a « attrapé » la souris. LexCore sait maintenant lire la **position exacte** que la fenêtre connaît : le pointeur de LexOS va où est celui de Windows, sans clic.
 

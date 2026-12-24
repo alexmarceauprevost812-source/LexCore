@@ -92,7 +92,7 @@ static inline int dans_arrondi(int x, int y, int l, int h, int r) {
     return (r - trop) * 255 / (2 * r);
 }
 
-static inline void envoyer_toile(Display *d, const struct toile *t, Drawable ou, GC gc) {
+static inline void envoyer_toile_a(Display *d, const struct toile *t, Drawable ou, GC gc, int x0, int y0) {
     int ecran = DefaultScreen(d);
     Visual *v = DefaultVisual(d, ecran);
     XImage *im = XCreateImage(d, v, (unsigned)DefaultDepth(d, ecran), ZPixmap, 0, NULL, (unsigned)t->l, (unsigned)t->h, 32, 0);
@@ -116,10 +116,12 @@ static inline void envoyer_toile(Display *d, const struct toile *t, Drawable ou,
                     XPutPixel(im, x, y, (p[0] * (v->red_mask >> dr) / 255) << dr | (p[1] * (v->green_mask >> dv) / 255) << dv |
                               (p[2] * (v->blue_mask >> db) / 255) << db);
                 }
-        XPutImage(d, ou, gc, im, 0, 0, 0, 0, (unsigned)t->l, (unsigned)t->h);
+        XPutImage(d, ou, gc, im, 0, 0, x0, y0, (unsigned)t->l, (unsigned)t->h);
     }
     XDestroyImage(im);
 }
+
+static inline void envoyer_toile(Display *d, const struct toile *t, Drawable ou, GC gc) { envoyer_toile_a(d, t, ou, gc, 0, 0); }
 
 /* Le contraire : relit un morceau d'image (le fond d'ecran, sous le dock). 0 si c'est impossible. */
 static inline int recevoir_toile(Display *d, struct toile *t, Pixmap de, int x0, int y0) {

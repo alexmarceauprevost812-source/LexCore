@@ -3,7 +3,7 @@
 # LexCore - verifie une photo du gros essai d'endurance (QEMU screendump, PPM), au
 # retour d'un aller-retour par le Portail, contre la photo du tour d'avant.
 # Usage : outils/photo-endurance-x.py <avant.ppm> <apres.ppm> <wine.ppm>
-#   - l'ecran n'est pas noir (ni presque) ;
+#   - l'ecran n'est pas noir (le fond du bureau l'est presque : 18 a 52, sur trois couleurs) ;
 #   - il bouge : ico (en +745+10) et l'aiguille des secondes de xclock (en +745+305)
 #     ont change depuis la photo d'avant ;
 #   - du cote Wine (Ctrl+Alt+L), le Bloc-notes est toujours la (outils/photo-blocnotes.py),
@@ -55,9 +55,10 @@ except (OSError, IndexError, ValueError) as e:
     print("  [ECHEC] une photo manque (%s)" % e)
     sys.exit(1)
 
-allumes = sum(1 for k in range(0, l2 * h2 * 3, 3 * 7) if apres[k] + apres[k + 1] + apres[k + 2] > 60)
+# la fenetre d'ico est noire : 6 % de l'ecran ; sans le fond du bureau, il en resterait 30 %
+allumes = sum(1 for k in range(0, l2 * h2 * 3, 3 * 7) if apres[k] + apres[k + 1] + apres[k + 2] > 12)
 part = allumes / (l2 * h2 / 7)
-voir(part > 0.25, "l'ecran n'est pas noir (%d %% des points allumes)" % round(part * 100))
+voir(part > 0.85, "l'ecran n'est pas noir (%d %% des points allumes)" % round(part * 100))
 ico = differents(avant, apres, l, 745, 10, 940, 260)
 voir(ico > 200, "ico tourne : %d points ont change depuis la photo d'avant" % ico)
 horloge = differents(avant, apres, l, 745, 305, 875, 435)

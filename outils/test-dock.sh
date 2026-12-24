@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # LexCore - le dock de LexOS (lexos-dock), dans une machine a lui, en meme temps que test-x.sh :
-#   1. le bureau nu : photo (la barre et son lisere, le dock et ses 4 applications, le fond) ;
+#   1. le bureau nu : photo (la barre et son lisere, le dock et ses 4 applications) ;
 #   2. la souris sur Terminal : photo (l'icone s'eclaire) ; un clic : lexos-titres lit le titre ;
 #   3. ce Terminal agrandi : photo (ni le dock ni la barre ne sont recouverts), et sa taille ;
 #   4. un clic sur Horloge, un sur Yeux : leurs fenetres (Bloc-notes : test-wine.sh) ;
@@ -71,7 +71,7 @@ unset IFS
 SORTIE=$S.txt MONITEUR=$MONITEUR sh outils/clavier-serie.sh 400 \
    "sh -i" "export PATH=/bin:/usr/bin" \
    "/usr/lib/xorg/Xorg :0 -retro -logfile /tmp/xorg.log > /tmp/xorg.err 2>&1 &" PAUSE=${ATTENTE_X:-60} \
-   "export DISPLAY=:0" "lexos-bureau > /tmp/bureau.err 2>&1 &" PAUSE=20 "$@" QEMU=quit | \
+   "export DISPLAY=:0 LEXOS_CALME=1" "lexos-bureau > /tmp/bureau.err 2>&1 &" PAUSE=20 "$@" QEMU=quit | \
    timeout 1200 qemu-system-i386 -m 512 -cdrom "$ISO" -boot d \
      -drive file="$DISQUE",format=raw,if=none,id=disque,snapshot=on -device ahci,id=ahci -device ide-hd,drive=disque,bus=ahci.0 \
      -display none -serial stdio -monitor tcp:127.0.0.1:"$MONITEUR",server,nowait > "$S.txt" 2>&1

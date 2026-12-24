@@ -150,8 +150,8 @@ if len(sys.argv) == 5 and sys.argv[1] == "cotes":
     except (OSError, IndexError, ValueError) as e:
         print("  [ECHEC] les photos des deux cotes manquent (%s)" % e)
         sys.exit(1)
-    gris = all(abs(linux(x, y)[0] - linux(x, y)[1]) < 3 for y in range(120, 320, 7) for x in range(5, 940, 7))    # le metal du fond
-    voir(gris and boutons(linux) == [], "Ctrl+Alt+L : le cote Linux, sans le Bloc-notes ni son bouton")
+    vide = sum(min(linux(x, y)) > 200 for y in range(120, 620, 3) for x in range(5, 940, 3)) < 500      # le bureau, sans la page blanche
+    voir(vide and boutons(linux) == [], "Ctrl+Alt+L : le cote Linux, sans le Bloc-notes ni son bouton")
     a, b = cadre(tire), cadre(wine)
     voir(a is not None and a == b and boutons(wine) == [ALLUME], "Ctrl+Alt+L encore : le Bloc-notes est revenu a sa place %s" % (b,))
     if a and b:

@@ -95,27 +95,28 @@ else:
     sys.exit("  [ECHEC] %s : le bureau n'est jamais venu (%s)" % (mode, JOURNAL))
 time.sleep(5)
 
+# a droite du script qui s'ecrit (lexos-ecran), et sous les tuiles : rien d'autre n'y bouge
 if mode == "absolue":
-    aller(700, 600)
+    aller(880, 590)
     _, a = photo("1")
-    aller(300, 200)
+    aller(780, 450)
     _, b = photo("2")
-    pointeur(a, b, 300, 200, "le pointeur va ou est celui de la fenetre, sans clic")
-    aller(640, 330)
+    pointeur(a, b, 780, 450, "le pointeur va ou est celui de la fenetre, sans clic")
+    aller(880, 560)
     _, a = photo("3")
-    pointeur(b, a, 640, 330, "et il la suit")
-    pas(-120, 90)
+    pointeur(b, a, 880, 560, "et il la suit")
+    pas(-120, -90)
     _, b = photo("4")
-    pointeur(a, b, 520, 420, "les petits pas PS/2 marchent encore, sans derive")
-    pas(-480, 332)                                # jusqu'a Demarrer : le clic ne doit pas ramener a l'ancienne position
+    pointeur(a, b, 760, 470, "les petits pas PS/2 marchent encore, sans derive")
+    pas(-720, 282)                                # jusqu'a Demarrer : le clic ne doit pas ramener a l'ancienne position
 else:
     pas(-1500, -1500)                             # le coin, pour savoir d'ou on part
-    pas(700, 600)
+    pas(880, 590)
     _, a = photo("1")
-    pas(-400, -400)
+    pas(-100, -140)
     _, b = photo("2")
-    pointeur(a, b, 300, 200, "sans vmmouse (un vrai PC), les petits pas marchent")
-    pas(-260, 552)
+    pointeur(a, b, 780, 450, "sans vmmouse (un vrai PC), les petits pas marchent")
+    pas(-740, 302)
 _, a = photo("5")
 clic()
 _, b = photo("6")

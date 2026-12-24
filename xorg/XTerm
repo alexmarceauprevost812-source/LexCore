@@ -5,3 +5,5 @@
 *VT100.faceName: DejaVu Sans Mono
 *VT100.faceSize: 10
 *VT100.utf8: 2
+! le texte est en UTF-8, comme les fichiers de LexOS : sans locale, xterm croirait lire du Latin-1
+*locale: false

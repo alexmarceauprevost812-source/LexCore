@@ -25,6 +25,7 @@
 #include <unistd.h>
 #include "commun.h"
 #include "dessin.h"
+#include "applis.h"
 
 #define HAUTEUR  H_BARRE
 #define MARGE    4
@@ -42,25 +43,6 @@
 #define H_LIGNE  30
 
 struct fenetre { Window w; int reduite; char titre[256]; };
-
-/* le menu, de haut en bas (la plus utile en bas, pres du bouton) ; une application
- * absente du disque n'y est pas. Celles qui ont une question (tout va se fermer) ne
- * partent qu'au deuxieme clic. */
-#define PARTOUT  (-1)
-#define WINE     "/opt/wine/lib/wine/i386-windows/"
-static const struct { int cote; const char *nom, *chemin, *argument, *question; } applis[] = {
-    { PARTOUT,    "Éteindre",   "/bin/arret", "eteindre",   "Éteindre ? Reclique" },
-    { PARTOUT,    "Redémarrer", "/bin/arret", "redemarrer", "Redémarrer ? Reclique" },
-    { COTE_LINUX, "Yeux",       "/usr/bin/xeyes", NULL, NULL },
-    { COTE_LINUX, "Horloge",    "/usr/bin/xclock", NULL, NULL },
-    { COTE_LINUX, "Terminal",   "/usr/bin/xterm", NULL, NULL },
-    { COTE_WINE,  "Réglages de Wine", WINE "winecfg.exe", NULL, NULL },
-    { COTE_WINE,  "Fichiers",   WINE "winefile.exe", NULL, NULL },
-    { COTE_WINE,  "WordPad",    WINE "wordpad.exe", NULL, NULL },
-    { COTE_WINE,  "Démineur",   WINE "winemine.exe", NULL, NULL },
-    { COTE_WINE,  "Bloc-notes", WINE "notepad.exe", NULL, NULL },
-};
-#define NB_APPLIS ((int)(sizeof applis / sizeof *applis))
 
 static Display *d;
 static int ecran, largeur, hauteur;
@@ -254,21 +236,6 @@ static void fermer_menu(void) {
     dessiner();
 }
 
-/* Un nom en petites lettres sans accents ("É" -> "e") : on trouve "demineur" sans l'accent. */
-static void simplifier(const char *nom, char *but, size_t place) {
-    size_t n = 0;
-    for (const unsigned char *p = (const unsigned char *)nom; *p && n + 1 < place; p++) {
-        unsigned char c = *p;
-        if (c == 0xC3 && p[1]) {                        /* U+00C0 a U+00FF, en UTF-8 */
-            c = *++p | 0x20;
-            c = c >= 0xA0 && c <= 0xA5 ? 'a' : c == 0xA7 ? 'c' : c >= 0xA8 && c <= 0xAB ? 'e' : c >= 0xAC && c <= 0xAF ? 'i' :
-                c >= 0xB2 && c <= 0xB6 ? 'o' : c >= 0xB9 && c <= 0xBC ? 'u' : '?';
-        }
-        but[n++] = (char)(c >= 'A' && c <= 'Z' ? c + 32 : c);
-    }
-    but[n] = 0;
-}
-
 static void remplir_menu(void) {
     char nom[64], bout[64];
     nb_menu = 0;
@@ -326,19 +293,9 @@ static void touche(XKeyEvent *e) {
     char lettres[8];
     KeySym k;
     int n = XLookupString(e, lettres, sizeof lettres, &k, NULL);
-    size_t long_ = strlen(cherche);
     if (k == XK_Escape) { fermer_menu(); return; }
     if (k == XK_Return || k == XK_KP_Enter) { if (survol >= 0 && survol < nb_menu) choisir(survol); return; }
-    if (k == XK_BackSpace) {
-        while (long_ > 0 && ((unsigned char)cherche[long_ - 1] & 0xC0) == 0x80) long_--;
-        if (long_ > 0) long_--;
-        cherche[long_] = 0;
-    } else if (n == 1 && (unsigned char)lettres[0] >= ' ' && long_ + 3 < sizeof cherche && !(e->state & (ControlMask | Mod1Mask))) {
-        unsigned char c = (unsigned char)lettres[0];                    /* XLookupString donne du Latin-1 */
-        if (c < 0x80) cherche[long_++] = (char)c;
-        else { cherche[long_++] = (char)(0xC0 | c >> 6); cherche[long_++] = (char)(0x80 | (c & 63)); }
-        cherche[long_] = 0;
-    } else return;
+    if (!taper(cherche, sizeof cherche, k, lettres, n, e->state)) return;
     remplir_menu();
     placer_menu(-1);
     dessiner_menu();

@@ -1,0 +1,12 @@
+
+  LexOS, le système d'Alex Marceau Prevost
+
+  Le cœur        LexCore, un noyau écrit à partir de zéro, en C
+  L'écran        Xorg de Debian, et le bureau de LexOS, écrit en C
+  Les .exe       Wine, par le Portail (Ctrl+Alt+L : le côté Wine)
+  Le look        lexOS-2.0, thème Professionnel
+  Les polices    Audiowide, JetBrains Mono, DejaVu
+  La licence     GPL-3.0-or-later
+
+  github.com/alexmarceauprevost812-source/LexCore
+

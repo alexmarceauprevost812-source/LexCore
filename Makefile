@@ -58,15 +58,15 @@ build/linux/%: linux/%.c
 	$(CC) -m32 -static -O2 $< -o $@
 	strip $@
 
-# Le bureau de LexOS (bureau/) : le fond, les fenetres, la barre, le dock et le logo anime, en C
+# Le bureau de LexOS (bureau/) : le fond, l'ecran d'accueil, les fenetres, la barre, le dock et le logo anime, en C
 # avec libX11 et Xft (polices lisses). Leurs bibliotheques sont deja sur le disque avec
 # Xorg ; pour les construire, il faut les en-tetes 32 bits : libxft-dev:i386.
 BUREAU_SRC := $(wildcard bureau/*.c)
 BUREAU     := $(patsubst bureau/%.c,build/bureau/lexos-%,$(BUREAU_SRC))
 
-build/bureau/lexos-%: bureau/%.c bureau/commun.h bureau/dessin.h
+build/bureau/lexos-%: bureau/%.c $(wildcard bureau/*.h)
 	@mkdir -p build/bureau
-	$(CC) -m32 -O2 -Wall -Wextra -I/usr/include/freetype2 $< -o $@ -lXft -lX11 -lm
+	$(CC) -m32 -O2 -Wall -Wextra -I/usr/include/freetype2 $< -o $@ -lXft -lfontconfig -lX11 -lm
 	strip $@
 
 # Programmes Linux dynamiques (sans -static) : la glibc partagee de Debian
@@ -150,7 +150,7 @@ build/windows/%.exe: windows/%.c $(if $(findstring externe/,$(MINGW_CC)),$(MINGW
 	@mkdir -p build/windows
 	$(MINGW_CC) -O2 -Wall -Wextra -nostdlib -ffreestanding -e _debut -s $< -o $@ -lkernel32
 
-$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) $(XORG_FAIT) $(BUREAU) bureau/lexos-bureau.sh bureau/lexos-demarrer.sh bureau/materiel.sh bureau/dock.conf outils/icones.py xorg/XTerm xorg/xorg.conf xorg/twmrc Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
+$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) $(XORG_FAIT) $(BUREAU) bureau/lexos-bureau.sh bureau/lexos-demarrer.sh bureau/materiel.sh bureau/dock.conf bureau/bureau.conf bureau/a-propos.txt $(wildcard polices/*) outils/icones.py xorg/XTerm xorg/xorg.conf xorg/twmrc Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
 	@mkdir -p build
 	rm -rf $(RACINE) && mkdir -p $(dir $(RACINE)) && cp -r racine $(RACINE)
 	mkdir -p $(RACINE)/bin && cp $(PROGS) $(LINUX) $(RACINE)/bin/
@@ -161,7 +161,8 @@ $(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) 
 	install -m 755 bureau/lexos-bureau.sh $(RACINE)/usr/bin/lexos-bureau
 	install -m 755 bureau/lexos-demarrer.sh $(RACINE)/usr/bin/lexos-demarrer
 	install -m 755 bureau/materiel.sh $(RACINE)/usr/bin/materiel
-	mkdir -p $(RACINE)/etc/lexos && cp bureau/dock.conf $(RACINE)/etc/lexos/
+	mkdir -p $(RACINE)/etc/lexos && cp bureau/dock.conf bureau/bureau.conf bureau/a-propos.txt $(RACINE)/etc/lexos/
+	mkdir -p $(RACINE)/usr/share/fonts/truetype/lexos && cp polices/*.ttf polices/LICENCE-Audiowide.txt polices/LICENCE-JetBrainsMono.txt $(RACINE)/usr/share/fonts/truetype/lexos/
 	python3 outils/icones.py $(RACINE)/usr/share/lexos/icones
 	cp $(WINDOWS) $(RACINE)/bin/
 	mkdir -p $(RACINE)/lib $(RACINE)/lib32
@@ -329,10 +330,12 @@ test-iso: all $(CLE)
 voir: all
 	sh outils/voir.sh $(ISO) $(RACINE) $(dir $(RACINE))prefixe-wine
 
-# Le serveur X (Xorg de Debian) : xterm, la souris, le clavier ; et le dock, dans une autre machine
+# Le serveur X (Xorg de Debian) : xterm, la souris, le clavier ; le dock et le bureau, dans deux autres machines
 test-x: all
+	(sh outils/test-ecran.sh $(DISQUE) 15458; echo $$? > build/ecran.code) > build/ecran-essai.txt 2>&1 & \
 	(sh outils/test-dock.sh $(DISQUE) 15456; echo $$? > build/dock.code) > build/dock-essai.txt 2>&1 & \
-	sh outils/test-x.sh $(DISQUE) $(MONITEUR); x=$$?; wait; cat build/dock-essai.txt; [ $$x = 0 ] && [ "$$(cat build/dock.code)" = 0 ]
+	sh outils/test-x.sh $(DISQUE) $(MONITEUR); x=$$?; wait; cat build/dock-essai.txt build/ecran-essai.txt; \
+	[ $$x = 0 ] && [ "$$(cat build/dock.code)" = 0 ] && [ "$$(cat build/ecran.code)" = 0 ]
 
 # Le disque refuse une ecriture : ext2 doit passer en lecture seule (sur une copie du disque)
 test-panne: all

@@ -88,6 +88,50 @@ ICONES = {
              (ellipse(28, 48, 4, 6), NUIT, NUIT), (ellipse(64, 48, 4, 6), NUIT, NUIT)],
 }
 
+
+# Les dessins au trait du look Professionnel : un crayon rond de 2 sur une feuille de 24, tout orange.
+VIF, K, E = (255, 106, 26), C / 24, C / 24
+
+
+def ligne(*points):
+    return [trait(xa * K, ya * K, xb * K, yb * K, E) for (xa, ya), (xb, yb) in zip(points, points[1:])]
+
+
+def contour(x0, y0, x1, y1, r):
+    f = boite(x0 * K, y0 * K, x1 * K, y1 * K, r * K)
+    return [lambda x, y: abs(f(x, y)) - E]
+
+
+def rond(cx, cy, r):
+    return [anneau(cx * K, cy * K, r * K, E)]
+
+
+def point(cx, cy, r=1.2):
+    return [ellipse(cx * K, cy * K, r * K, r * K)]
+
+
+def ovale(cx, cy, a, b):
+    f = ellipse(cx * K, cy * K, a * K, b * K)
+    return [lambda x, y: abs(f(x, y)) - E]
+
+
+TRAITS = {
+    "terminal": contour(3, 4, 21, 20, 3) + ligne((7, 9), (10, 12), (7, 15)) + ligne((12.5, 15.5), (16.5, 15.5)),
+    "crayon": ligne((4, 20), (5, 15.5), (16, 4.5), (19.5, 8), (8.5, 19), (4, 20)) + ligne((13.5, 7), (17, 10.5)),
+    "calcul": contour(5, 2.5, 19, 21.5, 2.5) + ligne((8.7, 7), (15.3, 7)) + [p for y in (12, 17) for x in (8.8, 12, 15.2) for p in point(x, y)],
+    "horloge": rond(12, 12, 9) + ligne((12, 7), (12, 12), (15.5, 14)),
+    "note": ligne((14, 3), (6, 3), (5, 4), (5, 20), (6, 21), (18, 21), (19, 20), (19, 8), (14, 3), (14, 8), (19, 8)) + ligne((8.5, 13), (15.5, 13))
+            + ligne((8.5, 17), (13, 17)),
+    "puce": contour(6, 6, 18, 18, 2) + contour(10, 10, 14, 14, 0.5)
+            + [t for k in (9.5, 14.5) for t in ligne((k, 2.5), (k, 5)) + ligne((k, 19), (k, 21.5)) + ligne((2.5, k), (5, k)) + ligne((19, k), (21.5, k))],
+    "yeux": ovale(7, 12, 4.2, 7) + ovale(17, 12, 4.2, 7) + point(8.2, 13.5, 1.8) + point(18.2, 13.5, 1.8),
+    "info": rond(12, 12, 9) + ligne((12, 11.3), (12, 16.5)) + point(12, 7.7, 1.35),
+    "fleche": ligne((5, 12), (19, 12)) + ligne((13, 6), (19, 12), (13, 18)),
+}
+for nom, formes in TRAITS.items():
+    encre = BLANC if nom == "fleche" else VIF
+    ICONES["l-" + nom] = [((lambda x, y, fs=formes: min(f(x, y) for f in fs)), encre, encre)]
+
 os.makedirs(sys.argv[1], exist_ok=True)
 for nom, couches in ICONES.items():
     with open(os.path.join(sys.argv[1], nom + ".pam"), "wb") as f:
