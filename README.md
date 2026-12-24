@@ -39,7 +39,27 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.58 (deux mondes, chacun le sien)
+## État actuel : v0.59 (une horloge à aiguilles, du côté Wine)
+
+**Un clic sur l'heure, en bas à droite, ouvre une horloge à aiguilles** (`lexos-horloge`, `bureau/horloge.c`, dessinée et codée par Alex avec Claude). La fenêtre monte de la barre, une lentille s'allume et projette sa lumière, l'horloge grandit dedans, et ses aiguilles tournent de midi jusqu'à l'heure qu'il est. Dessous : la date et le mois, avec le jour dans un rond orange.
+
+![L'horloge du côté Wine, ouverte au-dessus de la barre](docs/v0.59-horloge.png)
+
+- Elle se ferme si on reclique sur elle ou sur l'heure, si une autre fenêtre devient active, ou si on change de monde.
+- Elle laisse libre le bord droit, où sortent les favoris.
+- **Une seule horloge** : la barre ne montre plus la date, et l'ancien panneau du calendrier de `lexos-menu` est enlevé.
+- Elle redessine une fois par minute fermée, une fois par seconde ouverte, jamais du côté Linux.
+
+**Essais :** `make test-x` l'ouvre d'un clic et compare ses deux aiguilles et le jour entouré avec l'heure où la photo a été prise. Un 2e clic la ferme, et elle s'en va avec le côté Wine.
+
+**Contre-épreuves :** quatre copies cassées exprès : les aiguilles figées à midi, le rond sur le mauvais jour, le clic qui ne ferme plus, l'horloge qui reste du côté Linux. Les quatre font tomber l'essai, au bon endroit.
+
+**Limites honnêtes :**
+- seulement le mois en cours : on ne peut plus feuilleter les autres mois ;
+- si une fenêtre change derrière pendant qu'elle est ouverte, les deux coins du haut gardent l'ancienne image jusqu'à ce qu'on la ferme ;
+- l'essai regarde l'horloge arrivée, pas chaque image de l'animation.
+
+## v0.58 (deux mondes, chacun le sien)
 
 **Un seul noyau, deux mondes qui ne se ressemblent pas.** Le côté Linux suit lexOS-2.0. Le côté Wine a son propre look, dessiné par Alex dans un studio, morceau par morceau. Chaque côté a un seul dock, une seule horloge et une seule recherche.
 

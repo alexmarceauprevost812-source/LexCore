@@ -3,7 +3,6 @@
  *   MENU    : le menu Demarrer : une recherche, les applications epinglees, « Toutes les
  *             applis », des raccourcis en bas, et le bouton d'arret ;
  *   OUTILS  : le clic droit sur le L ;
- *   HEURE   : l'heure en gros et le calendrier du mois ;
  *   ETATS   : le Wi-Fi, le Bluetooth et le son. LexCore n'a pas encore ces pilotes : le
  *             panneau le dit, il n'invente rien ;
  *   FAVORIS : choisir une application a ajouter au dock des favoris.
@@ -42,14 +41,14 @@
 #define ICONE    40
 #define PETITE   22
 
-enum { A_RIEN, A_LANCER, A_VUE, A_ARRET, A_ETEINDRE, A_REDEMARRER, A_AVANT, A_APRES };
+enum { A_RIEN, A_LANCER, A_VUE, A_ARRET, A_ETEINDRE, A_REDEMARRER };
 struct zone { int x, y, l, h, action, i; };
 
 static Display *d;
 static int ecran, largeur, hauteur;
 static Window racine, fen;
 static Atom a_menu, a_ouvert, a_cote;
-static XftFont *police, *grasse, *geante;
+static XftFont *police, *grasse;
 static XftColor blanc, pale, orange;
 static const char *f_menu = "/etc/lexos/menu.conf", *f_favoris = "/etc/lexos/dock-wine.conf";
 static struct liste applis;
@@ -63,7 +62,7 @@ static XftDraw *dessin;
 static struct zone zones[MAX_APPLIS + 16];
 static int nb_zones, survol = -1;
 static int montrees[MAX_APPLIS], nb_montrees;   /* les applications de la vue, dans l'ordre */
-static int choisie, defile, toutes, arret_ouvert, a_confirmer, mois;
+static int choisie, defile, toutes, arret_ouvert, a_confirmer;
 static char cherche[48];
 
 static struct { XftFont *f; XftColor *c; int x, y, l, haut, bas, centre; char t[160]; } textes[256];
@@ -285,37 +284,6 @@ static void dessiner_outils(void) {
     bouton_arret(1, y + 9 + H_LIGNE, lp - 2, A_ETEINDRE);
 }
 
-static void dessiner_heure(void) {
-    static const char *const jours[] = { "dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi" };
-    static const char *const les_mois[] = { "janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
-                                            "septembre", "octobre", "novembre", "décembre" };
-    char t[64];
-    time_t n = time(NULL);
-    struct tm m = *localtime(&n), un = { 0 }, dernier = { 0 };
-    snprintf(t, sizeof t, "%02d:%02d", m.tm_hour, m.tm_min);
-    texte(geante, &blanc, 0, 44, lp, 1, 0, hp, t);
-    snprintf(t, sizeof t, "%s %d%s %s %d", jours[m.tm_wday], m.tm_mday, m.tm_mday == 1 ? "er" : "", les_mois[m.tm_mon], m.tm_year + 1900);
-    texte(police, &pale, 0, 88, lp, 1, 0, hp, t);
-    un.tm_year = dernier.tm_year = m.tm_year; un.tm_mon = m.tm_mon + mois; un.tm_mday = 1; un.tm_hour = 12; un.tm_isdst = -1;
-    dernier.tm_mon = m.tm_mon + mois + 1; dernier.tm_mday = 0; dernier.tm_hour = 12; dernier.tm_isdst = -1;
-    mktime(&un); mktime(&dernier);
-    snprintf(t, sizeof t, "%s %d", les_mois[un.tm_mon], un.tm_year + 1900);
-    texte(grasse, &blanc, 40, 122, lp - 80, 1, 0, hp, t);
-    if (dessus(A_AVANT, 0)) rectangle(15, 108, 28, 28, 0xb84a00, 255, 0, hp);
-    if (dessus(A_APRES, 0)) rectangle(lp - 43, 108, 28, 28, 0xb84a00, 255, 0, hp);
-    texte(grasse, &blanc, 15, 122, 28, 1, 0, hp, "<"); zone(15, 108, 28, 28, A_AVANT, 0);
-    texte(grasse, &blanc, lp - 43, 122, 28, 1, 0, hp, ">"); zone(lp - 43, 108, 28, 28, A_APRES, 0);
-    for (int i = 0; i < 7; i++) { snprintf(t, sizeof t, "%c", "DLMMJVS"[i]); texte(grasse, &orange, 15 + i * 37, 152, 37, 1, 0, hp, t); }
-    for (int j = 1; j <= dernier.tm_mday; j++) {
-        int k = un.tm_wday + j - 1, x = 15 + k % 7 * 37, y = 178 + k / 7 * 28;
-        if (!mois && j == m.tm_mday)                    /* aujourd'hui, dans un rond */
-            for (int b = 0; b < 27; b++) for (int a = 0; a < 27; a++)
-                melanger(toile.rvb + ((y - 13 + b) * lp + x + 5 + a) * 3, 0xb8, 0x4a, 0, dans_arrondi(a, b, 27, 27, 13));
-        snprintf(t, sizeof t, "%d", j);
-        texte(police, &blanc, x, y, 37, 1, 0, hp, t);
-    }
-}
-
 static void dessiner_etats(void) {
     static const char *const noms[][2] = { { "Wi-Fi", "wifi" }, { "Bluetooth", "bluetooth" }, { "Son", "volume" } };
     for (int i = 0; i < 3; i++) {
@@ -334,7 +302,6 @@ static void dessiner(void) {
     for (int i = 0; i < lp * hp; i++) { toile.rvb[i * 3] = 0x0c; toile.rvb[i * 3 + 1] = 0x0d; toile.rvb[i * 3 + 2] = 0x0f; }
     if (mode == MENU || mode == FAVORIS) dessiner_menu();
     else if (mode == OUTILS) dessiner_outils();
-    else if (mode == HEURE) dessiner_heure();
     else dessiner_etats();
     if (survol >= nb_zones) survol = -1;
     contour(0, 0, lp, hp, 0x5a3a22);
@@ -383,11 +350,11 @@ static void ouvrir(int m, Time quand) {
     mode = m;
     cherche[0] = 0;
     toutes = m == FAVORIS;
-    arret_ouvert = a_confirmer = mois = 0;
+    arret_ouvert = a_confirmer = 0;
     survol = -1;
     remplir();
     lp = m == OUTILS ? L_OUTILS : m == MENU || m == FAVORIS ? L_MENU : L_PETIT;
-    hp = m == OUTILS ? nb_montrees * H_LIGNE + 2 * H_LIGNE + 21 : m == MENU || m == FAVORIS ? H_MENU : m == HEURE ? 340 : 194;
+    hp = m == OUTILS ? nb_montrees * H_LIGNE + 2 * H_LIGNE + 21 : m == MENU || m == FAVORIS ? H_MENU : 194;
     free(toile.rvb);
     toile = (struct toile){ lp, hp, malloc((size_t)lp * (size_t)hp * 3) };
     if (!toile.rvb) { fprintf(stderr, "lexos-menu : plus de memoire\n"); exit(1); }
@@ -395,7 +362,7 @@ static void ouvrir(int m, Time quand) {
     if (image) XFreePixmap(d, image);
     image = XCreatePixmap(d, racine, (unsigned)lp, (unsigned)hp, (unsigned)DefaultDepth(d, ecran));
     dessin = XftDrawCreate(d, image, DefaultVisual(d, ecran), DefaultColormap(d, ecran));
-    XMoveResizeWindow(d, fen, m == HEURE || m == ETATS ? largeur - lp - 8 : (largeur - lp) / 2, hauteur - H_BARRE - hp - 4, (unsigned)lp, (unsigned)hp);
+    XMoveResizeWindow(d, fen, m == ETATS ? largeur - lp - 8 : (largeur - lp) / 2, hauteur - H_BARRE - hp - 4, (unsigned)lp, (unsigned)hp);
     XMapRaised(d, fen);
     /* tous les clics viennent ici : un clic a cote ferme le panneau */
     if (XGrabPointer(d, fen, False, ButtonPressMask | PointerMotionMask, GrabModeAsync, GrabModeAsync, None, None, quand) != GrabSuccess) {
@@ -438,8 +405,6 @@ static void agir(const struct zone *z) {
     case A_LANCER: lancer_appli(z->i); return;
     case A_VUE: toutes = !toutes; remplir(); break;
     case A_ARRET: arret_ouvert = !arret_ouvert; break;
-    case A_AVANT: mois--; break;
-    case A_APRES: mois++; break;
     case A_ETEINDRE: case A_REDEMARRER:                 /* le premier clic pose la question */
         if (!a_confirmer) { a_confirmer = action; break; }
         fermer();
@@ -452,7 +417,6 @@ static void agir(const struct zone *z) {
 }
 
 static void defiler(int sens) {
-    if (mode == HEURE) { mois += sens; dessiner(); return; }
     if (mode != MENU && mode != FAVORIS) return;
     defile += sens * (en_liste() ? H_RANG : H_CASE);
     if (defile > fin_defile()) defile = fin_defile();
@@ -496,8 +460,7 @@ static void touche(XKeyEvent *e) {
         return;
     }
     if (k == XK_Escape) { fermer(); return; }
-    if (mode == HEURE && (k == XK_Left || k == XK_Right)) { mois += k == XK_Right ? 1 : -1; dessiner(); return; }
-    if (mode == HEURE || mode == ETATS) return;
+    if (mode == ETATS) return;
     if (k == XK_Return || k == XK_KP_Enter) { if (choisie >= 0 && choisie < nb_montrees) lancer_appli(choisie); return; }
     if (k == XK_Down) { choisir(choisie < 0 ? 0 : choisie + rang); return; }
     if (k == XK_Up) { choisir(choisie - rang); return; }
@@ -534,8 +497,7 @@ int main(int argc, char **argv) {
     a_cote = XInternAtom(d, "_NET_CURRENT_DESKTOP", False);
     police = XftFontOpenName(d, ecran, "DejaVu Sans:pixelsize=13");
     grasse = XftFontOpenName(d, ecran, "DejaVu Sans:bold:pixelsize=14");
-    geante = XftFontOpenName(d, ecran, "DejaVu Sans:pixelsize=52");
-    if (!police || !grasse || !geante) fprintf(stderr, "lexos-menu : police DejaVu introuvable, menu sans texte\n");
+    if (!police || !grasse) fprintf(stderr, "lexos-menu : police DejaVu introuvable, menu sans texte\n");
     XftColorAllocName(d, DefaultVisual(d, ecran), DefaultColormap(d, ecran), "#ffffff", &blanc);
     XftColorAllocName(d, DefaultVisual(d, ecran), DefaultColormap(d, ecran), "#a5a8b0", &pale);
     XftColorAllocName(d, DefaultVisual(d, ecran), DefaultColormap(d, ecran), "#ff8a33", &orange);
@@ -553,10 +515,6 @@ int main(int argc, char **argv) {
 
     for (;;) {
         XEvent e;
-        if (!XPending(d) && mode == HEURE) {            /* l'heure avance pendant qu'on la regarde */
-            struct pollfd p = { ConnectionNumber(d), POLLIN, 0 };
-            if (poll(&p, 1, (int)(60 - time(NULL) % 60) * 1000) == 0) { dessiner(); continue; }
-        }
         XNextEvent(d, &e);
         switch (e.type) {
         case Expose: if (e.xexpose.count == 0) dessiner(); break;

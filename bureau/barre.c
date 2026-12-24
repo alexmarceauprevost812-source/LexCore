@@ -5,8 +5,8 @@
  *     outils), Rechercher ouvre le meme (on y tape), Fichiers (le winefile de Wine) ;
  *   - puis un bouton par fenetre : un clic l'amene devant et lui donne le clavier ; un clic
  *     sur celle qui l'a deja la reduit ; une fenetre reduite revient par son bouton ;
- *   - a droite, le Wi-Fi, le Bluetooth et le son (pales : pas encore de pilotes), la date et
- *     l'heure (heure locale : la variable TZ, posee par lexos-bureau).
+ *   - a droite, le Wi-Fi, le Bluetooth et le son (pales : pas encore de pilotes), puis la
+ *     place de l'heure (lexos-horloge, une fenetre a elle, posee par-dessus).
  * Les menus et les panneaux sont ceux de lexos-menu ; s'il ne tourne pas, le menu simple
  * d'ici le remplace. Ctrl+Alt+L, ou Ctrl+Alt+W, passe du cote Linux.
  * Usage : lexos-barre */
@@ -20,7 +20,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <unistd.h>
 #include "commun.h"
 #include "dessin.h"
@@ -32,7 +31,7 @@
 #define HAUT_B   6       /* un bouton va de la ligne 6... */
 #define H_B      28      /* ... a la ligne 33 */
 #define BIAIS    24      /* les coins coupes du contour */
-#define L_DATE   170     /* la date et l'heure */
+#define L_DATE   170     /* la place de lexos-horloge */
 #define L_ETAT   26      /* une icone (Wi-Fi, Bluetooth, son) */
 #define T_ETAT   18
 #define NB_ETATS 3
@@ -160,16 +159,8 @@ static void dessiner(void) {
         ecrire(dessin, police, fens.t[i].reduite ? &pale : &blanc, x + 8, HAUT_B, l - 16, H_B, fens.t[i].titre);
     }
 
-    char heure[48];                             /* "jeu. 24 déc.  00:50" */
-    time_t t = time(NULL);
-    struct tm *m = localtime(&t);
-    static const char *const jours[] = { "dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam." };
-    static const char *const les_mois[] = { "janv.", "févr.", "mars", "avr.", "mai", "juin", "juill.", "août", "sept.", "oct.", "nov.", "déc." };
     for (int i = 0; i < NB_ETATS; i++)
         XCopyArea(d, im_etats[i], image, gc, 0, 0, T_ETAT, T_ETAT, cote_x() + i * L_ETAT + (L_ETAT - T_ETAT) / 2, (HAUTEUR - T_ETAT) / 2 + 1);
-    separateur(gc, largeur - L_DATE);
-    snprintf(heure, sizeof heure, "%s %d %s  %02d:%02d", jours[m->tm_wday], m->tm_mday, les_mois[m->tm_mon], m->tm_hour, m->tm_min);
-    ecrire(dessin, grasse, &blanc, largeur - L_DATE + 10, HAUT_B, L_DATE - 12, H_B, heure);
     XCopyArea(d, image, barre, gc, 0, 0, (unsigned)largeur, HAUTEUR, 0, 0);
 }
 
@@ -293,7 +284,7 @@ static void clic(XButtonEvent *e) {
         else ouvrir_menu((largeur - L_MENU) / 2, i == E_RECHERCHER, e->time);
         return;
     }
-    if (e->x >= cote_x()) { demander_menu(d, e->x >= largeur - L_DATE ? HEURE : ETATS, e->time); return; }
+    if (e->x >= cote_x()) { demander_menu(d, ETATS, e->time); return; }
     for (int i = 0; i < fens.nb; i++) {
         int x = bouton_x(i);
         if (e->x < x || e->x >= x + largeur_bouton() - MARGE) continue;
@@ -393,10 +384,8 @@ int main(void) {
         }
         if (relire) suivre();
         if (relire || redessiner) { dessiner(); continue; }    /* lire a pu ranger des evenements : on y retourne */
-        /* dormir jusqu'au prochain evenement, ou jusqu'a la prochaine minute */
         XFlush(d);
         struct pollfd p = { ConnectionNumber(d), POLLIN, 0 };
-        int reste = 60 - (int)(time(NULL) % 60);
-        if (poll(&p, 1, montree ? reste * 1000 : -1) == 0) dessiner();
+        poll(&p, 1, -1);
     }
 }

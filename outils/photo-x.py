@@ -3,7 +3,7 @@
 # LexCore - verifie les photos du serveur X et du bureau de LexOS (QEMU screendump, PPM).
 # Usage : outils/photo-x.py <depart> <souris> <deplace> <texte> <ferme> <agrandi>
 #                            <reduit> <revenu> <menu> <terminal> <tire> <question>
-#                            <wine> <linux> <wine2> <bouton> <nu> <nu-wine> <menu-wine> <favoris>
+#                            <wine> <linux> <wine2> <bouton> <nu> <nu-wine> <menu-wine> <favoris> <horloge> <refermee>
 #   depart  : le bureau de lexos-ecran couvre l'ecran ; les deux xterm sont la (A en
 #             +100+80, B en +560+80), chacun avec sa barre de titre : bleue pour celle
 #             qui a le clavier (la derniere ouverte), grise pour l'autre ;
@@ -23,13 +23,18 @@
 #             programme remplit toute la place ;
 #   question: "Eteindre ? Reclique" est ecrit dans le menu, sur la ligne allumee ;
 #   wine    : le cote Wine : l'image LexOS Pro, sa seule fenetre avec le clavier, un seul
-#             bouton de fenetre, et la date a cote de l'heure ;
+#             bouton de fenetre, et une seule horloge ;
 #   linux   : Ctrl+Alt+L : tout le cote Linux est revenu, comme avant ;
 #   wine2   : Ctrl+Alt+L encore : le cote Wine, comme avant ;
 #   bouton  : Ctrl+Alt+W ramene aussi du cote Linux ;
 #   menu-wine : le L du centre a ouvert le menu, avec ses icones ;
-#   favoris : au bord droit, les cinq ronds sont sortis, et un nom est ecrit a cote.
+#   favoris : au bord droit, les cinq ronds sont sortis, et un nom est ecrit a cote ;
+#   horloge : l'horloge a aiguilles est ouverte, et montre l'heure et le jour de la photo ;
+#   refermee: un 2e clic l'a fermee.
+import math
+import os
 import sys
+import time
 
 echecs = 0
 
@@ -122,7 +127,7 @@ try:
     souris, deplace, texte, ferme, agrandi, reduit, revenu, menu, terminal, tire, question, wine, linux, wine2, bouton = (
         lire(c)[2] for c in sys.argv[2:17])
     LINUX, WINE = (lire(c)[2] for c in sys.argv[17:19])        # le bureau nu, de chaque cote
-    menu_wine, favoris = (lire(c)[2] for c in sys.argv[19:21])
+    menu_wine, favoris, horloge, refermee = (lire(c)[2] for c in sys.argv[19:23])
 except (OSError, IndexError, ValueError) as e:
     print("  [ECHEC] les photos du serveur X manquent (%s)" % e)
     sys.exit(1)
@@ -179,14 +184,15 @@ clairs = sum(1 for y in ligne for x in range(676, 890) if min(question(x, y)) > 
 voir(28 <= len(ligne) <= 34 and clairs > 100, "le bouton d'arret, puis Eteindre : il demande de recliquer (%d points de texte sur la ligne allumee)" % clairs)
 
 
-def date(rvb):
-    """Du cote Wine, la date est ecrite avant l'heure ; il n'y a plus de bouton Linux / Wine."""
-    return sum(1 for y in range(738, 760) for x in range(864, 950) if min(rvb(x, y)) > 200) > 150
+def une_heure(rvb):
+    """Du cote Wine, seule l'heure de lexos-horloge est dans la barre : plus de date a cote."""
+    return (sum(1 for y in range(738, 760) for x in range(864, 950) if min(rvb(x, y)) > 200) < 5
+            and sum(1 for y in range(738, 760) for x in range(950, 1012) if min(rvb(x, y)) > 200) > 60)
 
 
 def cote_wine(rvb):
     return (fond(rvb, h, 0, 0, 290, 700, WINE) and fond(rvb, h, 700, 0, 950, 727, WINE)
-            and barre_titre(rvb, 296, 176, ACTIF) and boutons(rvb) == [B_ACTIF] and date(rvb))
+            and barre_titre(rvb, 296, 176, ACTIF) and boutons(rvb) == [B_ACTIF] and une_heure(rvb))
 
 
 def pareilles(a, b):
@@ -196,7 +202,7 @@ def pareilles(a, b):
     return sum(1 for p in points if a(*p) != b(*p)) < 0.01 * len(points)
 
 
-voir(cote_wine(wine), "un programme .exe s'ouvre du cote Wine : l'image LexOS Pro, la date, aucune fenetre de Linux")
+voir(cote_wine(wine), "un programme .exe s'ouvre du cote Wine : l'image LexOS Pro, une seule horloge, aucune fenetre de Linux")
 voir(pareilles(linux, terminal) and dock(linux) == ["la", "active"] and sans_barre(linux),
      "Ctrl+Alt+L : le cote Linux est revenu, avec ses deux fenetres")
 voir(cote_wine(wine2), "Ctrl+Alt+L encore : le cote Wine est revenu, avec le clavier")
@@ -213,4 +219,45 @@ voir(min(voisins) >= 3 and sum(1 for y in range(286, 316) for x in range(850, 94
 heure = [(x, y) for y in range(736, 762) for x in range(966, 1022)]
 voir(sum(1 for p in heure if min(WINE(*p)) > 200) > 60 and any(WINE(*p) != wine2(*p) for p in heure),
      "l'heure est ecrite dans la barre du cote Wine, et elle avance")
+
+
+def orange(c):
+    return c[0] > 180 and c[0] > c[1] + 60 and c[2] < 90
+
+
+# bureau/horloge.c : 300 de large en x = 652, posee 4 points au-dessus de la barre ; le cadran est
+# centre en (150, 144). L'heure attendue est celle ou la photo a ete prise, au fuseau de LexOS.
+os.environ["TZ"] = "EST5EDT,M3.2.0,M11.1.0"
+time.tzset()
+t = time.localtime(os.stat(sys.argv[21]).st_mtime)
+premier = (t.tm_wday + 1 - t.tm_mday + 1 + 35) % 7                       # le 1er du mois ; 0 : dimanche
+duree = (time.localtime(time.mktime((t.tm_year, t.tm_mon + 1, 1, 12, 0, 0, 0, 0, -1)) - 86400)).tm_mday
+haut = 324 + 26 * (1 + (premier + duree + 6) // 7) + 10
+cx, cy = 652 + 150, 768 - 40 - 4 - haut + 144
+
+
+def aiguille(rvb, angle, r):
+    a = math.radians(angle)
+    return orange(rvb(round(cx + r * math.sin(a)), round(cy - r * math.cos(a))))
+
+
+def montre(rvb):
+    """Les minutes (de l'heure de la photo, a une pres) ou les deux aiguilles sont a leur place."""
+    minutes = [(t.tm_hour * 60 + t.tm_min + k) % 1440 for k in (-1, 0, 1)]
+    return [m for m in minutes if aiguille(rvb, m % 60 * 6 + t.tm_sec / 10, 102) and aiguille(rvb, m % 720 / 2, 66)]
+
+
+def cadran(rvb):
+    """L'anneau orange du cadran, a 124 points du centre : combien de points sur 72."""
+    return sum(aiguille(rvb, 5 * k, 124.5) for k in range(72))
+
+
+case = premier + t.tm_mday - 1
+jour = (round(652 + 15 + 270 / 7 * (case % 7 + 0.5)), round(cy - 144 + 324 + 26 * (case // 7 + 1.5)))
+rond = sum(orange(horloge(jour[0] + x, jour[1] + y)) for x, y in ((-10, 0), (10, 0), (0, -10), (0, 10)))
+voir(cadran(horloge) > 65 and montre(horloge),
+     "un clic sur l'heure ouvre l'horloge, et ses aiguilles montrent l'heure (%02d:%02d ; anneau %d sur 72)" % (t.tm_hour, t.tm_min, cadran(horloge)))
+voir(rond == 4, "son calendrier a le bon jour dans le rond orange (le %d)" % t.tm_mday)
+voir(cadran(refermee) < 20 and une_heure(refermee), "un autre clic la referme")
+voir(cadran(bouton) < 5 and not une_heure(bouton), "ouverte, elle s'en va avec le cote Wine (anneau %d sur 72)" % cadran(bouton))
 sys.exit(1 if echecs else 0)

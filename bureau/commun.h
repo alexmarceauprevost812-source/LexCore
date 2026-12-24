@@ -22,7 +22,7 @@
 #define FOND_WINE  "_LEXOS_FOND_WINE"
 
 /* Les panneaux de lexos-menu (cote Wine) : ce que la barre et les favoris lui demandent d'ouvrir */
-enum { MENU = 1, OUTILS, HEURE, ETATS, FAVORIS };
+enum { MENU = 1, OUTILS, ETATS, FAVORIS };
 
 /* Un nombre (ou une image, une fenetre) range dans une propriete de w ; `absent` sans elle. */
 static inline unsigned long lire_nombre(Display *d, Window w, Atom prop, Atom genre, unsigned long absent) {

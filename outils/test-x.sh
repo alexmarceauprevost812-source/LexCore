@@ -26,6 +26,7 @@
 #      revient au Terminal ("touch retour" cree /retour). Ctrl+Alt+L encore : photo, et
 #      "touch encore" cree /tmp/c/encore. Le L du centre : photo (le menu
 #      du cote Wine), Echap ; la souris au bord droit : photo (les favoris sont sortis).
+#      Un clic sur l'heure : photo (l'horloge a aiguilles), encore un : photo (refermee) ; ouverte, elle s'en va avec le cote Wine.
 #      Ctrl+Alt+W fait comme Ctrl+Alt+L : retour (photo) ;
 #  11. le bouton d'arret du bureau, Eteindre : photo (il demande de recliquer, la machine tourne encore) ;
 #      encore un clic : les programmes finissent, et le courant est coupe.
@@ -39,7 +40,8 @@ DISQUE_AHCI="-drive file=$DISQUE,format=raw,if=none,id=disque,snapshot=on -devic
 echo "==> Le serveur X : Xorg, le bureau de LexOS, xterm, la souris et le clavier (build/test-x.txt)"
 rm -f build/x-depart.ppm build/x-souris.ppm build/x-deplace.ppm build/x-texte.ppm build/x-ferme.ppm build/x-agrandi.ppm \
    build/x-reduit.ppm build/x-revenu.ppm build/x-menu.ppm build/x-terminal.ppm build/x-tire.ppm build/x-question.ppm \
-   build/x-wine.ppm build/x-linux.ppm build/x-wine2.ppm build/x-bouton.ppm build/x-nu.ppm build/x-nu-wine.ppm build/x-menu-wine.ppm build/x-favoris.ppm
+   build/x-wine.ppm build/x-linux.ppm build/x-wine2.ppm build/x-bouton.ppm build/x-nu.ppm build/x-nu-wine.ppm build/x-menu-wine.ppm build/x-favoris.ppm \
+   build/x-horloge.ppm build/x-refermee.ppm
 
 ETAPES=""               # les commandes pour clavier-serie.sh, une par ligne
 X=512; Y=384            # Xorg met le pointeur au centre de l'ecran (1024 x 768)
@@ -91,7 +93,9 @@ clavier "touch encore"; ajouter "PAUSE=3"
 souris 399 748; clic; ajouter "PAUSE=3"; ajouter "PHOTO=build/x-menu-wine.ppm"  # le L du centre : (1024 - 284) / 2 + 10 + 19
 ajouter "SUITE=sendkey esc"; ajouter "PAUSE=3"
 souris 1016 300; ajouter "PAUSE=2"; souris 981 300; ajouter "PAUSE=4"; ajouter "PHOTO=build/x-favoris.ppm"
-souris 700 650; ajouter "PAUSE=3"
+souris 980 748; clic; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-horloge.ppm"     # un clic sur l'heure : l'horloge
+clic; ajouter "PHOTO=build/x-refermee.ppm"
+clic; ajouter "PAUSE=3"; souris 700 650; ajouter "PAUSE=3"                       # ouverte encore : le changement de cote la ferme
 ajouter "SUITE=sendkey ctrl-alt-w"; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-bouton.ppm"
 ajouter "ls /tmp/c; [ -f /retour ] && echo retour=oui; echo fin des cotes"
 PREMIERES=$ETAPES; ETAPES=""
@@ -154,6 +158,6 @@ python3 outils/photo-x.py build/x-depart.ppm build/x-souris.ppm build/x-deplace.
     build/x-ferme.ppm build/x-agrandi.ppm build/x-reduit.ppm build/x-revenu.ppm \
     build/x-menu.ppm build/x-terminal.ppm build/x-tire.ppm build/x-question.ppm \
     build/x-wine.ppm build/x-linux.ppm build/x-wine2.ppm build/x-bouton.ppm build/x-nu.ppm build/x-nu-wine.ppm \
-    build/x-menu-wine.ppm build/x-favoris.ppm || echecs=$((echecs + 1))
+    build/x-menu-wine.ppm build/x-favoris.ppm build/x-horloge.ppm build/x-refermee.ppm || echecs=$((echecs + 1))
 if [ $echecs -ne 0 ]; then echo "ECHEC : le serveur X ($echecs)"; exit 1; fi
 echo "==> Le serveur X : tout est juste"
