@@ -150,7 +150,7 @@ build/windows/%.exe: windows/%.c $(if $(findstring externe/,$(MINGW_CC)),$(MINGW
 	@mkdir -p build/windows
 	$(MINGW_CC) -O2 -Wall -Wextra -nostdlib -ffreestanding -e _debut -s $< -o $@ -lkernel32
 
-$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) $(XORG_FAIT) $(BUREAU) bureau/lexos-bureau.sh bureau/lexos-demarrer.sh bureau/materiel.sh bureau/terminal.sh $(wildcard bureau/*.conf) bureau/fonds/lexos-pro.png outils/fond-image.py bureau/a-propos.txt $(wildcard polices/*) outils/icones.py $(wildcard bureau/icones/*.pam) xorg/XTerm xorg/xorg.conf xorg/twmrc Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
+$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) $(XORG_FAIT) $(BUREAU) bureau/lexos-bureau.sh bureau/lexos-demarrer.sh bureau/materiel.sh bureau/terminal.sh bureau/pro-shell.sh $(wildcard bureau/*.conf) bureau/fonds/lexos-pro.png outils/fond-image.py bureau/a-propos.txt $(wildcard polices/*) outils/icones.py $(wildcard bureau/icones/*.pam) xorg/XTerm xorg/xorg.conf xorg/twmrc Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
 	@mkdir -p build
 	rm -rf $(RACINE) && mkdir -p $(dir $(RACINE)) && cp -r racine $(RACINE)
 	mkdir -p $(RACINE)/bin && cp $(PROGS) $(LINUX) $(RACINE)/bin/
@@ -162,7 +162,7 @@ $(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) 
 	install -m 755 bureau/lexos-demarrer.sh $(RACINE)/usr/bin/lexos-demarrer
 	install -m 755 bureau/materiel.sh $(RACINE)/usr/bin/materiel
 	install -m 755 bureau/terminal.sh $(RACINE)/usr/bin/lexos-terminal
-	mkdir -p $(RACINE)/etc/lexos && cp bureau/*.conf bureau/a-propos.txt $(RACINE)/etc/lexos/
+	mkdir -p $(RACINE)/etc/lexos && cp bureau/*.conf bureau/a-propos.txt $(RACINE)/etc/lexos/ && cp bureau/pro-shell.sh $(RACINE)/etc/lexos/pro-shell
 	mkdir -p $(RACINE)/usr/share/fonts/truetype/lexos && cp polices/*.ttf polices/LICENCE-Audiowide.txt polices/LICENCE-JetBrainsMono.txt $(RACINE)/usr/share/fonts/truetype/lexos/
 	mkdir -p $(RACINE)/usr/share/lexos/fonds && python3 outils/fond-image.py bureau/fonds/lexos-pro.png $(RACINE)/usr/share/lexos/fonds/wine.ppm
 	python3 outils/icones.py $(RACINE)/usr/share/lexos/icones && cp bureau/icones/*.pam $(RACINE)/usr/share/lexos/icones/
@@ -333,12 +333,12 @@ test-iso: all $(CLE)
 voir: all
 	sh outils/voir.sh $(ISO) $(RACINE) $(dir $(RACINE))prefixe-wine
 
-# Le serveur X (Xorg de Debian) : xterm, la souris, le clavier ; le dock et le bureau, dans deux autres machines
+# Le serveur X (Xorg de Debian) : xterm, la souris, le clavier ; le dock puis le terminal, et le bureau, dans deux autres machines
 test-x: all
 	(sh outils/test-ecran.sh $(DISQUE) 15458; echo $$? > build/ecran.code) > build/ecran-essai.txt 2>&1 & \
-	(sh outils/test-dock.sh $(DISQUE) 15456; echo $$? > build/dock.code) > build/dock-essai.txt 2>&1 & \
+	(sh outils/test-dock.sh $(DISQUE) 15456; echo $$? > build/dock.code; sh outils/test-terminal.sh $(DISQUE) 15456; echo $$? > build/terminal.code) > build/dock-essai.txt 2>&1 & \
 	sh outils/test-x.sh $(DISQUE) $(MONITEUR); x=$$?; wait; cat build/dock-essai.txt build/ecran-essai.txt; \
-	[ $$x = 0 ] && [ "$$(cat build/dock.code)" = 0 ] && [ "$$(cat build/ecran.code)" = 0 ]
+	[ $$x = 0 ] && [ "$$(cat build/dock.code)" = 0 ] && [ "$$(cat build/ecran.code)" = 0 ] && [ "$$(cat build/terminal.code)" = 0 ]
 
 # Le disque refuse une ecriture : ext2 doit passer en lecture seule (sur une copie du disque)
 test-panne: all

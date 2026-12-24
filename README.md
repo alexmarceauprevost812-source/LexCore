@@ -39,7 +39,31 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.60 (des icônes vivantes, du côté Wine)
+## État actuel : v0.61 (le terminal LexOS Pro, du côté Linux)
+
+**Terminal, du côté Linux, ouvre maintenant LexOS Pro Terminal**, le terminal de lexOS-2.0, l'autre système d'Alex. L'original est une page web posée sur Debian ; celui-ci est redessiné en C (`bureau/pro-terminal.c`), et un vrai xterm roule dans chaque volet. Le terminal du côté Wine (`lexterm`) ne change pas.
+
+![LexOS Pro Terminal : trois volets la nuit, puis les couleurs de jour et le menu Paramètres](docs/v0.61-terminal.png)
+
+- **Des onglets et des volets** : un onglet se divise à droite ou en bas, et on tire le trait entre deux volets. Un volet neuf part dans le dossier de celui qu'on divise.
+- **Les touches de l'original** : Ctrl+B, puis D (diviser à droite), B (en bas), X (fermer), Z (plein écran), O ou une flèche (un autre volet), T (un onglet), N, P ou un chiffre (changer d'onglet), ? (l'aide). Sans préfixe : Ctrl+Maj+C et Ctrl+Maj+V, Ctrl+PgUp et Ctrl+PgDn.
+- **Paramètres** : les couleurs de jour, de nuit, ou selon l'heure (jour de 7 h à 19 h), et sept tailles de texte (aussi Ctrl+=, Ctrl+-, Ctrl+0 et Ctrl+roulette). Tout change en marche, même le texte déjà écrit, et c'est gardé dans `~/.config/lexos/pro-terminal`.
+- **L'invite de LexOS Pro** : `╭──(root)─[~]`, puis `╰─(lexos)──➜`. Après une erreur, la flèche est rouge et le code est écrit ; une commande inconnue est dite en français. Tout ça est dans `/etc/lexos/pro-shell`.
+- **Un petit bateau** avance dans l'en-tête d'un volet pendant qu'une commande travaille.
+
+**Essais :** `outils/test-terminal.sh`, dans `make test-x`, ouvre le terminal par le dock, divise, change de volet au clavier puis à la souris, tire le trait, passe au jour, grossit le texte, ouvre un onglet et ferme tout. Chaque volet écrit un fichier à son nom, ce qui prouve où le clavier est allé ; `stty size` donne ses colonnes ; huit vérifications lisent les photos. À la fin, il ne reste ni fenêtre, ni shell.
+
+**Contre-épreuves :** dix copies cassées exprès : le volet neuf qui part dans la maison, la flèche qui ne change pas de volet, le clic non plus, le bateau absent, le trait qui ne se tire pas, la taille qui ne change que dans les réglages, les couleurs aussi, le volet terminé qui reste, le menu qui ne se referme pas, et l'erreur jamais dite. Les dix font tomber l'essai. Le menu passait d'abord au vert : le point regardé ne prouvait rien, il a été changé.
+
+**Limites honnêtes :**
+- le bouton « Outils d'audit » de l'original n'est pas là : LexCore n'a ni ces outils, ni le réseau ;
+- le shell est celui de BusyBox, pas bash : pas de couleurs pendant qu'on tape, et pas de « terminé (N s) » après une longue commande ;
+- Ctrl+C arrête toujours la commande, même s'il y a du texte choisi (l'original le copie) ;
+- quand un volet rétrécit, les lignes déjà écrites sont coupées, pas repliées ;
+- neuf onglets au plus, 32 volets par onglet ;
+- `ps` et `top` ne marchent pas encore : LexCore ne donne pas la liste des processus dans `/proc`.
+
+## v0.60 (des icônes vivantes, du côté Wine)
 
 **La souris passe sur Fichiers, et le dossier s'ouvre ; elle part, il se referme.** L'icône et son animation sont d'Alex, faites avec son outil 3-2-1-action. Ça marche dans les favoris et dans le menu, à la souris comme aux flèches du clavier.
 

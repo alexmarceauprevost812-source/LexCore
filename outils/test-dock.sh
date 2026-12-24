@@ -45,7 +45,7 @@ titres() { ajouter "echo titres-$1; lexos-titres; echo fin-$1"; }
 photo nu
 souris 984 294; ajouter "PAUSE=3"; photo survol                 # Terminal
 clic; ajouter "PAUSE=25"; titres terminal
-souris 675 128; clic; ajouter "PAUSE=8"; photo agrandi; titres agrandi    # le bouton Agrandir du Terminal
+souris 890 128; clic; ajouter "PAUSE=8"; photo agrandi; titres agrandi    # le bouton Agrandir du Terminal
 souris 984 384; clic; ajouter "PAUSE=12"; titres horloge       # 5 tuiles : tout a monte de 30
 souris 984 414; clic; ajouter "PAUSE=12"; titres yeux          # 6 tuiles
 souris 900 600; ajouter "PAUSE=2"; photo fenetres
@@ -80,9 +80,9 @@ tr -d '\r' < "$S.txt" > "$S-net.txt"
 echecs=0
 dire() { if [ "$1" = 0 ]; then echo "  [ok] $2"; else echo "  [ECHEC] $2"; echecs=$((echecs + 1)); fi; }
 entre() { sed -n "/^titres-$1\$/,/^fin-$1\$/p" "$S-net.txt" | grep -avE '^titres-|^fin-'; }
-entre terminal | grep -qE '^0 .* \* xterm$'; dire $? "un clic sur Terminal ouvre xterm, avec le clavier ($(entre terminal | tr '\n' ' '))"
+entre terminal | grep -qE '^0 .* \* LexOS Pro Terminal$'; dire $? "un clic sur Terminal ouvre LexOS Pro Terminal, avec le clavier ($(entre terminal | tr '\n' ' '))"
 # 1024 - 80 (le dock) - 2 bords = 936 ; 768 - 24 (le titre) - 4 = 740
-entre agrandi | grep -qE '^0 4 24 936 740 \* xterm$'; dire $? "agrandi, il s'arrete avant le dock, et va jusqu'en bas ($(entre agrandi | tr '\n' ' '))"
+entre agrandi | grep -qE '^0 4 24 936 740 \* LexOS Pro Terminal$'; dire $? "agrandi, il s'arrete avant le dock, et va jusqu'en bas ($(entre agrandi | tr '\n' ' '))"
 entre horloge | grep -qE '^0 .* \* xclock$'; dire $? "un clic sur Horloge ouvre xclock ($(entre horloge | tr '\n' ' '))"
 entre yeux | grep -qE '^0 .* \* xeyes$'; dire $? "un clic sur Yeux ouvre xeyes ($(entre yeux | tr '\n' ' '))"
 entre app | grep -qE ' \* app33$'; dire $? "au bout de la liste, un clic sur celle du haut lance la 33e ($(entre app | tr '\n' ' '))"

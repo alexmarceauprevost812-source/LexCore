@@ -89,8 +89,9 @@ voir(premiere(quarante) == 1 and fleches(quarante) == (False, True), "la premier
 voir(premiere(cinq) == 6 and fleches(cinq) == (True, True), "5 crans de roulette : la 6e est en haut (%s), une fleche de chaque cote" % premiere(cinq))
 voir(premiere(dehors) == 6 and not pareil(cinq, dehors, 105, 265, 330, 350), "la roulette sur le xterm le fait defiler, pas le dock (%s)" % premiere(dehors))
 voir(pareil(dehors, fin, 105, 265, 330, 350), "la roulette sur le dock ne fait pas defiler le xterm")
-noms = [y for y in range(200, 420) if max(fin(930, y)) < 30]                # la bulle du nom, a gauche de la tuile
-voir(len(noms) > 20 and abs((noms[0] + noms[-1]) / 2 - 294) < 4, "apres le defilement, le nom est a la hauteur de sa tuile (%s)" % noms[:1])
+# la bulle du nom, a gauche de la tuile : ses lettres claires (derriere, le terminal agrandi est noir comme elle)
+noms = [y for y in range(200, 420) if any(min(fin(x, y)) > 150 for x in range(872, 936))]
+voir(len(noms) > 5 and abs((noms[0] + noms[-1]) / 2 - 294) < 4, "apres le defilement, le nom est a la hauteur de sa tuile (%s)" % noms[:1])
 voir(premiere(fin) == 33 and fleches(fin) == (True, False), "au bout : la 33e en haut (%s), plus de fleche en bas" % premiere(fin))
 voir(pareil(fin, fin2, G, 0, 1024, 768), "un cran de plus ne bouge rien")
 voir(premiere(debut) == 1 and fleches(debut) == (False, True) and pareil(debut, debut2, G, 0, 1024, 768),

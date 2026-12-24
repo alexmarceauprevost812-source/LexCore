@@ -19,11 +19,11 @@
 #      dock) ; clic sur cette tuile : photo (A est revenue), et "touch gamma"
 #      cree /tmp/a/gamma : elle a repris le clavier ;
 #   8. clic sur le bouton Agrandir de A : photo (A couvre l'ecran, sauf le dock) ;
-#   9. la souris sur Terminal, dans le dock : photo (son nom) ; un clic : photo (un xterm
-#      de plus, et sa tuile dans le dock), et "touch delta" cree /delta ;
+#   9. la souris sur Terminal, dans le dock : photo (son nom) ; un clic : photo (LexOS Pro
+#      Terminal, et sa tuile dans le dock), et "touch delta" cree /root/delta ;
 #  10. les deux cotes : un xterm nomme "essai.exe" passe pour un programme de Wine ; il
 #      s'ouvre du cote Wine (photo). Ctrl+Alt+L : retour du cote Linux (photo), le clavier
-#      revient au Terminal ("touch retour" cree /retour). Ctrl+Alt+L encore : photo, et
+#      revient au Terminal ("touch retour" cree /root/retour). Ctrl+Alt+L encore : photo, et
 #      "touch encore" cree /tmp/c/encore. Le L du centre : photo (le menu
 #      du cote Wine), la souris sur Fichiers : photo (son icone s'est ouverte), Echap ;
 #      la souris collee au bord droit : 12 photos en 2,4 s (les favoris restent sortis) ;
@@ -106,7 +106,7 @@ souris 980 748; clic; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-horloge.ppm"    
 clic; ajouter "PHOTO=build/x-refermee.ppm"
 clic; ajouter "PAUSE=3"; souris 700 650; ajouter "PAUSE=3"                       # ouverte encore : le changement de cote la ferme
 ajouter "SUITE=sendkey ctrl-alt-w"; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-bouton.ppm"
-ajouter "ls /tmp/c; [ -f /retour ] && echo retour=oui; echo fin des cotes"
+ajouter "ls /tmp/c; [ -f /root/retour ] && echo retour=oui; echo fin des cotes"
 PREMIERES=$ETAPES; ETAPES=""
 souris 907 12;  clic; ajouter "PAUSE=5"                                         # A n'est plus agrandie
 souris 873 107; clic; ajouter "PAUSE=2"                                         # le bouton d'arret, en haut a droite
@@ -115,7 +115,7 @@ ajouter "echo encore=la"; clic; ajouter "PAUSE=25"                              
 IFS='
 '
 # shellcheck disable=SC2086
-set -- $PREMIERES "ls /tmp/a /tmp/b; echo fin de ls" "cat /tmp/bureau.err; echo fin des erreurs" "[ -f /delta ] && echo delta=oui" "date" \
+set -- $PREMIERES "ls /tmp/a /tmp/b; echo fin de ls" "cat /tmp/bureau.err; echo fin des erreurs" "[ -f /root/delta ] && echo delta=oui" "date" \
    "grep -E 'Fatal|\(EE\) .*(fbdev|evdev|FBDEV)' /tmp/xorg.log ; echo fin du journal" PAUSE=3 $ETAPES
 unset IFS
 # Le journal de l'essai d'avant dit deja "LexCore est pret" : clavier-serie.sh taperait trop tot

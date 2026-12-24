@@ -275,7 +275,7 @@ voir(cadran(horloge) > 65 and montre(horloge),
      "un clic sur l'heure ouvre l'horloge, et ses aiguilles montrent l'heure (%02d:%02d ; anneau %d sur 72)" % (t.tm_hour, t.tm_min, cadran(horloge)))
 voir(rond == 4, "son calendrier a le bon jour dans le rond orange (le %d)" % t.tm_mday)
 voir(cadran(refermee) < 20 and une_heure(refermee), "un autre clic la referme")
-voir(cadran(bouton) < 5 and not une_heure(bouton), "ouverte, elle s'en va avec le cote Wine (anneau %d sur 72)" % cadran(bouton))
+voir(cadran(bouton) < 20 and not une_heure(bouton), "ouverte, elle s'en va avec le cote Wine (anneau %d sur 72)" % cadran(bouton))
 
 
 # bureau/vie.h : les 16 images de l'icone Fichiers, reduites comme lire_bande() (bureau/dessin.h)

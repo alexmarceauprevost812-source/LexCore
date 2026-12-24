@@ -23,7 +23,7 @@ static const struct { int cote; const char *nom, *chemin, *argument, *question; 
     { PARTOUT,    "Redémarrer", "/bin/arret", "redemarrer", "Redémarrer ? Reclique" },
     { COTE_LINUX, "Yeux",       "/usr/bin/xeyes", NULL, NULL },
     { COTE_LINUX, "Horloge",    "/usr/bin/xclock", NULL, NULL },
-    { COTE_LINUX, "Terminal",   "/usr/bin/xterm", NULL, NULL },
+    { COTE_LINUX, "Terminal",   "/usr/bin/lexos-pro-terminal", NULL, NULL },
     { COTE_WINE,  "Réglages de Wine", WINE "winecfg.exe", NULL, NULL },
     { COTE_WINE,  "Fichiers",   WINE "winefile.exe", NULL, NULL },
     { COTE_WINE,  "WordPad",    WINE "wordpad.exe", NULL, NULL },
