@@ -59,9 +59,9 @@ un() {   # nom, port du moniteur, options de QEMU
     sha256sum < "$T/$n.img" > "$T/$n.apres"
 }
 EFI="-drive if=pflash,format=raw,readonly=on,file=$OVMF/OVMF_CODE_4M.fd -drive if=pflash,format=raw,file=$T"
-un bios 45531 -serial file:build/test-iso-bios.txt &
-un uefi 45532 $EFI/uefi.vars -serial file:build/test-iso-uefi.txt &
-un nu 45533 -machine q35,i8042=off $EFI/nu.vars -serial none &
+un bios 15531 -serial file:build/test-iso-bios.txt &
+un uefi 15532 $EFI/uefi.vars -serial file:build/test-iso-uefi.txt &
+un nu 15533 -machine q35,i8042=off $EFI/nu.vars -serial none &
 wait
 echecs=0
 dire() { if [ "$1" = 0 ]; then echo "  [ok] $2"; else echo "  [ECHEC] $2"; echecs=$((echecs + 1)); fi; }

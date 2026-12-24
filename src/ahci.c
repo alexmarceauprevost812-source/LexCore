@@ -357,6 +357,17 @@ int ahci_init(void) {
 uint32_t ahci_secteurs(void) { return secteurs; }
 const char *ahci_modele(void) { return modele; }
 
+int ahci_autres(int *cd) {
+    int autres = 0;
+    for (int n = 0; hba && n < 32; n++) {
+        volatile uint8_t *p = hba + 0x100 + n * 0x80;
+        if (!(lire(hba, HBA_PI) & (1u << n)) || p == port || (lire(p, P_SSTS) & 0xF) != 3) continue;
+        if (lire(p, P_SIG) == 0xEB140101u) ++*cd;               /* un lecteur de CD (ATAPI) */
+        else autres++;
+    }
+    return autres;
+}
+
 int ahci_lire(uint32_t lba, uint32_t nombre, void *tampon) {
     if (!present || lba + nombre > secteurs || lba + nombre < lba) return -1;
     uint8_t *p = tampon;

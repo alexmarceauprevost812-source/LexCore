@@ -39,4 +39,5 @@ int      horloge_etalonner(const char *voulu);
 uint64_t horloge_tsc(void);
 
 void clavier_init(void);
+int  clavier_reponse(void);                 /* 0 : pas de controleur PS/2 ; 1 : pas de reponse ; 2 : il repond */
 void ps2_vider(void);                       /* le tampon du controleur PS/2, meme s'il n'y en a pas */

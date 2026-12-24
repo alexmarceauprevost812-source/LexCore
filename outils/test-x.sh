@@ -30,7 +30,7 @@
 # Le disque est en -snapshot : rien n'est ecrit sur le vrai.
 # Usage : outils/test-x.sh <disque> <port du moniteur QEMU>
 DISQUE=$1
-MONITEUR=${2:-45454}
+MONITEUR=${2:-15454}
 DISQUE_AHCI="-drive file=$DISQUE,format=raw,if=none,id=disque,snapshot=on -device ahci,id=ahci -device ide-hd,drive=disque,bus=ahci.0"
 echo "==> Le serveur X : Xorg, le bureau de LexOS, xterm, la souris et le clavier (build/test-x.txt)"
 rm -f build/x-depart.ppm build/x-souris.ppm build/x-deplace.ppm build/x-texte.ppm build/x-ferme.ppm build/x-agrandi.ppm \
@@ -109,6 +109,7 @@ SORTIE=build/test-x.txt MONITEUR=$MONITEUR sh outils/clavier-serie.sh 400 \
    timeout 1200 qemu-system-i386 -m 512 -cdrom build/lexcore.iso -boot d $DISQUE_AHCI -display none -serial stdio \
      -monitor tcp:127.0.0.1:"$MONITEUR",server,nowait > build/test-x.txt 2>&1
 tr -d '\r' < build/test-x.txt > build/test-x-net.txt
+grep -aq "LexCore est pret" build/test-x-net.txt || { echo "  [ECHEC] LexCore n'a pas demarre. La fin de build/test-x.txt :"; tail -n 5 build/test-x-net.txt; echo "ECHEC : le serveur X"; exit 1; }
 echecs=0
 verifier() {   # $1 motif attendu, $2 nom
     if grep -aqE "$1" build/test-x-net.txt; then echo "  [ok] $2"; else echo "  [ECHEC] $2"; echecs=$((echecs + 1)); fi

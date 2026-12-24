@@ -352,7 +352,23 @@ void ps2_vider(void) {
     }
 }
 
+static int reponse;
+int clavier_reponse(void) { return reponse; }
+
+/* "Echo" (EE) : un clavier rend le meme octet. Interruptions coupees, l'attente est bornee. */
+static int clavier_essayer(void) {
+    if (inb(0x64) == 0xFF) return 0;
+    for (int i = 0; i < 100000 && (inb(0x64) & 2); i++) io_attendre();
+    outb(0x60, 0xEE);
+    for (int i = 0; i < 100000; i++) {
+        if ((inb(0x64) & 0x21) == 1) { if (inb(0x60) == 0xEE) return 2; }
+        else io_attendre();
+    }
+    return 1;
+}
+
 void clavier_init(void) {
     ps2_vider();
+    reponse = clavier_essayer();
     irq_installer(1, clavier_touche);
 }

@@ -111,10 +111,7 @@ jobs:
         with:
           name: journaux
           path: |
-            build/test.txt
-            build/test-pio.txt
-            build/test-wine.txt
-            build/test-blocnotes.txt
+            build/*.txt
             build/blocnotes-avant.ppm
             build/blocnotes-apres.ppm
             build-make.txt

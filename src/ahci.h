@@ -11,6 +11,7 @@
 int      ahci_init(void);                  /* 0 si une carte AHCI a un disque SATA pret */
 uint32_t ahci_secteurs(void);
 const char *ahci_modele(void);
+int      ahci_autres(int *cd);              /* les autres disques branches, comptes sans leur parler */
 int      ahci_lire(uint32_t lba, uint32_t nombre, void *tampon);
 int      ahci_ecrire(uint32_t lba, uint32_t nombre, const void *tampon);
 int      ahci_vider(void);                 /* FLUSH CACHE EXT */

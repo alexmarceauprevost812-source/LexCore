@@ -39,7 +39,30 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.53 (l'heure juste, même sous KVM et sur les vieux PC)
+## État actuel : v0.54 (le matériel trouvé, et le guide de la clé USB)
+
+**La clé USB est prête pour un premier essai sur un vieux PC.** Le guide, en mots simples : **[docs/essai-vraie-machine.md](docs/essai-vraie-machine.md)**.
+
+![Le résumé du matériel à la fin du démarrage](docs/essai-materiel.png)
+
+- **Le matériel trouvé** : à la fin du démarrage, un résumé court dit ce que LexCore voit : processeur, mémoire, écran, disques, clavier, souris. Il dit aussi ce qu'il voit **sans savoir s'en servir** : carte graphique, réseau, USB, disque NVMe.
+- Sur la clé, il reste 6 secondes à l'écran avant le bureau, le temps d'une photo. Pour le revoir : `materiel`, dans le Terminal ou la console (`/proc/materiel`). Il part aussi sur le port série.
+- **Le clavier est vraiment essayé** : LexCore lui demande un écho. Avant, il écrivait « Clavier OK » même sur un PC sans clavier.
+- Les disques en plus sont comptés sans leur parler : aucune commande ne part vers eux.
+
+**Essais :** `make test-materiel` (dans `make test`) démarre deux PC : un complet (deux disques SATA, un CD, un NVMe, réseau, USB) et un presque vide (ni disque ni PS/2). Chaque ligne du résumé est vérifiée, et les disques restent identiques (sha256). `make test` tape aussi `materiel`.
+
+**Un essai corrigé :** sur GitHub, l'essai du serveur X de la v0.53 est tombé, parce que sa machine n'avait pas démarré. La cause probable : les ports des essais étaient dans la plage que Linux prête au hasard aux connexions, et QEMU meurt si le sien vient d'être emprunté (reproduit ici). Ils sont maintenant ailleurs. L'essai dit aussi pourquoi la machine n'a pas démarré, et GitHub garde tous les journaux.
+
+**Contre-épreuve :** un clavier annoncé présent sur un PC sans PS/2, et le deuxième disque oublié : les deux tombent.
+
+**Limites honnêtes :**
+- essayé dans QEMU seulement, jamais encore sur un vrai PC ;
+- un clavier USB ne marche que si le BIOS l'émule en PS/2, et certains BIOS ne répondent pas à l'écho : le résumé dit alors « essaie-le quand même » ;
+- un seul disque est lu et nommé ; les autres sont seulement comptés ;
+- LexCore n'utilise pas plus de 768 Mo de mémoire environ, même si le PC en a plus.
+
+## v0.53 (l'heure juste, même sous KVM et sur les vieux PC)
 
 **L'horloge avançait de 20 à 30 % trop vite sous KVM.** Au démarrage, le noyau mesurait la vitesse du processeur en comptant 50 interruptions du minuteur. Mais KVM redonne d'un coup celles qui se sont perdues pendant que le noyau s'installait : les 50 tics passaient trop vite. Le noyau croyait le processeur à environ 1900 MHz, au lieu de 2381.
 

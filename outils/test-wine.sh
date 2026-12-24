@@ -149,7 +149,7 @@ fi
 
 # ---- 3. Le Bloc-notes de Wine sous X ----
 echo "==> Le Bloc-notes de Wine sous X (quelques minutes, photos dans build/)"
-MONITEUR=${MONITEUR_WINE:-45460}
+MONITEUR=${MONITEUR_WINE:-15460}
 DEMARRAGE="-m 512 -cdrom $(dirname "$NOYAU")/lexcore.iso -boot d -monitor tcp:127.0.0.1:$MONITEUR,server,nowait"
 AVANT=$PWD/build/blocnotes-avant.ppm
 APRES=$PWD/build/blocnotes-apres.ppm

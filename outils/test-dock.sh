@@ -13,7 +13,7 @@
 # Le disque est en -snapshot : rien n'est ecrit sur le vrai.
 # Usage : outils/test-dock.sh <disque> <port du moniteur QEMU> [<iso>]
 DISQUE=$1
-MONITEUR=${2:-45456}
+MONITEUR=${2:-15456}
 ISO=${3:-build/lexcore.iso}
 S=${SORTIE_DOCK:-build/dock}            # le debut du nom des photos et du journal
 echo "==> Le dock de LexOS : ses applications, sa place, la roulette ($S.txt, $S-*.ppm)"

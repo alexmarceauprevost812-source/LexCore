@@ -10,6 +10,7 @@
 #include "fichiers.h"
 #include "disque.h"
 #include "memoire.h"
+#include "materiel.h"
 #include "tache.h"
 #include "interruptions.h"
 #include "io.h"
@@ -167,6 +168,7 @@ static void cmd_aide(void) {
           "  cat <fichier>   afficher un fichier\n"
           "  taches          taches en cours\n"
           "  mem             memoire utilisee\n"
+          "  materiel        le materiel trouve au demarrage\n"
           "  disque          informations du disque\n"
           "  pci             les cartes de l'ordinateur (bus PCI)\n"
           "  effacer         effacer l'ecran\n"
@@ -233,6 +235,7 @@ static void executer(char *ligne) {
     else if (egal(ligne, "cat"))        cmd_cat(arg);
     else if (egal(ligne, "taches"))     tache_lister();
     else if (egal(ligne, "mem"))        cmd_mem();
+    else if (egal(ligne, "materiel"))   { uint32_t n; kputs(materiel_texte(&n)); }
     else if (egal(ligne, "disque"))     cmd_disque();
     else if (egal(ligne, "pci"))        pci_lister();
     else if (egal(ligne, "effacer"))    console_effacer();

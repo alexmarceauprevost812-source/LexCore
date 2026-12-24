@@ -23,7 +23,7 @@ PREFIXE=$3
 MINUTES=$4
 JOURNAL=$5
 OUTILS=$(dirname "$0")
-MONITEUR=${MONITEUR_X:-45462}
+MONITEUR=${MONITEUR_X:-15462}
 PHOTOS=$PWD/build/endurance-x
 if [ ! -f "$PREFIXE/.pret-wine" ]; then
     echo "ECHEC : le dossier de Wine n'est pas prepare ($PREFIXE) : make test-wine le prepare"; exit 1

@@ -26,7 +26,9 @@ QEMU_IDE := qemu-system-i386 -m 256 -kernel $(NOYAU) -drive file=$(DISQUE),forma
 # LexCore y reste en mode texte (le repli, essaye par test-texte, test-pio...).
 ISO        := build/lexcore.iso
 QEMU_GRUB  := qemu-system-i386 -m 256 -cdrom $(ISO) -boot d $(DISQUE_AHCI)
-MONITEUR   ?= 45454
+# Les ports des essais (15454...) : hors de la plage que Linux prete au hasard aux connexions
+# (32768 a 60999). Un port emprunte juste avant empeche QEMU de demarrer.
+MONITEUR   ?= 15454
 
 all: $(NOYAU) $(DISQUE) $(ISO)
 
@@ -148,7 +150,7 @@ build/windows/%.exe: windows/%.c $(if $(findstring externe/,$(MINGW_CC)),$(MINGW
 	@mkdir -p build/windows
 	$(MINGW_CC) -O2 -Wall -Wextra -nostdlib -ffreestanding -e _debut -s $< -o $@ -lkernel32
 
-$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) $(XORG_FAIT) $(BUREAU) bureau/lexos-bureau.sh bureau/lexos-demarrer.sh bureau/dock.conf outils/icones.py xorg/XTerm xorg/xorg.conf xorg/twmrc Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
+$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) $(XORG_FAIT) $(BUREAU) bureau/lexos-bureau.sh bureau/lexos-demarrer.sh bureau/materiel.sh bureau/dock.conf outils/icones.py xorg/XTerm xorg/xorg.conf xorg/twmrc Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
 	@mkdir -p build
 	rm -rf $(RACINE) && mkdir -p $(dir $(RACINE)) && cp -r racine $(RACINE)
 	mkdir -p $(RACINE)/bin && cp $(PROGS) $(LINUX) $(RACINE)/bin/
@@ -158,6 +160,7 @@ $(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) 
 	cp $(BUREAU) $(RACINE)/usr/bin/
 	install -m 755 bureau/lexos-bureau.sh $(RACINE)/usr/bin/lexos-bureau
 	install -m 755 bureau/lexos-demarrer.sh $(RACINE)/usr/bin/lexos-demarrer
+	install -m 755 bureau/materiel.sh $(RACINE)/usr/bin/materiel
 	mkdir -p $(RACINE)/etc/lexos && cp bureau/dock.conf $(RACINE)/etc/lexos/
 	python3 outils/icones.py $(RACINE)/usr/share/lexos/icones
 	cp $(WINDOWS) $(RACINE)/bin/
@@ -229,7 +232,7 @@ test: all
 	   "portail natif" "bonjour.exe un \"deux trois\"" \
 	   "clavier" "clavier fr" "clavier ca" \
 	   "trace tout" "args un deux" "trace manques" \
-	   "sh -i" "bonjour.exe lance par BusyBox && echo code=\$$?" "dynamique | tail -1" \
+	   "sh -i" "bonjour.exe lance par BusyBox && echo code=\$$?" "dynamique | tail -1" "/usr/bin/materiel | grep Processeur" \
 	   "export HOME=/tmp WINEPREFIX=/tmp/prefixe" "mkdir -p /tmp/prefixe" PAUSE=1 \
 	   "W=/opt/wine/bin; [ -x \$$W/wine ] && \$$W/wine --version" PAUSE=2 \
 	   "[ -x \$$W/wineserver ] && \$$W/wineserver -p" PAUSE=3 \
@@ -255,6 +258,7 @@ test: all
 	@grep -aq "^le shell est toujours la" build/test-net.txt || { echo "ECHEC : les commandes tapees ne sont pas toutes passees"; exit 1; }
 	@grep -aq "Ecran graphique .* (donne par le chargeur)" build/test-net.txt || { echo "ECHEC : GRUB n'a pas donne d'ecran graphique"; exit 1; }
 	@grep -aq "Souris PS/2 : trouvee, avec roulette" build/test-net.txt || { echo "ECHEC : pas de souris PS/2 avec roulette"; exit 1; }
+	@[ $$(grep -ac "^  Processeur : " build/test-net.txt) = 2 ] || { echo "ECHEC : le materiel (au demarrage, puis par la commande materiel)"; exit 1; }
 	@grep -aq "^souris : tout est juste" build/test-net.txt || { echo "ECHEC : /bin/souris (les mouvements de QEMU)"; exit 1; }
 	@grep -aq "^pty : tout est juste" build/test-net.txt || { echo "ECHEC : /bin/pty (les pseudo-terminaux)"; exit 1; }
 	@echo "==> $$(grep -acF '[ OK ]' build/test-net.txt) essais [ OK ], aucun en echec"
@@ -269,6 +273,7 @@ test: all
 	$(MAKE) --no-print-directory test-lent
 	$(MAKE) --no-print-directory test-verrou
 	$(MAKE) --no-print-directory test-horloge
+	$(MAKE) --no-print-directory test-materiel
 	$(MAKE) --no-print-directory test-iso
 	$(MAKE) --no-print-directory test-x
 
@@ -293,6 +298,10 @@ $(MEMOIRE): $(DISQUE) outils/disque-memoire.sh outils/disque.sh
 test-verrou: all $(MEMOIRE)
 	sh outils/test-verrou.sh $(NOYAU) $(MEMOIRE) $(dir $(RACINE))
 
+# Le resume du materiel, sur un PC complet et sur un PC sans disque ni PS/2
+test-materiel: all $(MEMOIRE)
+	sh outils/test-materiel.sh $(NOYAU) $(MEMOIRE) $(dir $(RACINE))
+
 # Le temps : TSC, HPET ou aucun compteur, en emulation et sous KVM (2 secondes contre l'horloge CMOS)
 test-horloge: all
 	sh outils/test-horloge.sh $(NOYAU)
@@ -311,7 +320,7 @@ voir: all
 
 # Le serveur X (Xorg de Debian) : xterm, la souris, le clavier ; et le dock, dans une autre machine
 test-x: all
-	(sh outils/test-dock.sh $(DISQUE) 45456; echo $$? > build/dock.code) > build/dock-essai.txt 2>&1 & \
+	(sh outils/test-dock.sh $(DISQUE) 15456; echo $$? > build/dock.code) > build/dock-essai.txt 2>&1 & \
 	sh outils/test-x.sh $(DISQUE) $(MONITEUR); x=$$?; wait; cat build/dock-essai.txt; [ $$x = 0 ] && [ "$$(cat build/dock.code)" = 0 ]
 
 # Le disque refuse une ecriture : ext2 doit passer en lecture seule (sur une copie du disque)
@@ -379,4 +388,4 @@ test-wine: all
 clean:
 	rm -rf build
 
-.PHONY: test-horloge voir test-verrou iso-cle test-iso all run test test-pio test-panne test-texte test-arret test-lent test-x test-endurance test-endurance-wine test-endurance-x test-wine clean
+.PHONY: test-materiel test-horloge voir test-verrou iso-cle test-iso all run test test-pio test-panne test-texte test-arret test-lent test-x test-endurance test-endurance-wine test-endurance-x test-wine clean

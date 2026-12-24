@@ -16,6 +16,7 @@
 #include "souris.h"
 #include "entree.h"
 #include "memoire.h"
+#include "materiel.h"
 #include "tache.h"
 #include "processus.h"
 #include "fichiers.h"
@@ -328,6 +329,7 @@ static const struct { const char *chemin; int genre; uint32_t numero; } peripher
     { "/dev/input/event1", PERIPH_TOUCHES, 0x0D41 },   /* le clavier en evdev (touches.c) */
     { "/proc/meminfo", PERIPH_MEMINFO, 0 },     /* fichiers ordinaires de taille 0, comme sous Linux */
     { "/proc/stat",    PERIPH_STAT,    0 },
+    { "/proc/materiel", PERIPH_MATERIEL, 0 },   /* de LexCore : le materiel trouve au demarrage */
     { "/proc/sys/vm/drop_caches", PERIPH_VIDER_CACHE, 0 },   /* echo 3 > ... : vider le cache (root) */
 };
 
@@ -469,8 +471,11 @@ static uint32_t proc_texte(int genre, char *t) {
 
 static int32_t peripherique_lire(struct objet *o, uint32_t tampon, uint32_t taille) {
     if (PERIPH_EST_PROC(o->peripherique)) {
-        char t[512];
-        uint32_t n = proc_texte(o->peripherique, t);
+        char fabrique[512];
+        const char *t = fabrique;
+        uint32_t n;
+        if (o->peripherique == PERIPH_MATERIEL) t = materiel_texte(&n);
+        else n = proc_texte(o->peripherique, fabrique);
         if (o->position >= n) return 0;
         if (taille > n - o->position) taille = n - o->position;
         for (uint32_t k = 0; k < taille; k++) ((char *)tampon)[k] = t[o->position + k];

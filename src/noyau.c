@@ -9,6 +9,7 @@
 #include "souris.h"
 #include "interruptions.h"
 #include "compteur.h"
+#include "materiel.h"
 #include "memoire.h"
 #include "multiboot.h"
 #include "tache.h"
@@ -29,7 +30,7 @@
 #include "io.h"
 
 static size_t tas_net(void);
-#define LEXCORE_VERSION "0.53"
+#define LEXCORE_VERSION "0.54"
 
 /* Effacer tout ce qu'un dossier contient (pas le dossier lui-meme) */
 struct liste_noms { char (*noms)[64]; uint8_t *dossiers; uint32_t n, max; };
@@ -1152,6 +1153,7 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
     idt_init();          ok("IDT (table des interruptions)");
 
     pmm_init(mbi);
+    materiel_memoire(mbi);
     kprintf("[ OK ] Memoire physique : %u Mo utilisables (%u pages libres)\n",
             pmm_pages_totales() / 256, pmm_pages_libres());
     if (option("vraie-machine")) disque_verrouiller_toujours();
@@ -1190,7 +1192,8 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
     temps_init();
     if (option("cmos=local")) temps_cmos_local();
     if (!option("horloge=non")) { heure_barre_maj(); console_barre(1); }
-    clavier_init();      ok("Clavier");
+    clavier_init();
+    kprintf(clavier_reponse() == 2 ? "[ OK ] Clavier\n" : clavier_reponse() ? "       Clavier : pas de reponse\n" : "       Clavier : aucun controleur PS/2\n");
     if (souris_init()) kprintf("[ OK ] Souris PS/2 : trouvee%s, /dev/input/mice et /dev/input/event0\n",
                                souris_roulette() ? ", avec roulette (IntelliMouse)" : "");
     else kprintf("       Souris : aucune souris PS/2\n");
@@ -1258,6 +1261,14 @@ void kmain(uint32_t magie, struct multiboot_info *mbi) {
     if (echecs) {
         console_couleur(ROUGE_CLAIR, NOIR);
         kprintf("\n%d essai(s) en echec.\n", echecs);
+    }
+    uint32_t l;
+    materiel_ecrire(option("micrologiciel=efi") ? "UEFI" : option("micrologiciel=pc") ? "BIOS" : "par le chargeur (BIOS ou UEFI : pas dit)");
+    console_couleur(BLANC, NOIR);
+    kputs("\n"); kputs(materiel_texte(&l));
+    if (vraie_machine() && option("bureau") && console_fb()) {      /* le temps de prendre une photo */
+        kputs("\nLe bureau s'ouvre dans 6 secondes. Pour relire ces lignes : Terminal, puis materiel\n");
+        tache_dormir(6000);
     }
     console_couleur(CYAN_CLAIR, NOIR);
     kputs("\nLexCore est pret. Tape \"aide\" pour voir les commandes.\n\n");

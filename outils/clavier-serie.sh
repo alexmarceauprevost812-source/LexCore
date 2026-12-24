@@ -10,7 +10,7 @@
 #   ^T        : Ctrl+T (LexCore affiche l'etat des taches)
 #   PAUSE=n   : attendre n secondes de plus
 #   PHOTO=f   : photo de l'ecran dans le fichier f (screendump par le moniteur de
-#               QEMU, sur 127.0.0.1:$MONITEUR, 45454 par defaut)
+#               QEMU, sur 127.0.0.1:$MONITEUR, 15454 par defaut)
 #   QEMU=c    : la commande c au moniteur de QEMU (ex. "mouse_move 10 20")
 #   SUITE=a|b : plusieurs commandes au moniteur, par une seule connexion, toutes les 0,2 s
 #   le reste  : la commande puis Entree (\033 = Echap, pour vi)
@@ -31,12 +31,12 @@ for c in "$@"; do
         "^T") printf '\024' ;;
         PAUSE=*) sleep "${c#PAUSE=}"; continue ;;
         PHOTO=*) rm -f "${c#PHOTO=}"
-                 printf 'screendump %s\n' "${c#PHOTO=}" | nc -q 2 127.0.0.1 "${MONITEUR:-45454}" > /dev/null
+                 printf 'screendump %s\n' "${c#PHOTO=}" | nc -q 2 127.0.0.1 "${MONITEUR:-15454}" > /dev/null
                  sleep 1; continue ;;
-        QEMU=*)  printf '%s\n' "${c#QEMU=}" | nc -q 1 127.0.0.1 "${MONITEUR:-45454}" > /dev/null
+        QEMU=*)  printf '%s\n' "${c#QEMU=}" | nc -q 1 127.0.0.1 "${MONITEUR:-15454}" > /dev/null
                  sleep 0.5; continue ;;
         SUITE=*) printf '%s\n' "${c#SUITE=}" | tr '|' '\n' | while IFS= read -r l; do printf '%s\n' "$l"; sleep 0.2; done |
-                     nc -q 1 127.0.0.1 "${MONITEUR:-45454}" > /dev/null
+                     nc -q 1 127.0.0.1 "${MONITEUR:-15454}" > /dev/null
                  continue ;;
         *) printf '%b\r' "$c" ;;
     esac

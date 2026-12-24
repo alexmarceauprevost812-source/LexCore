@@ -10,7 +10,7 @@
 # Usage : outils/test-lent.sh <noyau> <disque> <dossier de travail> <port du moniteur (et le suivant)>
 NOYAU=$1
 DISQUE=$2
-PORT=${4:-45470}
+PORT=${4:-15470}
 echo "==> Un disque qui ne repond pas en 30 s (build/test-lent-*.txt)"
 TRAVAIL=$(mktemp -d -p "$3")
 trap 'kill $(cat "$TRAVAIL"/*.pid 2>/dev/null) 2>/dev/null; rm -rf "$TRAVAIL"' EXIT
