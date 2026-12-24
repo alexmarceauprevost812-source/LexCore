@@ -9,7 +9,7 @@ VIF = (0xff, 0x6a, 0x1a)
 SOMBRE = (0x7a, 0x2a, 0x06)
 TUILE = (0x14, 0x14, 0x14)
 XS, YS = (96, 315, 534, 753), (178, 289)            # le coin de chaque tuile, de 72 points (bureau/ecran.c)
-CHERCHER = 634                                      # le haut de la barre "chercher", de 54 points
+CHERCHER = 674                                      # le haut de la barre "chercher", de 54 points
 
 
 def voir(ok, quoi):
@@ -29,8 +29,8 @@ def lire(nom):
 
 
 try:
-    nu, script, deux, survol, ouvert, cherche, echap, dehors, question, wine, retour = (
-        lire(n) for n in "nu script deux survol ouvert cherche echap dehors question wine retour".split())
+    nu, script, deux, survol, ouvert, cherche, echap, dehors, question, wine, retour, pages, page2, page2b, page1, arret, arret2, vers_wine, vers_linux, fini = (
+        lire(n) for n in "nu script deux survol ouvert cherche echap dehors question wine retour pages page2 page2b page1 arret arret2 passe-wine passe-linux passe-fini".split())
 except (OSError, ValueError, IndexError) as e:
     print("  [ECHEC] les photos du bureau manquent (%s)" % e)
     sys.exit(1)
@@ -70,7 +70,7 @@ bouge = [(x, y) for y in range(100, 630) for x in range(34, 700) if nu(x, y) != 
 voir(len(bouge) > 100 and all(max(script(*q)) < 70 for q in bouge) and tuiles(script) == [4, 4]
      and all(pareil(nu, script, x, y, x + 72, y + 72) for x in XS for y in YS),
      "le script s'ecrit derriere, tres pale, sans toucher aux tuiles (%d points de plus en 10 s)" % len(bouge))
-voir(nu(60, CHERCHER) == (0x26, 0x26, 0x26) and nu(845, CHERCHER + 27) == SOMBRE and compter(nu, 50, 645, 72, 678, vif) > 50,
+voir(nu(60, CHERCHER) == (0x26, 0x26, 0x26) and nu(845, CHERCHER + 27) == SOMBRE and compter(nu, 50, 685, 72, 718, vif) > 50,
      "la barre \"chercher\", son $ orange et son bouton")
 voir(deux(XS[0] + 36, YS[0] + 22) == (0x28, 0xc8, 0x78) and deux(XS[1] + 10, YS[0] + 36) == TUILE
      and compter(deux, XS[1] + 16, YS[0] + 16, XS[1] + 56, YS[0] + 56, vif) < 20 and deux(XS[2] + 10, YS[0] + 36) != TUILE and tuiles(deux) == [0, 0],
@@ -90,12 +90,42 @@ def lignes(p):
 
 
 voir(ouvert(60, CHERCHER) == VIF and lignes(ouvert) == (9, True), "un clic dans la barre : elle s'allume, et 9 applications se montrent %s" % (lignes(ouvert),))
-voir(lignes(cherche) == (1, True) and compter(cherche, 80, 645, 130, 678, blanc) > 60, "\"hor\" est ecrit dans la barre, et il ne reste que l'horloge %s" % (lignes(cherche),))
+voir(lignes(cherche) == (1, True) and compter(cherche, 80, 685, 130, 718, blanc) > 60, "\"hor\" est ecrit dans la barre, et il ne reste que l'horloge %s" % (lignes(cherche),))
 voir(lignes(echap)[0] == 0 and all(pareil(echap, nu, a, CHERCHER, b, CHERCHER + 54) for a, b in ((32, 116), (730, 890)))       # le milieu : l'editeur, la souris
      and pareil(echap, nu, 116, CHERCHER + 12, 294, CHERCHER + 54), "Echap : la barre et la liste se ferment")
 voir(lignes(dehors)[0] == 0 and dehors(60, CHERCHER) != VIF, "un clic a cote aussi")
-voir(lignes(question) == (1, True) and compter(question, 70, 598, 300, 622, lambda c: min(c) > 160) > 200, "Eteindre demande de recliquer")
-voir(compter(wine, 31, 634, 892, 688, lambda c: c == TUILE or c == SOMBRE) < 50 and wine(400, 30) != nu(400, 30) and compter(wine, 0, 450, 944, 700, lambda c: c[0] > 150) > 2000,
+voir(lignes(question) == (1, True) and compter(question, 70, 638, 300, 662, lambda c: min(c) > 160) > 200, "Eteindre demande de recliquer")
+voir(compter(wine, 31, 674, 892, 728, lambda c: c == TUILE or c == SOMBRE) < 50 and wine(400, 30) != nu(400, 30) and compter(wine, 0, 450, 944, 700, lambda c: c[0] > 150) > 2000,
      "Ctrl+Alt+L : rien du bureau Linux du cote Wine")
 voir(retour(60, CHERCHER) == (0x26, 0x26, 0x26) and compter(retour, 740, 50, 893, 78, vif) > 200, "et il revient au retour")
+voir(compter(nu, 855, 89, 892, 126, vif) > 60, "en haut a droite, le bouton d'arret")
+
+
+def pastilles(p):
+    """Les pastilles du bas : (orange, grises), en points."""
+    return tuple(compter(p, 380, 740, 540, 752, f) for f in (lambda c: c == VIF, lambda c: c == (0x3a, 0x3a, 0x3a)))
+
+
+def bas(p):                                 # les tuiles des deux rangees du bas, que les fenetres ne couvrent pas
+    return sum(p(x + 10, y + 36) == TUILE and compter(p, x + 16, y + 16, x + 56, y + 56, vif) > 60 for x in XS[3:] for y in (400, 511))
+
+
+p0, p1, p2, p3 = (pastilles(p) for p in (nu, pages, page2, page1))
+voir(p0[0] > 300 and p0[1] == 0 and p1[0] > 300 and p1[1] > 60 and bas(pages) == 2, "20 tuiles : deux pages, et leurs pastilles %s" % (p1,))
+voir(bas(page2) == 0 and p2[0] > 300 and not pareil(page2, pages, 380, 740, 540, 752) and pareil(page2, page2b, 380, 740, 540, 752) and bas(page2b) == 0, "la roulette montre la 2e page, et s'y arrete")
+voir(bas(page1) == 2 and pareil(page1, pages, 380, 740, 540, 752), "sa pastille ramene la 1re")
+voir([arret(670, y) for y in (141, 173)] == [SOMBRE, TUILE] and arret(873, 88) == VIF and arret2(670, 141) != SOMBRE and arret2(873, 88) == (0x26, 0x26, 0x26),
+     "le bouton d'arret ouvre son menu (Eteindre, Redemarrer) ; Echap le ferme")
+
+
+def passage(p):
+    """La fenetre du passage, 380 x 104 au milieu : son bord orange, et combien sa barre est pleine."""
+    bord = all(p(x, y) == (0xff, 0x6a, 0) for x, y in ((512, 332), (400, 437), (322, 380), (703, 400)))
+    return compter(p, 347, 409, 679, 411, lambda c: c == (0xff, 0x6a, 0)) // 2 if bord else None
+
+
+a, b, c = passage(vers_wine), passage(vers_linux), passage(fini)
+voir(a is not None and 60 < a < 332, "en changeant de monde, une petite fenetre, avec sa barre qui se remplit (%s points sur 332)" % a)
+voir(b is not None and 60 < b < 332 and compter(vers_linux, 31, 22, 392, 96, blanc) > 5000, "elle ne bloque pas : on est deja revenu cote Linux pendant qu'elle se montre")
+voir(c is None and pareil(fini, retour, 740, 170, 940, 560), "puis elle s'en va toute seule")
 sys.exit(1 if echecs else 0)

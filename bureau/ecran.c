@@ -3,7 +3,9 @@
  * bureau d'Alex, licence MIT), redessine ici en C, sans page web ni image de depart :
  *   - la grande horloge et la date ; un bout de script de LexOS s'ecrit derriere, tres pale ;
  *   - une tuile par ligne de /etc/lexos/bureau.conf (nom | icone | commande) : un clic la
- *     lance ; la grille se refait toute seule quand le fichier change ;
+ *     lance ; la grille se refait toute seule quand le fichier change. Quand elles n'entrent
+ *     pas toutes, la roulette ou les pastilles du bas changent de page ;
+ *   - en haut a droite : le bouton d'arret, qui demande de recliquer ;
  *   - la barre "chercher" : un clic, un bout du nom, Entree ; les fleches choisissent.
  * C'est une fenetre sans cadre, tout au fond, sous toutes les autres : elle n'existe que du
  * cote Linux. Cachee par une fenetre agrandie, elle ne dessine plus rien.
@@ -21,6 +23,7 @@
 #include "commun.h"
 #include "dessin.h"
 #include "applis.h"
+#include "taches.h"
 
 #define COLONNES  4
 #define PAS_MS    70        /* une lettre du script */
@@ -76,13 +79,15 @@ static Atom a_cote;
 static const char *fichier = "/etc/lexos/bureau.conf";
 static char *contenu;
 static struct entrees tuiles;
-static struct zone z_horloge, z_date, z_chercher;
+static struct zone z_horloge, z_date, z_chercher, z_arret;
+static int page;
 static int survol = -1;
 static int calme, visible, montre;      /* visible : au moins un bout n'est pas recouvert */
 static int c_ligne, c_octet, c_col, c_repos;        /* ou en est le script */
 static char heure[16], jour[48];
 
-static int actif;                       /* on tape dans la barre "chercher" */
+enum { RIEN, CHERCHER, ARRET };
+static int actif;                       /* on tape dans la barre "chercher", ou le menu d'arret est ouvert */
 static char cherche[48];
 static struct trouve toutes[MAX_TROUVES];
 static int nb_toutes, trouves[MAX_TROUVES], nb_trouves, choisi, a_confirmer = -1;
@@ -98,10 +103,13 @@ static int e(int n) {                   /* une mesure de l'ecran de 1024 x 768, 
 static int gauche(void) { return 31 * largeur / 1024; }
 static int droite(void) { return largeur - e(132); }
 static int cote_tuile(void) { return e(72); }
-static int nb_visibles(void) {
-    int rangs = (z_chercher.y - e(178)) / e(111);
-    return tuiles.nb < rangs * COLONNES ? tuiles.nb : rangs * COLONNES;
+static int par_page(void) { return (z_chercher.y - e(178)) / e(111) * COLONNES; }
+static int nb_pages(void) { return tuiles.nb ? (tuiles.nb - 1) / par_page() + 1 : 1; }
+static int nb_visibles(void) {          /* sur cette page */
+    int reste = tuiles.nb - page * par_page();
+    return reste < par_page() ? reste : par_page();
 }
+static struct entree *entree(int i) { return &tuiles.t[page * par_page() + i]; }
 static struct zone tuile(int i) {
     int pas = (droite() - gauche() + e(16)) / COLONNES, t = cote_tuile();
     return (struct zone){ gauche() + (pas - e(16)) / 2 + i % COLONNES * pas - t / 2, e(178) + i / COLONNES * e(111), t, t };
@@ -125,17 +133,6 @@ static void ecrire(XftDraw *ou, XftFont *f, XftColor *c, int x, int base, const 
     XftDrawStringUtf8(ou, c, f, x, base, (const FcChar8 *)t, (int)strlen(t));
 }
 
-/* Un rectangle aux coins ronds : son contour d'un point, puis l'interieur. */
-static void rect_rond(struct toile *t, struct zone z, int r, unsigned contour, unsigned dedans, int force) {
-    for (int y = 0; y < z.h; y++)
-        for (int x = 0; x < z.l; x++) {
-            unsigned char *p = t->rvb + ((z.y + y) * t->l + z.x + x) * 3;
-            melanger(p, (int)(contour >> 16 & 255), (int)(contour >> 8 & 255), (int)(contour & 255), dans_arrondi(x, y, z.l, z.h, r));
-            melanger(p, (int)(dedans >> 16 & 255), (int)(dedans >> 8 & 255), (int)(dedans & 255),
-                     dans_arrondi(x - 1, y - 1, z.l - 2, z.h - 2, r - 1) * force / 255);
-        }
-}
-
 static struct toile prendre(struct zone z) {        /* le fond, sous z */
     struct toile t = { z.l, z.h, calloc((size_t)z.l * (size_t)z.h, 3) };
     if (!t.rvb) { fprintf(stderr, "lexos-ecran : plus de memoire\n"); exit(1); }
@@ -154,25 +151,25 @@ static void montrer_zone(struct zone z) {
 
 static struct zone zone_nom(int i, char *nom, size_t place) {      /* le nom, en petites lettres, coupe s'il est trop long */
     struct zone t = tuile(i);
-    int pas = (droite() - gauche() + e(16)) / COLONNES, n = (int)strlen(tuiles.t[i].nom);
-    snprintf(nom, place, "%s", tuiles.t[i].nom);
+    int pas = (droite() - gauche() + e(16)) / COLONNES, n = (int)strlen(entree(i)->nom);
+    snprintf(nom, place, "%s", entree(i)->nom);
     while (n > 1 && mesurer(f_nom, nom) > pas - e(12)) {
-        do n--; while (n > 1 && ((unsigned char)tuiles.t[i].nom[n] & 0xC0) == 0x80);
-        snprintf(nom, place, "%.*s…", n, tuiles.t[i].nom);
+        do n--; while (n > 1 && ((unsigned char)entree(i)->nom[n] & 0xC0) == 0x80);
+        snprintf(nom, place, "%.*s…", n, entree(i)->nom);
     }
     int l = mesurer(f_nom, nom);
     return (struct zone){ t.x + t.l / 2 - l / 2, t.y + t.h + e(6), l, e(20) };
 }
 
 static void dessiner_tuile(int i) {
-    struct entree *t = &tuiles.t[i];
-    struct zone z = tuile(i), ici = { 0, 0, z.l, z.h };
+    struct entree *t = entree(i);
+    struct zone z = tuile(i);
     struct toile o = prendre(z);
     int c = t->icone.rvba ? t->icone.c : e(34), x = (z.l - c) / 2;
     char nom[256];
-    rect_rond(&o, ici, z.l * 26 / 100, i == survol ? 0x9a4a1e : 0x262626, 0x141414, 255);
+    rect_rond(&o, 0, 0, z.l, z.h, z.l * 26 / 100, i == survol ? 0x9a4a1e : 0x262626, 0x141414, 255);
     if (!t->icone.rvba)                 /* pas d'image : un carre de couleur et la premiere lettre */
-        rect_rond(&o, (struct zone){ x, x, c, c }, 8, (unsigned)(t->r << 16 | t->v << 8 | t->b), (unsigned)(t->r << 16 | t->v << 8 | t->b), 255);
+        rect_rond(&o, x, x, c, c, 8, (unsigned)(t->r << 16 | t->v << 8 | t->b), (unsigned)(t->r << 16 | t->v << 8 | t->b), 255);
     poser_icone(&o, &t->icone, x, x, 0, z.h, t->absente ? 90 : 255);
     rendre(&o, z);
     struct zone n = zone_nom(i, nom, sizeof nom);
@@ -186,16 +183,42 @@ static void dessiner_tuile(int i) {
     }
 }
 
+static void dessiner_arret(void) {
+    struct toile o = prendre(z_arret);
+    struct icone ic = lire_icone(ICONES "l-arret.pam", e(20));
+    rect_rond(&o, 0, 0, z_arret.l, z_arret.h, e(12), actif == ARRET ? 0xff6a1a : 0x262626, 0x0e0e0e, 255);
+    poser_icone(&o, &ic, (z_arret.l - ic.c) / 2, (z_arret.h - ic.c) / 2, 0, z_arret.h, 255);
+    free(ic.rvba);
+    rendre(&o, z_arret);
+}
+
+/* Une pastille par page, au milieu, en bas ; celle de la page montree est longue et orange. */
+static struct zone pastille(int k) {
+    int l = e(34), c = e(12), pas = c + e(10), total = nb_pages() * pas - e(10) + l - c;
+    int x = z_chercher.x + (z_chercher.l - total) / 2 + k * pas + (k > page ? l - c : 0);
+    return (struct zone){ x, bas - e(28), k == page ? l : c, c };
+}
+
+static void dessiner_pastilles(void) {
+    for (int k = 0; k < nb_pages(); k++) {
+        struct zone z = pastille(k);
+        struct toile o = prendre(z);
+        unsigned c = k == page ? 0xff6a1a : 0x3a3a3a;
+        rect_rond(&o, 0, 0, z.l, z.h, z.h / 2, c, c, 255);
+        rendre(&o, z);
+    }
+}
+
 static struct zone fleche(void) {       /* le bouton rond, au bout de la barre */
     int l = e(48), h = e(44);
     return (struct zone){ z_chercher.x + z_chercher.l - e(8) - l, z_chercher.y + (z_chercher.h - h) / 2, l, h };
 }
 
 static void dessiner_chercher(void) {
-    struct zone z = z_chercher, ici = { 0, 0, z.l, z.h }, b = fleche();
+    struct zone z = z_chercher, b = fleche();
     struct toile o = prendre(z);
-    rect_rond(&o, ici, z.h / 2, actif ? 0xff6a1a : 0x262626, 0x0c0c0c, 255);
-    rect_rond(&o, (struct zone){ b.x - z.x, b.y - z.y, b.l, b.h }, e(16), 0x7a2a06, 0x7a2a06, 255);
+    rect_rond(&o, 0, 0, z.l, z.h, z.h / 2, actif == CHERCHER ? 0xff6a1a : 0x262626, 0x0c0c0c, 255);
+    rect_rond(&o, b.x - z.x, b.y - z.y, b.l, b.h, e(16), 0x7a2a06, 0x7a2a06, 255);
     struct icone ic = lire_icone(ICONES "l-fleche.pam", e(22));
     poser_icone(&o, &ic, b.x - z.x + (b.l - ic.c) / 2, b.y - z.y + (b.h - ic.c) / 2, 0, z.h, 255);
     free(ic.rvba);
@@ -203,7 +226,7 @@ static void dessiner_chercher(void) {
     int x = z.x + e(24), base = z.y + (z.h + f_texte->ascent - f_texte->descent) / 2;
     ecrire(dessin, f_dollar, &orange, x, z.y + (z.h + f_dollar->ascent - f_dollar->descent) / 2, "$");
     x += mesurer(f_dollar, "$") + e(12);
-    if (!actif) { ecrire(dessin, f_texte, &gris, x, base, "chercher une application…"); return; }
+    if (actif != CHERCHER) { ecrire(dessin, f_texte, &gris, x, base, "chercher une application…"); return; }
     ecrire(dessin, f_texte, &blanc, x, base, cherche);
     XSetForeground(d, DefaultGC(d, ecran), orange.pixel);
     XFillRectangle(d, image, DefaultGC(d, ecran), x + mesurer(f_texte, cherche) + 2, base - f_texte->ascent + 2, (unsigned)e(9),
@@ -243,7 +266,7 @@ static void dessiner_heure(void) {
 /* Une case du script est-elle libre (rien de dessine par-dessus) ? */
 static int libre(struct zone c) {
     char nom[256];
-    if (touche_zone(c, z_horloge) || touche_zone(c, z_date) || touche_zone(c, z_chercher)) return 0;
+    if (touche_zone(c, z_horloge) || touche_zone(c, z_date) || touche_zone(c, z_chercher) || touche_zone(c, z_arret)) return 0;
     for (int i = 0; i < nb_visibles(); i++)
         if (touche_zone(c, tuile(i)) || touche_zone(c, zone_nom(i, nom, sizeof nom))) return 0;
     return c.x + c.l < droite();
@@ -289,7 +312,9 @@ static void tout_dessiner(void) {
     if (!calme) curseur(1);
     for (int i = 0; i < nb_visibles(); i++) dessiner_tuile(i);
     dessiner_heure();
+    dessiner_arret();
     dessiner_chercher();
+    dessiner_pastilles();
     montre = etait;
     montrer_zone((struct zone){ 0, 0, largeur, bas });
 }
@@ -320,10 +345,16 @@ static void ajouter_trouve(const char *nom, const char *commande, const char *qu
     t->question = question;
 }
 
+static void ajouter_du_menu(int i) {
+    char commande[256];
+    snprintf(commande, sizeof commande, "%s %s", applis[i].chemin, applis[i].argument ? applis[i].argument : "");
+    ajouter_trouve(applis[i].nom, commande, applis[i].question);
+}
+
 /* Les tuiles, le dock, puis le menu de tout LexOS (les deux cotes) ; Eteindre a la fin. */
 static void tout_lister(void) {
     struct entrees dock = { NULL, 0 };
-    char commande[256], *t = lire_fichier("/etc/lexos/dock.conf");
+    char *t = lire_fichier("/etc/lexos/dock-linux.conf");
     nb_toutes = 0;
     for (int i = 0; i < tuiles.nb; i++) ajouter_trouve(tuiles.t[i].nom, tuiles.t[i].commande, NULL);
     lire_entrees("lexos-ecran", t, &dock, 1);
@@ -331,17 +362,15 @@ static void tout_lister(void) {
     lire_entrees("lexos-ecran", NULL, &dock, 1);
     free(dock.t);
     free(t);
-    for (int i = NB_APPLIS - 1; i >= 0; i--) {
-        snprintf(commande, sizeof commande, "%s %s", applis[i].chemin, applis[i].argument ? applis[i].argument : "");
-        ajouter_trouve(applis[i].nom, commande, applis[i].question);
-    }
+    for (int i = NB_APPLIS - 1; i >= 0; i--) ajouter_du_menu(i);
 }
 
 static int ligne_liste(void) { return e(32); }
+static int largeur_liste(void) { return actif == ARRET ? e(230) : z_chercher.l / 2; }
 
 static void dessiner_liste(void) {
     GC gc = DefaultGC(d, ecran);
-    int h = ligne_liste(), l = z_chercher.l / 2, debut = choisi >= MAX_LIGNES ? choisi - MAX_LIGNES + 1 : 0;
+    int h = ligne_liste(), l = largeur_liste(), debut = choisi >= MAX_LIGNES ? choisi - MAX_LIGNES + 1 : 0;
     for (int i = 0; i < nb_trouves && i < MAX_LIGNES; i++) {
         int k = debut + i, lui = k == choisi;
         XSetForeground(d, gc, couleur(d, lui ? "#7a2a06" : "#141414"));
@@ -350,6 +379,13 @@ static void dessiner_liste(void) {
         ecrire(dessin_liste, f_nom, lui ? &blanc : &clair, e(24), i * h + (h + f_nom->ascent - f_nom->descent) / 2,
                k == a_confirmer ? t->question : t->nom);
     }
+}
+
+static void montrer_actif(void) {
+    dessiner_chercher();
+    dessiner_arret();
+    montrer_zone(z_chercher);
+    montrer_zone(z_arret);
 }
 
 static void chercher(void) {
@@ -363,33 +399,36 @@ static void chercher(void) {
             char *ou = strstr(nom, bout);
             if (ou && (ou == nom) == debut) trouves[nb_trouves++] = i;
         }
-    int n = nb_trouves < MAX_LIGNES ? nb_trouves : MAX_LIGNES, h = n * ligne_liste();
+    int n = nb_trouves < MAX_LIGNES ? nb_trouves : MAX_LIGNES, h = n * ligne_liste(), l = largeur_liste();
     if (n) {
-        XMoveResizeWindow(d, liste, z_chercher.x + e(20), z_chercher.y - h - e(8), (unsigned)(z_chercher.l / 2), (unsigned)h);
+        if (actif == ARRET) XMoveResizeWindow(d, liste, z_arret.x + z_arret.l - l - 2, z_arret.y + z_arret.h + e(8), (unsigned)l, (unsigned)h);
+        else XMoveResizeWindow(d, liste, z_chercher.x + e(20), z_chercher.y - h - e(8), (unsigned)l, (unsigned)h);
         XMapRaised(d, liste);
         dessiner_liste();
     } else XUnmapWindow(d, liste);
-    dessiner_chercher();
-    montrer_zone(z_chercher);
+    montrer_actif();
 }
 
 static void fermer(void) {
     if (!actif) return;
-    actif = 0;
+    actif = RIEN;
     XUngrabPointer(d, CurrentTime);
     XUngrabKeyboard(d, CurrentTime);
     XUnmapWindow(d, liste);
-    dessiner_chercher();
-    montrer_zone(z_chercher);
+    montrer_actif();
 }
 
-static void ouvrir(Time quand) {
+static void ouvrir(int quoi, Time quand) {
     /* tout vient ici : un clic a cote ferme, et le clavier ecrit dans la barre */
     if (XGrabPointer(d, bureau, True, ButtonPressMask | PointerMotionMask, GrabModeAsync, GrabModeAsync, None, None, quand) != GrabSuccess) return;
     if (XGrabKeyboard(d, bureau, False, GrabModeAsync, GrabModeAsync, quand) != GrabSuccess) { XUngrabPointer(d, CurrentTime); return; }
-    actif = 1;
+    actif = quoi;
     cherche[0] = 0;
-    tout_lister();
+    if (quoi == CHERCHER) tout_lister();
+    else {
+        nb_toutes = 0;                  /* seulement ce qui ferme tout */
+        for (int i = 0; i < NB_APPLIS; i++) if (applis[i].question) ajouter_du_menu(i);
+    }
     chercher();
 }
 
@@ -412,23 +451,33 @@ static void touche(XKeyEvent *ev) {
     else if (k == XK_Down || k == XK_Up) {
         int c = choisi + (k == XK_Down ? 1 : -1);
         if (c >= 0 && c < nb_trouves) { choisi = c; a_confirmer = -1; dessiner_liste(); }
-    } else if (taper(cherche, sizeof cherche, k, lettres, n, ev->state)) chercher();
+    } else if (actif == CHERCHER && taper(cherche, sizeof cherche, k, lettres, n, ev->state)) chercher();
+}
+
+static void changer_page(int p) {
+    if (p < 0 || p >= nb_pages() || p == page) return;
+    page = p;
+    survol = -1;
+    tout_dessiner();
 }
 
 static void clic(XButtonEvent *ev) {
+    if (!actif && ev->window == bureau && (ev->button == Button4 || ev->button == Button5)) changer_page(page + (ev->button == Button5 ? 1 : -1));
     if (ev->button != Button1) return;
     if (ev->window == liste) {
         choisir((choisi >= MAX_LIGNES ? choisi - MAX_LIGNES + 1 : 0) + ev->y / ligne_liste());
         return;
     }
     if (actif) {
-        if (dans(fleche(), ev->x, ev->y)) choisir(choisi);
-        else if (!dans(z_chercher, ev->x, ev->y)) fermer();
+        if (actif == CHERCHER && dans(fleche(), ev->x, ev->y)) choisir(choisi);
+        else if (actif == ARRET || !dans(z_chercher, ev->x, ev->y)) fermer();
         return;
     }
     int i = tuile_sous(ev->x, ev->y);
-    if (i >= 0) lancer(tuiles.t[i].commande);
-    else if (dans(z_chercher, ev->x, ev->y)) ouvrir(ev->time);
+    if (i >= 0) lancer(entree(i)->commande);
+    else if (dans(z_chercher, ev->x, ev->y)) ouvrir(CHERCHER, ev->time);
+    else if (dans(z_arret, ev->x, ev->y)) ouvrir(ARRET, ev->time);
+    else for (int k = 0; k < nb_pages(); k++) if (dans(pastille(k), ev->x, ev->y)) { changer_page(k); break; }
 }
 
 static void survoler(int i) {
@@ -446,6 +495,7 @@ static int relire(void) {               /* vrai si bureau.conf a change */
     contenu = t;
     lire_entrees("lexos-ecran", contenu, &tuiles, e(34));
     survol = -1;
+    if (page >= nb_pages()) page = nb_pages() - 1;
     return 1;
 }
 
@@ -474,7 +524,7 @@ int main(int argc, char **argv) {
     racine = RootWindow(d, ecran);
     largeur = DisplayWidth(d, ecran);
     hauteur = DisplayHeight(d, ecran);
-    bas = hauteur - H_BARRE;
+    bas = hauteur;                      /* pas de barre de ce cote */
     a_cote = XInternAtom(d, "_NET_CURRENT_DESKTOP", False);
     f_horloge = police("Audiowide", 1, 92);
     f_date = police("JetBrains Mono", 0, 18.5);
@@ -491,6 +541,7 @@ int main(int argc, char **argv) {
     XftColorAllocName(d, visuel, cmap, "#29282a", &pale);       /* #b8b8bc a 16 %, sur le fond */
 
     z_chercher = (struct zone){ gauche(), bas - e(94), droite() - gauche(), e(54) };
+    z_arret = (struct zone){ droite() - e(38), e(88), e(38), e(38) };
     z_horloge = (struct zone){ gauche(), e(20), 5 * e(2) + mesurer(f_horloge, "00:00") + e(12), e(80) };
     z_date = (struct zone){ droite() - e(190), e(22), e(190), e(58) };
 

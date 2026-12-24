@@ -2,7 +2,10 @@
 /* LexOS - le fond d'ecran (lexos-fond), un par cote, calcule ici a la taille de l'ecran :
  *   - cote Linux, le look Professionnel de lexOS-2.0 : presque noir, une lueur chaude au
  *     centre, une ligne orange sous l'horloge (l'horloge et le reste : lexos-ecran) ;
- *   - cote Wine : du metal noir brosse, une courbe de lumiere rose, et le logo LexOS.
+ *   - cote Wine : l'image officielle « LexOS Pro » (IMAGE_WINE, faite par
+ *     outils/fond-image.py), en entier, a la largeur de l'ecran, posee sur la barre, avec un
+ *     fondu vers le noir au-dessus. Sans elle : du metal noir brosse, une courbe de lumiere
+ *     rose, et le logo LexOS.
  * L'image devient le fond de la fenetre racine, puis le programme s'arrete : X garde
  * l'image (RetainPermanent), et les programmes qui veulent la connaitre la trouvent dans
  * _XROOTPMAP_ID ; celle de Wine est rangee dans _LEXOS_FOND_WINE, et lexos-fenetres change
@@ -18,6 +21,8 @@
 #include "commun.h"
 #include "dessin.h"
 
+#define IMAGE_WINE "/usr/share/lexos/fonds/wine.ppm"
+#define FONDU 76        /* le haut de l'image sort du noir sur tant de lignes */
 #define LUEUR 160       /* jusqu'a combien de points de la courbe on voit sa lumiere */
 
 /* la lumiere de la courbe, son coeur, et la teinte du metal */
@@ -69,6 +74,35 @@ static int peindre_metal(struct toile *t) {
     return 1;
 }
 
+/* Une image PPM (P6) dans la toile ; 0 si elle manque ou ne se lit pas. */
+static int peindre_image(struct toile *t, const char *chemin) {
+    int l = 0, h = 0, max = 0;
+    FILE *f = fopen(chemin, "rb");
+    if (!f) return 0;
+    if (fscanf(f, "P6 %d %d %d", &l, &h, &max) != 3 || max != 255 || l < 2 || h < 2 || l > 4096 || h > 4096 || fgetc(f) == EOF) { fclose(f); return 0; }
+    size_t n = (size_t)l * (size_t)h * 3;
+    unsigned char *im = malloc(n);
+    if (!im || fread(im, 1, n, f) != n) { free(im); fclose(f); return 0; }
+    fclose(f);
+    int haut_im = (int)((long long)t->l * h / l), utile = t->h - H_BARRE;
+    int y0 = haut_im <= utile ? utile - haut_im : t->h - haut_im;       /* posee sur la barre ; plus haute : elle passe dessous */
+    memset(t->rvb, 0, (size_t)t->l * (size_t)t->h * 3);
+    for (int y = y0 < 0 ? 0 : y0; y < t->h && y < y0 + haut_im; y++) {
+        int force = y0 > 0 && y - y0 < FONDU ? (y - y0) * 256 / FONDU : 256;
+        int sy = (int)((long long)(y - y0) * (h - 1) * 256 / haut_im), ya = sy >> 8, fy = sy & 255;
+        for (int x = 0; x < t->l; x++) {
+            int sx = (int)((long long)x * (l - 1) * 256 / t->l), xa = sx >> 8, fx = sx & 255;
+            const unsigned char *p = im + ((size_t)ya * (size_t)l + (size_t)xa) * 3, *q = p + l * 3;
+            for (int i = 0; i < 3; i++) {
+                int a = p[i] * (256 - fx) + p[i + 3] * fx, b = q[i] * (256 - fx) + q[i + 3] * fx;
+                t->rvb[(y * t->l + x) * 3 + i] = (unsigned char)((((a >> 8) * (256 - fy) + (b >> 8) * fy) >> 8) * force >> 8);
+            }
+        }
+    }
+    free(im);
+    return 1;
+}
+
 /* Une ellipse de lumiere, centree a 50 % et 38 %, qui finit aux coins ; `hachis` casse les
  * marches entre deux couleurs voisines. Puis la ligne orange, qui s'efface aux deux bouts. */
 static void peindre_pro(struct toile *t) {
@@ -102,9 +136,10 @@ static Pixmap peindre(Display *d, int cote) {
     int ecran = DefaultScreen(d), largeur = DisplayWidth(d, ecran), hauteur = DisplayHeight(d, ecran);
     Pixmap image = XCreatePixmap(d, RootWindow(d, ecran), (unsigned)largeur, (unsigned)hauteur, (unsigned)DefaultDepth(d, ecran));
     struct toile t = { largeur, hauteur, malloc((size_t)largeur * (size_t)hauteur * 3) };
-    if (!t.rvb || (cote == COTE_WINE && !peindre_metal(&t))) { fprintf(stderr, "lexos-fond : plus de memoire\n"); exit(1); }
-    if (cote == COTE_LINUX) {
-        peindre_pro(&t);
+    int image_la = t.rvb && cote == COTE_WINE && peindre_image(&t, IMAGE_WINE);        /* le nom y est deja */
+    if (!t.rvb || (cote == COTE_WINE && !image_la && !peindre_metal(&t))) { fprintf(stderr, "lexos-fond : plus de memoire\n"); exit(1); }
+    if (cote == COTE_LINUX || image_la) {
+        if (!image_la) peindre_pro(&t);
         envoyer_toile(d, &t, image, DefaultGC(d, ecran));
         free(t.rvb);
         return image;

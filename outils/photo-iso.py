@@ -4,7 +4,7 @@
 # Usage : outils/photo-iso.py console|accueil|bureau <photo>
 #   console : du texte sur fond noir ;
 #   accueil : le logo LexOS en neon, au centre d'un ecran noir ; ecrit sa luminosite ;
-#   bureau  : la grande horloge et les tuiles de lexos-ecran, la barre des taches et le dock.
+#   bureau  : la grande horloge, les tuiles et le bouton d'arret de lexos-ecran, et le dock.
 # Le code de sortie dit si c'est bien ca (test-iso attend le bureau en reessayant) ;
 # 2 : la console est la, mais abimee (test-iso n'essaie plus : c'est un echec).
 import sys
@@ -52,8 +52,7 @@ if quoi == "accueil":
 
 horloge = sum(min(rvb(x, y)) > 200 for y in range(22, 96) for x in range(31, 392))
 tuiles = sum(orange(rvb(x, y)) for y in range(190, 350, 2) for x in range(96, 830, 2))
-barre = sum(rvb(x, h - 40) == (0xff, 0x6a, 0) for x in range(l))
-heure = sum(min(rvb(x, y)) > 180 for y in range(h - 32, h - 6) for x in range(l - 58, l - 2))
-dock = sum(min(rvb(x, y)) > 100 for y in range(260, 276) for x in range(l - 70, l - 2))
-if not (horloge > 5000 and tuiles > 300 and barre == l and heure > 40 and dock > 20):
-    sys.exit("pas le bureau : horloge %d, tuiles %d, barre %d, heure %d, dock %d" % (horloge, tuiles, barre, heure, dock))
+dock = sum(orange(rvb(x, y)) for y in range(280, 490) for x in range(966, 1004))
+arret = sum(orange(rvb(x, y)) for y in range(89, 126) for x in range(855, 892))
+if not (horloge > 5000 and tuiles > 300 and dock > 200 and arret > 60):
+    sys.exit("pas le bureau : horloge %d, tuiles %d, dock %d, arret %d" % (horloge, tuiles, dock, arret))

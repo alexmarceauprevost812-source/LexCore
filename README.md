@@ -39,7 +39,44 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.57 (le bureau Linux au look de lexOS-2.0)
+## État actuel : v0.58 (deux mondes, chacun le sien)
+
+**Un seul noyau, deux mondes qui ne se ressemblent pas.** Le côté Linux suit lexOS-2.0. Le côté Wine a son propre look, dessiné par Alex dans un studio, morceau par morceau. Chaque côté a un seul dock, une seule horloge et une seule recherche.
+
+![Le côté Linux : la grande horloge, les tuiles, et le dock avec ses fenêtres](docs/v0.58-linux.png)
+
+![Le côté Wine : le fond LexOS Pro, le menu au centre, les favoris en ronds](docs/v0.58-wine.png)
+
+![Le terminal de LexOS, du côté Wine](docs/v0.58-terminal.png)
+
+**Pour changer de monde : Ctrl+Alt+L, ou Ctrl+Alt+W** (si Windows garde le premier pour lui, dans `make voir`). Une petite fenêtre avec une barre qui se remplit dit où on va, puis s'en va (`lexos-passage`, moins d'une seconde). Elle ne fait que montrer : le monde a déjà changé quand elle arrive, et on peut revenir tout de suite.
+
+**Le côté Linux :**
+- **plus de barre en bas** : une fenêtre agrandie va jusqu'au bas de l'écran ;
+- **un nouveau dock** (`lexos-dock-linux`, réglé par `/etc/lexos/dock-linux.conf`) : une colonne aux bouts ronds. Sous un trait orange, **une tuile par fenêtre ouverte** : contour orange pour celle qui a le clavier, pâle si elle est réduite. Le nom s'écrit à côté de la tuile sous la souris ;
+- **le bouton d'arrêt, en haut à droite** : Éteindre et Redémarrer, toujours en deux clics ;
+- **des pages** quand les tuiles du bureau n'entrent pas toutes : la roulette, ou les pastilles du bas.
+
+**Le côté Wine :**
+- **le bouton Démarrer au centre** : le L orange. Son menu (`lexos-menu`) a une recherche, les applications épinglées, « Toutes les applis », des raccourcis et le bouton d'arrêt. Un clic droit sur le L ouvre les outils. Tout vient de `/etc/lexos/menu.conf` ;
+- **les favoris** (`lexos-favoris`), comme dans OnionNav : des ronds à moitié cachés au bord droit, qui sortent quand la souris approche. Un point vert : le programme est ouvert. « + » en ajoute un, un clic droit l'enlève (`/etc/lexos/dock-wine.conf`) ;
+- **la date et l'heure**, avec un calendrier. Le Wi-Fi, le Bluetooth et le son sont pâles : LexCore n'a pas encore ces pilotes, et le panneau le dit ;
+- **le fond LexOS Pro**, l'image officielle d'Alex (`bureau/fonds/lexos-pro.png`), changée en PPM à la construction. Sans elle, une courbe de lumière la remplace ;
+- **le terminal** (`lexos-terminal`, puis `lexterm`) : une pluie à 45° écrit LEXCORE, l'invite est `nom-@-lexcore->`, et la ligne se colore pendant qu'on tape. Les couleurs sont dans `/etc/lexos/couleurs.conf`, que la commande `couleurs` montre et change.
+
+**Essais :** `test-x`, `test-dock` et `test-ecran` suivent les deux mondes (les tuiles des fenêtres, l'arrêt, les pages, l'image du fond, le menu du centre, les favoris, la petite fenêtre du passage, Ctrl+Alt+W). `make test-wine` ouvre ses programmes par le menu et les favoris.
+
+**Contre-épreuves :** neuf copies cassées exprès : le L qui n'ouvre plus le menu, les favoris qui ne sortent plus, l'image du fond enlevée, Ctrl+Alt+W débranché, les tuiles des fenêtres oubliées, le nom qui ne suit pas la roulette, les pages bloquées sur la première, la fenêtre du passage qui reste, puis qui garde le clavier. Les neuf font tomber l'essai, au bon endroit. La dernière a d'abord montré un trou dans l'essai (la fenêtre était déjà partie au retour) : il va et revient maintenant en une seconde. Sans KVM, le bureau met maintenant près de 30 secondes à se dessiner sur la machine d'essai (trois programmes de plus à lancer) : les essais attendent donc de le voir (`outils/bureau-pret.sh`) au lieu de compter 15 secondes.
+
+**Limites honnêtes :**
+- les fenêtres sans icône connue ont seulement leur première lettre, dans le dock Linux ;
+- pas encore de gestionnaire de fichiers ni de réglages du côté Linux ;
+- un programme Linux s'ouvre toujours du côté Linux, et un `.exe` du côté Wine ;
+- `lexterm` n'a pas de Ctrl+Z ni de tâches en arrière-plan à reprendre ; un `export` dans une ligne composée (`export A=1; ls`) est oublié après la ligne ;
+- seul le 1024 x 768 est essayé ;
+- l'invite de commandes et les programmes de Wine sont en anglais ; le gestionnaire des tâches laisse une petite fenêtre vide en haut à gauche.
+
+## v0.57 (le bureau Linux au look de lexOS-2.0)
 
 **Le côté Linux prend le look « Professionnel » de [lexOS-2.0](https://github.com/alexmarceauprevost812-source/lexOS-2.0)**, le bureau d'Alex : fond presque noir, grande horloge blanche, tuiles orange. Là-bas, c'est une page web. Ici, il est **redessiné en C**, léger, pour marcher sur la clé USB et sur un vieux PC.
 
@@ -135,7 +172,7 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 
 ## v0.52 (le bureau noir et orange, le dock, le logo animé)
 
-**Le bureau de LexOS prend le look de lexos-gamer** : métal noir brossé, courbe de lumière orange, barre des tâches aux coins en biais et dock à droite. Tout reste en C, léger, et sans aucune image de départ.
+**Le bureau de LexOS prend le look de lexos-gamer** : métal noir brossé, courbe de lumière orange, barre des tâches aux coins en biais et dock à droite. Tout reste en C, léger, et sans aucune image de départ (l'image LexOS Pro est arrivée à la v0.58, du côté Wine).
 
 ![Le bureau de LexOS : le fond noir et orange, le logo, la barre et le dock](docs/v0.52-bureau.png)
 

@@ -7,7 +7,10 @@
 #   3. la souris sur Calculatrice : la tuile s'eclaire ; un clic : lexos-titres lit le titre ;
 #   4. chercher : "hor" et Entree ; "te", la fleche du bas et Entree (l'editeur) ; Echap et un
 #      clic a cote ferment sans rien lancer ; "eteindre" pose d'abord la question ;
-#   5. Ctrl+Alt+L : le bureau n'est pas du cote Wine, et il revient ; l'horloge a avance.
+#   5. Ctrl+Alt+L : le bureau n'est pas du cote Wine, et il revient ; l'horloge a avance ;
+#   6. bureau.conf passe a 20 tuiles : la 2e page, a la roulette, puis la 1re, par sa pastille ;
+#   7. la fenetre du passage : elle est la, un 2e Ctrl+Alt+L ne l'attend pas, puis elle s'en va ;
+#   8. le bouton d'arret : son menu, puis Echap.
 # Le disque est en -snapshot : rien n'est ecrit sur le vrai.
 # Usage : outils/test-ecran.sh <disque> <port du moniteur QEMU> [<iso>]
 DISQUE=$1
@@ -42,14 +45,23 @@ ajouter "PAUSE=8"; photo deux
 ajouter "cp /tmp/bureau.avant /etc/lexos/bureau.conf"; ajouter "PAUSE=8"
 souris 570 214; ajouter "PAUSE=3"; photo survol
 clic; ajouter "PAUSE=20"; titres calcul
-souris 300 660; clic; ajouter "PAUSE=3"; photo ouvert
+souris 300 700; clic; ajouter "PAUSE=3"; photo ouvert
 touches h o r; photo cherche; touches ret; ajouter "PAUSE=15"; titres horloge
 clic; ajouter "PAUSE=2"; touches t e down ret; ajouter "PAUSE=20"; titres editeur
 clic; ajouter "PAUSE=2"; touches y e u esc; touches ret; photo echap
 clic; ajouter "PAUSE=2"; souris 800 480; clic; ajouter "PAUSE=3"; photo dehors; titres rien
-souris 300 660; clic; ajouter "PAUSE=2"; touches e t e i n d r e; touches ret; photo question; touches esc
-ajouter "SUITE=sendkey ctrl-alt-l"; ajouter "PAUSE=5"; photo wine
-ajouter "SUITE=sendkey ctrl-alt-l"; ajouter "PAUSE=5"; photo retour
+souris 300 700; clic; ajouter "PAUSE=2"; touches e t e i n d r e; touches ret; photo question; touches esc
+ajouter "SUITE=sendkey ctrl-alt-l"; ajouter "PAUSE=8"; photo wine
+ajouter "SUITE=sendkey ctrl-alt-l"; ajouter "PAUSE=8"; photo retour
+ajouter "SUITE=sendkey ctrl-alt-l"; ajouter "PAUSE=2"; photo passe-wine
+ajouter "SUITE=sendkey ctrl-alt-l"; ajouter "PAUSE=8"
+# aller et revenir en une seconde : la fenetre (6 s ici) est encore la au 2e Ctrl+Alt+L
+ajouter "SUITE=sendkey ctrl-alt-l"; ajouter "PAUSE=1"; ajouter "SUITE=sendkey ctrl-alt-l"; ajouter "PAUSE=2"; photo passe-linux; ajouter "PAUSE=8"; photo passe-fini
+ajouter "i=1; while [ \$i -le 20 ]; do echo \"t\$i | l-info | /usr/bin/xclock\"; i=\$((i+1)); done > /etc/lexos/bureau.conf"; ajouter "PAUSE=8"; photo pages
+souris 735 620; ajouter "SUITE=mouse_move 0 0 -1"; ajouter "PAUSE=4"; photo page2
+ajouter "SUITE=mouse_move 0 0 -1"; ajouter "PAUSE=3"; photo page2b
+souris 440 746; clic; souris 735 620; ajouter "PAUSE=4"; photo page1
+souris 873 107; clic; ajouter "PAUSE=3"; photo arret; touches esc; photo arret2
 ajouter "cat /tmp/bureau.err; echo fin des erreurs"
 IFS='
 '
@@ -59,7 +71,7 @@ unset IFS
 SORTIE=$S.txt MONITEUR=$MONITEUR sh outils/clavier-serie.sh 400 \
    "sh -i" "export PATH=/bin:/usr/bin" \
    "/usr/lib/xorg/Xorg :0 -retro -logfile /tmp/xorg.log > /tmp/xorg.err 2>&1 &" PAUSE=${ATTENTE_X:-60} \
-   "export DISPLAY=:0" "lexos-bureau > /tmp/bureau.err 2>&1 &" PAUSE=20 "$@" QEMU=quit | \
+   "export DISPLAY=:0 LEXOS_PASSAGE=6000" "lexos-bureau > /tmp/bureau.err 2>&1 &" BUREAU "$@" QEMU=quit | \
    timeout 1200 qemu-system-i386 -m 512 -cdrom "$ISO" -boot d \
      -drive file="$DISQUE",format=raw,if=none,id=disque,snapshot=on -device ahci,id=ahci -device ide-hd,drive=disque,bus=ahci.0 \
      -display none -serial stdio -monitor tcp:127.0.0.1:"$MONITEUR",server,nowait > "$S.txt" 2>&1

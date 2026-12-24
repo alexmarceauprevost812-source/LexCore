@@ -13,6 +13,7 @@
 #               QEMU, sur 127.0.0.1:$MONITEUR, 15454 par defaut)
 #   QEMU=c    : la commande c au moniteur de QEMU (ex. "mouse_move 10 20")
 #   SUITE=a|b : plusieurs commandes au moniteur, par une seule connexion, toutes les 0,2 s
+#   BUREAU    : attendre que le bureau de LexOS soit dessine (outils/bureau-pret.sh)
 #   le reste  : la commande puis Entree (\033 = Echap, pour vi)
 if [ -n "${SORTIE:-}" ]; then
     t=0
@@ -30,6 +31,7 @@ for c in "$@"; do
         "^D") printf '\004' ;;
         "^T") printf '\024' ;;
         PAUSE=*) sleep "${c#PAUSE=}"; continue ;;
+        BUREAU) sh "$(dirname "$0")/bureau-pret.sh" "${MONITEUR:-15454}"; continue ;;
         PHOTO=*) rm -f "${c#PHOTO=}"
                  printf 'screendump %s\n' "${c#PHOTO=}" | nc -q 2 127.0.0.1 "${MONITEUR:-15454}" > /dev/null
                  sleep 1; continue ;;

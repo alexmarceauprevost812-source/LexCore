@@ -160,7 +160,9 @@ REVENU=$PWD/build/blocnotes-revenu.ppm
 TIRE=$PWD/build/blocnotes-tire.ppm
 COTE_LINUX=$PWD/build/blocnotes-cote-linux.ppm
 COTE_WINE=$PWD/build/blocnotes-cote-wine.ppm
-PROGRAMMES="winemine:683 wordpad:653 winefile:623 winecfg:593"   # leur ligne dans le menu du cote Wine
+# Le menu du cote Wine (lexos-menu) : le L, qui recule a gauche a chaque fenetre de plus, puis la
+# place de l'application dans le menu (bureau/menu.conf, 5 par ligne)
+PROGRAMMES="winemine:399:712:425 wordpad:324:612:425 winefile:161:412:425 winecfg:63:512:517"
 X=512; Y=384                                # Xorg met le pointeur au centre
 souris() {                                  # aller en ($1, $2), par pas de 100 au plus
     while [ $X -ne "$1" ] || [ $Y -ne "$2" ]; do
@@ -179,8 +181,10 @@ if attendre 'LexCore est pret' 300; then
     sleep 60
     taper "export DISPLAY=:0 WINEDEBUG=-all"
     taper "lexos-bureau > /tmp/bureau.err 2>&1 &"
-    sleep 15
-    souris 988 330; clic                    # Bloc-notes, dans le dock : le .exe part par le Portail
+    sh "$(dirname "$0")/bureau-pret.sh" "$MONITEUR" || echecs=$((echecs + 1))
+    moniteur "sendkey ctrl-alt-l"; sleep 5      # du cote Wine : les favoris sortent quand la souris approche
+    souris 1016 364; sleep 2; souris 981 364; sleep 2; clic      # Bloc-notes, le 3e : le .exe part par le Portail
+    souris 700 650
     t=0                                     # la fenetre vient apres le demarrage de Wine sous TCG
     until photo "$AVANT"; python3 "$(dirname "$0")/photo-blocnotes.py" fenetre "$AVANT"; do
         sleep 15; t=$((t + 15)); [ $t -ge 1200 ] && break
@@ -208,9 +212,12 @@ if attendre 'LexCore est pret' 300; then
     # Les autres programmes de Wine, un par un, par le menu : une photo de chacun
     PRECEDENTE=$PWD/build/wine-0.ppm; photo "$PRECEDENTE"
     for p in $PROGRAMMES; do
-        souris 40 752; clic; sleep 3; souris 80 "${p#*:}"; clic
-        F=$PWD/build/wine-${p%:*}.ppm; t=0
-        until sleep 10; photo "$F"; python3 "$(dirname "$0")/photo-blocnotes.py" programme "${p%:*}" "$PRECEDENTE" "$F" > /dev/null; do
+        IFS=: read -r _ l x y <<FIN
+$p
+FIN
+        souris "$l" 748; clic; sleep 3; souris "$x" "$y"; clic
+        F=$PWD/build/wine-${p%%:*}.ppm; t=0
+        until sleep 10; photo "$F"; python3 "$(dirname "$0")/photo-blocnotes.py" programme "${p%%:*}" "$PRECEDENTE" "$F" > /dev/null; do
             t=$((t + 12)); [ $t -ge 240 ] && break
         done
         PRECEDENTE=$F
@@ -224,8 +231,8 @@ python3 "$(dirname "$0")/photo-blocnotes.py" fenetres "$APRES" "$REDUIT" "$REVEN
 python3 "$(dirname "$0")/photo-blocnotes.py" cotes "$TIRE" "$COTE_LINUX" "$COTE_WINE" || echecs=$((echecs + 1))
 PRECEDENTE=$PWD/build/wine-0.ppm
 for p in $PROGRAMMES; do
-    F=$PWD/build/wine-${p%:*}.ppm
-    python3 "$(dirname "$0")/photo-blocnotes.py" programme "${p%:*}" "$PRECEDENTE" "$F" || echecs=$((echecs + 1))
+    F=$PWD/build/wine-${p%%:*}.ppm
+    python3 "$(dirname "$0")/photo-blocnotes.py" programme "${p%%:*}" "$PRECEDENTE" "$F" || echecs=$((echecs + 1))
     PRECEDENTE=$F
 done
 if tr -d '\r' < "$TRAVAIL/x.txt" | sed -n '/sh -i/,$p' | grep -aqE 'Programme arrete|PANIQUE'; then

@@ -69,7 +69,7 @@ taper "/usr/lib/xorg/Xorg :0 -retro -logfile /tmp/xorg.log > /tmp/xorg.err 2>&1 
 sleep 60
 taper "export DISPLAY=:0 WINEDEBUG=-all"
 taper "lexos-bureau > /tmp/bureau.err 2>&1 & PIDS=\"\$PIDS \$!\""
-sleep 15
+sh "$OUTILS/bureau-pret.sh" "$MONITEUR" || { finir; exit 1; }
 # Le Bloc-notes d'abord, la charge ensuite : Wine n'attend son explorateur que 10 secondes
 # (win32u), et sous TCG, avec toute la charge deja la, il les depasse et abandonne.
 taper "/opt/wine/lib/wine/i386-windows/notepad.exe > /tmp/notepad.err 2>&1 & PIDS=\"\$PIDS \$!\""

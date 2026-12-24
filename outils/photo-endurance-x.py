@@ -67,6 +67,7 @@ voir(horloge > 10, "xclock avance : %d points ont change depuis la photo d'avant
 fenetre = subprocess.run([sys.executable, os.path.join(ICI, "photo-blocnotes.py"), "fenetre", sys.argv[3]])
 voir(fenetre.returncode == 0, "cote Wine : le Bloc-notes est toujours la")
 bleus = sum(1 for y in range(10, 435, 5) for x in range(755, 940, 5)
-            if wine[(y * l + x) * 3] <= wine[(y * l + x) * 3 + 1])       # le lie de vin : toujours plus rouge que vert
+            if wine[(y * l + x) * 3 + 1] > 215 or wine[(y * l + x) * 3 + 2] > wine[(y * l + x) * 3] + 20)
+# (l'image LexOS Pro n'a ici que du noir et de l'orange ; xclock est blanc, ico a du bleu)
 voir(bleus == 0, "cote Wine : ni ico ni xclock (%d points d'une autre couleur)" % bleus)
 sys.exit(1 if echecs else 0)

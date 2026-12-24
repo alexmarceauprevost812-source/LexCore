@@ -39,5 +39,5 @@ taper "sh -i"
 taper "export PATH=/bin:/usr/bin DISPLAY=:0 WINEDEBUG=-all"
 taper "lexos-demarrer &"                 # Xorg, le logo anime, puis le bureau (comme sur la cle USB)
 attendre '^Le bureau de LexOS demarre'
-echo "==> Le bureau est la : la souris marche sans cliquer. Le bouton Linux/Wine, en bas a droite, change de cote. Ferme la fenetre pour finir."
+echo "==> Le bureau est la : la souris marche sans cliquer. Ctrl+Alt+L change de cote (ou Ctrl+Alt+W, si Windows garde le premier pour lui). Ferme la fenetre pour finir."
 wait $Q

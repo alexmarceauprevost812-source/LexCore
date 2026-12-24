@@ -84,7 +84,7 @@ Note aussi la marque et le modèle du PC, et si tu as démarré en BIOS ou en UE
 
 ## 7. Arrêter
 
-Démarrer, puis « Éteindre », et clique une deuxième fois pour confirmer.
+Le bouton d'arrêt, en haut à droite, puis « Éteindre », et clique une deuxième fois pour confirmer.
 
 En UEFI, LexCore ne sait pas encore couper le courant. Garde alors le bouton du PC enfoncé 5 secondes. Il n'y a rien à perdre : tout était en mémoire.
 

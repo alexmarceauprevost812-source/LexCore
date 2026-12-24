@@ -7,14 +7,16 @@
  * deplace la fenetre ; tirer un bord ou un coin change sa taille. Ce que l'ICCCM demande a un gestionnaire : WM_STATE,
  * WM_DELETE_WINDOW, WM_TAKE_FOCUS, et un ConfigureNotify envoye au programme quand
  * son cadre bouge (Wine en a besoin pour savoir ou sont ses fenetres a l'ecran).
- * La barre des taches et le dock (lexos-barre, lexos-dock : des fenetres de type DOCK)
+ * La barre des taches et le dock (lexos-barre, lexos-dock-linux : des fenetres de type DOCK)
  * n'ont pas de cadre, restent devant et gardent la place qu'ils reservent
  * (_NET_WM_STRUT) : une fenetre agrandie s'arrete avant eux. On lui parle selon la norme EWMH :
  * _NET_CLIENT_LIST et _NET_ACTIVE_WINDOW sur la racine ; elle demande une fenetre par
- * un message _NET_ACTIVE_WINDOW, et la reduit par WM_CHANGE_STATE. Sans barre, rien ne
- * peut etre reduit (la fenetre ne pourrait plus revenir).
+ * un message _NET_ACTIVE_WINDOW, et la reduit par WM_CHANGE_STATE. Ce qui montre les fenetres
+ * est le dock du cote Linux, la barre du cote Wine ; sans lui, rien ne peut etre reduit de ce
+ * cote (la fenetre ne pourrait plus revenir). La barre ne prend de la place que du cote Wine.
  * Les deux cotes de LexOS : les programmes Linux d'un cote, ceux de Wine de l'autre (leur
- * WM_CLASS finit par ".exe"). On n'en voit qu'un a la fois ; Ctrl+Alt+L, ou un message
+ * WM_CLASS finit par ".exe"). On n'en voit qu'un a la fois ; Ctrl+Alt+L, ou
+ * Ctrl+Alt+W (quand le Windows de l'hote garde le premier pour lui), ou un message
  * _NET_CURRENT_DESKTOP, passe a l'autre. Une fenetre qui s'ouvre amene de son cote.
  * Usage : lexos-fenetres */
 #include <X11/Xlib.h>
@@ -65,7 +67,7 @@ static unsigned long c_actif, c_inactif, c_bouton, c_bouton_inactif, c_trait;
 static Atom a_protocoles, a_fermer, a_focus, a_etat, a_nom_net, a_changer_etat;
 static Atom a_liste, a_active, a_type, a_type_barre, a_cote, a_cote_fen;
 static int cote_actif = COTE_LINUX;
-static KeyCode touche_cote;     /* L, avec Ctrl et Alt */
+static KeyCode touche_cote, touche_wine;        /* L et W, avec Ctrl et Alt */
 static int touche_tenue;        /* une touche tenue ne change de cote qu'une fois */
 #define MAX_DOCKS 4
 static struct { Window w; int droite, bas; } docks[MAX_DOCKS];      /* la barre et le dock, et leur place reservee */
@@ -125,11 +127,14 @@ static void lire_protocoles(struct client *c) {
 
 static int largeur_cadre(struct client *c) { return c->l + 2 * BORD; }
 
-static int hauteur_utile(void) { return hauteur_ecran - hauteur_barre; }
+static int hauteur_utile(int cote) { return hauteur_ecran - (cote == COTE_WINE ? hauteur_barre : 0); }
 static int largeur_utile(void) { return largeur_ecran - largeur_dock; }
 
-/* les boutons, de droite a gauche : Fermer (0), Agrandir (1), Reduire (2, avec une barre) */
-static int nb_boutons(void) { return barre ? 3 : 2; }
+/* Une fenetre reduite de ce cote a-t-elle ou revenir ? */
+static int peut_reduire(int cote) { return cote == COTE_WINE ? barre != None : largeur_dock > 0; }
+
+/* les boutons, de droite a gauche : Fermer (0), Agrandir (1), Reduire (2, si elle peut revenir) */
+static int nb_boutons(struct client *c) { return peut_reduire(c->cote) ? 3 : 2; }
 
 static int bouton_x(struct client *c, int rang) {
     return largeur_cadre(c) - BORD - MARGE - BOUTON - rang * (BOUTON + MARGE);
@@ -141,7 +146,7 @@ static void dessiner(struct client *c) {
     XClearWindow(d, c->cadre);
     GC gc = DefaultGC(d, ecran);
     int y0 = (TITRE - BOUTON) / 2;
-    for (int rang = 0; rang < nb_boutons(); rang++) {
+    for (int rang = 0; rang < nb_boutons(c); rang++) {
         int bx = bouton_x(c, rang);
         XSetForeground(d, gc, lui ? c_bouton : c_bouton_inactif);
         XFillRectangle(d, c->cadre, gc, bx, y0, BOUTON, BOUTON);
@@ -158,7 +163,7 @@ static void dessiner(struct client *c) {
         XSetLineAttributes(d, gc, 0, LineSolid, CapButt, JoinMiter);
     }
     if (police && c->dessin && c->titre[0]) {
-        int place = bouton_x(c, nb_boutons() - 1) - 8 - MARGE;
+        int place = bouton_x(c, nb_boutons(c) - 1) - 8 - MARGE;
         XRectangle zone = { 8, 0, (unsigned short)(place > 0 ? place : 0), TITRE };
         XftDrawSetClipRectangles(c->dessin, 0, 0, &zone, 1);
         int base = (TITRE + police->ascent - police->descent) / 2;
@@ -336,7 +341,7 @@ static void changer_cote(int cote) {
 }
 
 static void reduire(struct client *c) {
-    if (!barre || c->reduit) return;
+    if (!peut_reduire(c->cote) || c->reduit) return;
     c->reduit = 1;
     c->ignorer_unmap++;
     XUnmapWindow(d, c->cadre);
@@ -356,11 +361,13 @@ static void compter_docks(void) {
         if (docks[i].bas > hauteur_barre) hauteur_barre = docks[i].bas;
         if (docks[i].droite > largeur_dock) largeur_dock = docks[i].droite;
     }
-    long place[8] = { 0, 0, largeur_utile(), hauteur_utile(), 0, 0, largeur_utile(), hauteur_utile() };    /* un par cote */
+    /* un par cote, et le meme pour les deux : Wine ne lit que le premier, et sa place est la plus petite */
+    int h = hauteur_utile(COTE_WINE);
+    long place[8] = { 0, 0, largeur_utile(), h, 0, 0, largeur_utile(), h };
     XChangeProperty(d, racine, XInternAtom(d, "_NET_WORKAREA", False), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)place, 8);
     for (struct client *c = clients; c; c = c->suivant) {
-        if (!barre && c->reduit) montrer(c);        /* plus de bouton pour la ramener */
-        if (c->agrandi) { c->l = largeur_utile() - 2 * BORD; c->h = hauteur_utile() - TITRE - BORD; placer(c); }
+        if (c->reduit && !peut_reduire(c->cote)) montrer(c);        /* plus de bouton pour la ramener */
+        if (c->agrandi) { c->l = largeur_utile() - 2 * BORD; c->h = hauteur_utile(c->cote) - TITRE - BORD; placer(c); }
         dessiner(c);
     }
 }
@@ -486,7 +493,7 @@ static void agrandir(struct client *c) {
         c->ax = c->x; c->ay = c->y; c->al = c->l; c->ah = c->h;
         c->x = 0; c->y = 0;
         c->l = largeur_utile() - 2 * BORD;
-        c->h = hauteur_utile() - TITRE - BORD;
+        c->h = hauteur_utile(c->cote) - TITRE - BORD;
         c->agrandi = 1;
     } else {
         c->x = c->ax; c->y = c->ay; c->l = c->al; c->h = c->ah;
@@ -549,7 +556,7 @@ static void redimensionner(struct client *c, int x_souris, int y_souris) {
     if (tire_bords & HAUT) h -= dh;
     /* ni au-dessus de l'ecran, ni sous la barre des taches */
     if ((tire_bords & HAUT) && h > tire_y + tire_h) h = tire_y + tire_h;
-    if ((tire_bords & BAS) && h > hauteur_utile() - tire_y - TITRE - BORD) h = hauteur_utile() - tire_y - TITRE - BORD;
+    if ((tire_bords & BAS) && h > hauteur_utile(c->cote) - tire_y - TITRE - BORD) h = hauteur_utile(c->cote) - tire_y - TITRE - BORD;
     int droite = largeur_utile() - tire_x - 2 * BORD;       /* ni sous le dock (sauf si elle y etait deja) */
     if ((tire_bords & DROITE) && l > droite && l > tire_l) l = droite > tire_l ? droite : tire_l;
     borner(c, &l, &h);
@@ -572,7 +579,7 @@ static void clic(XButtonEvent *e) {
     }
     if (e->button != Button1) { donner_focus(c); return; }
     int y0 = (TITRE - BOUTON) / 2;
-    for (int rang = 0; rang < nb_boutons(); rang++) {
+    for (int rang = 0; rang < nb_boutons(c); rang++) {
         int bx = bouton_x(c, rang);
         if (e->x >= bx && e->x < bx + BOUTON && e->y >= y0 && e->y < y0 + BOUTON) {
             if (rang == 0) fermer(c);
@@ -670,9 +677,12 @@ int main(void) {
     publier_nombre(racine, a_cote, (unsigned long)cote_actif);
     XkbSetDetectableAutoRepeat(d, True, NULL);      /* tenue, la touche ne se "relache" pas */
     touche_cote = XKeysymToKeycode(d, XK_l);
+    touche_wine = XKeysymToKeycode(d, XK_w);
     static const unsigned verrous[] = { 0, LockMask, Mod2Mask, LockMask | Mod2Mask };   /* Maj et Num ne genent pas */
-    for (int i = 0; touche_cote && i < 4; i++)
-        XGrabKey(d, touche_cote, ControlMask | Mod1Mask | verrous[i], racine, True, GrabModeAsync, GrabModeAsync);
+    for (int i = 0; i < 4; i++) {
+        if (touche_cote) XGrabKey(d, touche_cote, ControlMask | Mod1Mask | verrous[i], racine, True, GrabModeAsync, GrabModeAsync);
+        if (touche_wine) XGrabKey(d, touche_wine, ControlMask | Mod1Mask | verrous[i], racine, True, GrabModeAsync, GrabModeAsync);
+    }
 
     publier_liste();
 
@@ -727,10 +737,10 @@ int main(void) {
             if (e.xexpose.count == 0 && (c = trouver(e.xexpose.window)) && e.xexpose.window == c->cadre) dessiner(c);
             break;
         case KeyPress:
-            if (e.xkey.keycode == touche_cote && !touche_tenue) { touche_tenue = 1; changer_cote(!cote_actif); }
+            if ((e.xkey.keycode == touche_cote || e.xkey.keycode == touche_wine) && !touche_tenue) { touche_tenue = 1; changer_cote(!cote_actif); }
             break;
         case KeyRelease:
-            if (e.xkey.keycode == touche_cote) touche_tenue = 0;
+            if (e.xkey.keycode == touche_cote || e.xkey.keycode == touche_wine) touche_tenue = 0;
             break;
         case ButtonPress:
             clic(&e.xbutton);
@@ -742,7 +752,7 @@ int main(void) {
                 tire->x = e.xmotion.x_root - tire_dx;
                 tire->y = e.xmotion.y_root - tire_dy;
                 if (tire->y < 0) tire->y = 0;
-                if (tire->y > hauteur_utile() - TITRE) tire->y = hauteur_utile() - TITRE;
+                if (tire->y > hauteur_utile(tire->cote) - TITRE) tire->y = hauteur_utile(tire->cote) - TITRE;
                 XMoveWindow(d, tire->cadre, tire->x, tire->y);
             } else if ((c = trouver(e.xmotion.window)) && e.xmotion.window == c->cadre) {
                 montrer_curseur(c, e.xmotion.subwindow == None ? bords_sous(c, e.xmotion.x, e.xmotion.y) : 0);

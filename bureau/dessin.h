@@ -92,6 +92,16 @@ static inline int dans_arrondi(int x, int y, int l, int h, int r) {
     return (r - trop) * 255 / (2 * r);
 }
 
+/* Un rectangle aux coins ronds : son contour d'un point, puis l'interieur (force : 0 a 255). */
+static inline void rect_rond(struct toile *t, int x0, int y0, int l, int h, int r, unsigned contour, unsigned dedans, int force) {
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < l; x++) {
+            unsigned char *p = t->rvb + ((y0 + y) * t->l + x0 + x) * 3;
+            melanger(p, (int)(contour >> 16 & 255), (int)(contour >> 8 & 255), (int)(contour & 255), dans_arrondi(x, y, l, h, r));
+            melanger(p, (int)(dedans >> 16 & 255), (int)(dedans >> 8 & 255), (int)(dedans & 255), dans_arrondi(x - 1, y - 1, l - 2, h - 2, r - 1) * force / 255);
+        }
+}
+
 static inline void envoyer_toile_a(Display *d, const struct toile *t, Drawable ou, GC gc, int x0, int y0) {
     int ecran = DefaultScreen(d);
     Visual *v = DefaultVisual(d, ecran);

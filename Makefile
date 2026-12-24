@@ -59,14 +59,14 @@ build/linux/%: linux/%.c
 	strip $@
 
 # Le bureau de LexOS (bureau/) : le fond, l'ecran d'accueil, les fenetres, la barre, le dock et le logo anime, en C
-# avec libX11 et Xft (polices lisses). Leurs bibliotheques sont deja sur le disque avec
-# Xorg ; pour les construire, il faut les en-tetes 32 bits : libxft-dev:i386.
+# avec libX11, Xext (la forme des favoris) et Xft (polices lisses). Leurs bibliotheques sont deja sur le disque avec
+# Xorg ; pour les construire, il faut les en-tetes 32 bits : libxft-dev:i386 et libxext-dev:i386.
 BUREAU_SRC := $(wildcard bureau/*.c)
 BUREAU     := $(patsubst bureau/%.c,build/bureau/lexos-%,$(BUREAU_SRC))
 
 build/bureau/lexos-%: bureau/%.c $(wildcard bureau/*.h)
 	@mkdir -p build/bureau
-	$(CC) -m32 -O2 -Wall -Wextra -I/usr/include/freetype2 $< -o $@ -lXft -lfontconfig -lX11 -lm
+	$(CC) -m32 -O2 -Wall -Wextra -I/usr/include/freetype2 $< -o $@ -lXft -lXext -lfontconfig -lX11 -lm
 	strip $@
 
 # Programmes Linux dynamiques (sans -static) : la glibc partagee de Debian
@@ -150,7 +150,7 @@ build/windows/%.exe: windows/%.c $(if $(findstring externe/,$(MINGW_CC)),$(MINGW
 	@mkdir -p build/windows
 	$(MINGW_CC) -O2 -Wall -Wextra -nostdlib -ffreestanding -e _debut -s $< -o $@ -lkernel32
 
-$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) $(XORG_FAIT) $(BUREAU) bureau/lexos-bureau.sh bureau/lexos-demarrer.sh bureau/materiel.sh bureau/dock.conf bureau/bureau.conf bureau/a-propos.txt $(wildcard polices/*) outils/icones.py xorg/XTerm xorg/xorg.conf xorg/twmrc Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
+$(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) $(XORG_FAIT) $(BUREAU) bureau/lexos-bureau.sh bureau/lexos-demarrer.sh bureau/materiel.sh bureau/terminal.sh $(wildcard bureau/*.conf) bureau/fonds/lexos-pro.png outils/fond-image.py bureau/a-propos.txt $(wildcard polices/*) outils/icones.py xorg/XTerm xorg/xorg.conf xorg/twmrc Makefile $(wildcard $(WINE_INSTALLE)/bin/wineserver)
 	@mkdir -p build
 	rm -rf $(RACINE) && mkdir -p $(dir $(RACINE)) && cp -r racine $(RACINE)
 	mkdir -p $(RACINE)/bin && cp $(PROGS) $(LINUX) $(RACINE)/bin/
@@ -161,8 +161,10 @@ $(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) 
 	install -m 755 bureau/lexos-bureau.sh $(RACINE)/usr/bin/lexos-bureau
 	install -m 755 bureau/lexos-demarrer.sh $(RACINE)/usr/bin/lexos-demarrer
 	install -m 755 bureau/materiel.sh $(RACINE)/usr/bin/materiel
-	mkdir -p $(RACINE)/etc/lexos && cp bureau/dock.conf bureau/bureau.conf bureau/a-propos.txt $(RACINE)/etc/lexos/
+	install -m 755 bureau/terminal.sh $(RACINE)/usr/bin/lexos-terminal
+	mkdir -p $(RACINE)/etc/lexos && cp bureau/*.conf bureau/a-propos.txt $(RACINE)/etc/lexos/
 	mkdir -p $(RACINE)/usr/share/fonts/truetype/lexos && cp polices/*.ttf polices/LICENCE-Audiowide.txt polices/LICENCE-JetBrainsMono.txt $(RACINE)/usr/share/fonts/truetype/lexos/
+	mkdir -p $(RACINE)/usr/share/lexos/fonds && python3 outils/fond-image.py bureau/fonds/lexos-pro.png $(RACINE)/usr/share/lexos/fonds/wine.ppm
 	python3 outils/icones.py $(RACINE)/usr/share/lexos/icones
 	cp $(WINDOWS) $(RACINE)/bin/
 	mkdir -p $(RACINE)/lib $(RACINE)/lib32
@@ -245,7 +247,7 @@ test: all
 	   "seq 1 99999999 | wc -l" PAUSE=1 "^C" "echo le shell est toujours la" \
 	   "cd /essais && ls -l && cat /etc/hostname" \
 	   "vi vi.txt" PAUSE=1 "iBonjour depuis vi sur LexCore" "\033" ":wq" PAUSE=1 "cat vi.txt && rm vi.txt" \
-	   "ls /bin | wc -l" "exit" \
+	   "ls /bin | wc -l" "lexterm --colorer \"ls | patate\"" "exit" \
 	   "echo Photo : à é è ç ô É À Ç Œ «LexOS»" PHOTO=build/photo-console.ppm \
 	   "dessin 6" PAUSE=3 PHOTO=build/photo-dessin.ppm PAUSE=5 \
 	   "souris 30" PAUSE=3 QEMU="mouse_move 10 20" QEMU="mouse_move 20 0" QEMU="mouse_button 1" \
@@ -255,6 +257,7 @@ test: all
 	@echo "==> Verification de ce que LexCore a affiche (build/test.txt)"
 	@tr -d '\r' < build/test.txt > build/test-net.txt
 	@grep -aq "LexCore est pret" build/test-net.txt || { echo "ECHEC : LexCore n'a pas fini de demarrer"; exit 1; }
+	@grep -aq "38;2;94;203;255mls.*38;2;255;77;77mpatate" build/test-net.txt || { echo "ECHEC : lexterm ne colore pas (ls en bleu, patate en rouge)"; exit 1; }
 	@! grep -aE "\[ECHEC\]|PANIQUE|essai\(s\) en echec" build/test-net.txt || { echo "ECHEC : voir les lignes ci-dessus"; exit 1; }
 	@grep -aq "^le shell est toujours la" build/test-net.txt || { echo "ECHEC : les commandes tapees ne sont pas toutes passees"; exit 1; }
 	@grep -aq "Ecran graphique .* (donne par le chargeur)" build/test-net.txt || { echo "ECHEC : GRUB n'a pas donne d'ecran graphique"; exit 1; }

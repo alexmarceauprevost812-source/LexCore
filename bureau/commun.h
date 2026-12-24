@@ -21,6 +21,9 @@
 #define FOND_LINUX "_XROOTPMAP_ID"       /* le fond de chaque cote : une image, posee par lexos-fond */
 #define FOND_WINE  "_LEXOS_FOND_WINE"
 
+/* Les panneaux de lexos-menu (cote Wine) : ce que la barre et les favoris lui demandent d'ouvrir */
+enum { MENU = 1, OUTILS, HEURE, ETATS, FAVORIS };
+
 /* Un nombre (ou une image, une fenetre) range dans une propriete de w ; `absent` sans elle. */
 static inline unsigned long lire_nombre(Display *d, Window w, Atom prop, Atom genre, unsigned long absent) {
     Atom type; int format; unsigned long n, reste, r = absent; unsigned char *v = NULL;
@@ -42,6 +45,25 @@ static inline unsigned long couleur(Display *d, const char *nom) {
 static inline void reserver(Display *d, Window w, long droite, long bas) {
     long bords[4] = { 0, droite, 0, bas };              /* gauche, droite, haut, bas */
     XChangeProperty(d, w, XInternAtom(d, "_NET_WM_STRUT", False), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)bords, 4);
+}
+
+/* Demande a lexos-menu d'ouvrir un panneau ; 0 s'il ne tourne pas. */
+static inline int demander_menu(Display *d, int panneau, Time quand) {
+    Window racine = DefaultRootWindow(d);
+    Atom a = XInternAtom(d, "_LEXOS_MENU", False);
+    Window w = (Window)lire_nombre(d, racine, a, XA_WINDOW, None);
+    XWindowAttributes at;
+    XEvent e = { 0 };
+    if (w == None || !XGetWindowAttributes(d, w, &at)) return 0;     /* il s'est arrete */
+    XUngrabPointer(d, quand);           /* le bouton est encore enfonce : X nous garde la souris, le menu en a besoin */
+    e.xclient.type = ClientMessage;
+    e.xclient.window = w;
+    e.xclient.message_type = a;
+    e.xclient.format = 32;
+    e.xclient.data.l[0] = panneau;
+    e.xclient.data.l[1] = (long)quand;
+    XSendEvent(d, w, False, NoEventMask, &e);
+    return 1;
 }
 
 /* Lance une commande du shell. Deux fork : l'application devient la fille d'init, on n'a pas a l'attendre. */

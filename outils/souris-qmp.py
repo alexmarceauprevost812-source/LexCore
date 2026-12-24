@@ -108,7 +108,7 @@ if mode == "absolue":
     pas(-120, -90)
     _, b = photo("4")
     pointeur(a, b, 760, 470, "les petits pas PS/2 marchent encore, sans derive")
-    pas(-720, 282)                                # jusqu'a Demarrer : le clic ne doit pas ramener a l'ancienne position
+    pas(-460, 231)                                # jusqu'a "chercher" : le clic ne doit pas ramener a l'ancienne position
 else:
     pas(-1500, -1500)                             # le coin, pour savoir d'ou on part
     pas(880, 590)
@@ -116,12 +116,12 @@ else:
     pas(-100, -140)
     _, b = photo("2")
     pointeur(a, b, 780, 450, "sans vmmouse (un vrai PC), les petits pas marchent")
-    pas(-740, 302)
+    pas(-480, 251)
 _, a = photo("5")
 clic()
 _, b = photo("6")
-menu = len(change(a, b, 0, 560, 220, 730))        # le menu de lexos-barre s'ouvre au-dessus de Demarrer
-dire(menu > 5000, "un clic sur Demarrer ouvre le menu (%d points changes)" % menu)
+menu = len(change(a, b, 60, 380, 470, 660))       # la liste de lexos-ecran s'ouvre au-dessus de "chercher"
+dire(menu > 5000, "un clic sur \"chercher\" ouvre la liste (%d points changes)" % menu)
 texte = open(JOURNAL, encoding="utf-8", errors="replace").read()
 allumee = "[souris] la fenetre donne la position exacte" in texte
 dire(allumee == (mode == "absolue"), "vmmouse %s" % ("allumee par Xorg" if allumee else "absente"))
