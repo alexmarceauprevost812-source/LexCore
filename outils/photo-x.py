@@ -60,31 +60,17 @@ def lire(chemin):
     return largeur, hauteur, rvb
 
 
-LINUX = (0x0b, 0x1d, 0x33), (0x1f, 0x4e, 0x79)       # les degrades de bureau/fond.c
-WINE = (0x26, 0x0c, 0x1a), (0x6e, 0x24, 0x45)
-
-
-def fond_attendu(y, hauteur, cote):
-    haut, bas = cote
-    b = y - y % 4                                       # des bandes de 4 lignes
-    return tuple(haut[i] + (bas[i] - haut[i]) * b // hauteur for i in range(3))
-
-
-def fond(rvb, hauteur, x0, y0, x1, y1, cote=LINUX):
-    """Le degrade de LexOS, exactement (a 2 pres), dans tout le rectangle."""
-    for y in range(y0, y1):
-        a = fond_attendu(y, hauteur, cote)
-        for x in range(x0, x1):
-            if any(abs(c - e) > 2 for c, e in zip(rvb(x, y), a)):
-                return False
-    return True
+def fond(rvb, h, x0, y0, x1, y1, cote=None):
+    """Le fond d'ecran de LexOS, point pour point : le meme que sur la photo du bureau nu, de ce cote."""
+    nu = cote or LINUX
+    return all(rvb(x, y) == nu(x, y) for y in range(y0, y1) for x in range(x0, x1))
 
 
 def sombres(rvb, x0, y0, x1, y1):
     return sum(1 for y in range(y0, y1) for x in range(x0, x1) if sum(rvb(x, y)) < 300)
 
 
-ACTIF, INACTIF = (0x1f, 0x4e, 0x79), (0x6b, 0x7f, 0x93)   # bureau/fenetres.c
+ACTIF, INACTIF = (0xb8, 0x4a, 0x00), (0x3a, 0x3d, 0x44)   # bureau/fenetres.c
 
 
 def barre_titre(rvb, x, y, couleur):
@@ -95,27 +81,35 @@ def barre_titre(rvb, x, y, couleur):
 
 
 # bureau/barre.c : le fond, un bouton, celui de la fenetre qui a le clavier, une reduite
-B_FOND, B_NORMAL, B_ACTIF, B_REDUIT = (0x0b, 0x1d, 0x33), (0x24, 0x40, 0x5c), (0x2f, 0x6a, 0xa3), (0x15, 0x2a, 0x42)
+B_FOND, B_NORMAL, B_ACTIF, B_REDUIT = (0x0c, 0x0d, 0x0f), (0x26, 0x28, 0x2d), (0xb8, 0x4a, 0x00), (0x17, 0x18, 0x1b)
 
 
 def boutons(rvb):
-    """La couleur de chaque bouton de fenetre de la barre (166 de large, tous les 170)."""
-    vus = [rvb(92 + 170 * i + 3, 742) for i in range(5)]
-    return [c for c in vus if c != B_FOND]
+    """La couleur de chaque bouton de fenetre de la barre : une bande unie d'au moins 20 points,
+    entre Demarrer et le bouton du cote, au-dessus du texte."""
+    vus, debut = [], 160
+    for x in range(161, 891):
+        if rvb(x, 736) != rvb(debut, 736):
+            if x - debut >= 20 and rvb(debut, 736) in (B_NORMAL, B_ACTIF, B_REDUIT):
+                vus.append(rvb(debut, 736))
+            debut = x
+    return vus
 
 
 try:
     l, h, depart = lire(sys.argv[1])
     souris, deplace, texte, ferme, agrandi, reduit, revenu, menu, terminal, tire, question, wine, linux, wine2, bouton = (
         lire(c)[2] for c in sys.argv[2:17])
+    LINUX, WINE = (lire(c)[2] for c in sys.argv[17:19])        # le bureau nu, de chaque cote
 except (OSError, IndexError, ValueError) as e:
     print("  [ECHEC] les photos du serveur X manquent (%s)" % e)
     sys.exit(1)
 
-voir(fond(depart, h, 20, 20, 80, 50) and fond(depart, h, 20, 680, 300, 734) and depart(20, 20) != depart(20, 730),
-     "le degrade de LexOS couvre l'ecran (la console de LexCore n'est plus la)")
-voir(sum(1 for y in range(300, 440) for x in range(380, 640) if min(depart(x, y)) > 200) > 1500,
-     "\"LexOS\" est ecrit au milieu du fond")
+courbes = [sum(1 for y in range(400, 700) for x in range(0, 944) if p(x, y)[0] > 150 and p(x, y)[0] > p(x, y)[1] + 50) for p in (LINUX, WINE)]
+rose = sum(1 for y in range(400, 700) for x in range(0, 944) if WINE(x, y)[0] > 150 and WINE(x, y)[2] > WINE(x, y)[1])
+voir(min(courbes) > 2500 and rose > 2000 and fond(depart, h, 20, 650, 300, 725),
+     "le fond de LexOS : la courbe orange du cote Linux, rose du cote Wine (%d et %d points)" % tuple(courbes))
+voir(sum(1 for y in range(18, 48) for x in range(74, 190) if min(depart(x, y)) > 200) > 500, "\"LexOS\" est ecrit en haut a gauche")
 blancs = sum(1 for y in range(180, 270) for x in range(104, 454) if min(depart(x, y)) > 200)
 voir(blancs > 0.90 * 90 * 350, "la fenetre de xterm A est ouverte (blanche, en +100+80)")
 gris = sum(1 for y in range(120, 220) for x in range(102, 450)
@@ -125,8 +119,8 @@ actives = [barre_titre(depart, x, 56, ACTIF) for x in (96, 556)]
 inactives = [barre_titre(depart, x, 56, INACTIF) for x in (96, 556)]
 voir(all(a or i for a, i in zip(actives, inactives)) and actives.count(True) == 1,
      "lexos-fenetres : les deux fenetres ont leur barre de titre, une seule a le clavier (la derniere ouverte)")
-voir(sorted(boutons(depart)) == sorted([B_NORMAL, B_ACTIF]) and depart(8, 742) == B_NORMAL,
-     "la barre des taches : le bouton LexOS et un bouton par fenetre, un seul allume")
+voir(sorted(boutons(depart)) == sorted([B_NORMAL, B_ACTIF]) and sum(1 for y in range(738, 760) for x in range(42, 122) if min(depart(x, y)) > 200) > 150,
+     "la barre des taches : le bouton Demarrer et un bouton par fenetre, un seul allume")
 cx, cy = l // 2, h // 2
 centre = [(x, y) for y in range(cy - 2, cy + 20) for x in range(cx - 2, cx + 14)]
 voir(sum(1 for p in centre if depart(*p) != souris(*p)) > 20, "la souris a bouge : le pointeur a quitte le centre")
@@ -138,7 +132,7 @@ voir(fond(ferme, h, 600, 100, 900, 270), "le bouton Fermer : la fenetre B est pa
 blancs = sum(1 for y in range(300, 700) for x in range(100, 900) if min(agrandi(x, y)) > 200)
 voir(barre_titre(agrandi, 0, 0, ACTIF) and blancs > 0.98 * 400 * 800,
      "le bouton Agrandir : la fenetre A couvre l'ecran")
-voir(boutons(agrandi) == [B_ACTIF] and agrandi(500, h - 33) == ACTIF and min(agrandi(500, h - 38)) > 200,
+voir(boutons(agrandi) == [B_ACTIF] and agrandi(500, h - 41) == ACTIF and min(agrandi(500, h - 46)) > 200,
      "la fenetre agrandie s'arrete juste au-dessus de la barre des taches, qui reste visible")
 voir(boutons(ferme) == [B_ACTIF], "la fenetre fermee n'a plus de bouton dans la barre")
 coins = [tire(132, 250), tire(135, 250), tire(556, 250), tire(559, 250), tire(300, 396), tire(300, 399)]
@@ -150,32 +144,32 @@ voir(fond(reduit, h, 165, 100, 460, 315) and boutons(reduit) == [B_REDUIT],
      "le bouton Reduire : A est cachee, son bouton reste dans la barre")
 voir(barre_titre(revenu, 132, 96, ACTIF) and boutons(revenu) == [B_ACTIF],
      "un clic dans la barre : A est revenue a sa place, avec le clavier")
-clairs = sum(1 for y in range(706, 734) for x in range(16, 100) if min(menu(x, y)) > 200)
-voir(menu(190, 710) == B_FOND and clairs > 60, "le bouton LexOS ouvre le menu (Terminal en bas), par-dessus A")
+clairs = sum(1 for y in range(698, 726) for x in range(16, 100) if min(menu(x, y)) > 200)
+voir(menu(190, 702) == B_FOND and clairs > 60, "le bouton Demarrer ouvre le menu (Terminal en bas), par-dessus A")
 voir(boutons(terminal) == [B_NORMAL, B_ACTIF], "Terminal : une fenetre de plus, son bouton est dans la barre")
-ligne = [y for y in range(480, 736) if question(15, y) == B_ACTIF]
+ligne = [y for y in range(480, 727) if question(15, y) == B_ACTIF]
 clairs = sum(1 for y in ligne for x in range(16, 190) if min(question(x, y)) > 200)
 voir(20 <= len(ligne) <= 31 and clairs > 150, "Eteindre demande de recliquer (%d points de texte sur la ligne allumee)" % clairs)
 C_WINE = (0x8c, 0x2f, 0x58)                             # le bouton du cote, cote Wine
 
 
 def cote_wine(rvb):
-    return (fond(rvb, h, 0, 0, 290, 700, WINE) and fond(rvb, h, 700, 0, 1020, 730, WINE)
-            and barre_titre(rvb, 296, 176, ACTIF) and boutons(rvb) == [B_ACTIF] and rvb(893, 742) == C_WINE)
+    return (fond(rvb, h, 0, 0, 290, 700, WINE) and fond(rvb, h, 700, 0, 950, 727, WINE)
+            and barre_titre(rvb, 296, 176, ACTIF) and boutons(rvb) == [B_ACTIF] and rvb(900, 736) == C_WINE)
 
 
 def pareilles(a, b):
     """Le meme bureau, au texte des fenetres et a l'heure pres : les memes bords, barres et boutons."""
-    points = [(x, y) for y in range(0, 24) for x in range(0, 1024, 3)] + [(x, y) for y in range(737, 768) for x in range(0, 950, 3)]
+    points = [(x, y) for y in range(0, 24) for x in range(0, 1024, 3)] + [(x, y) for y in range(728, 768) for x in range(0, 950, 3)]
     return sum(1 for p in points if a(*p) != b(*p)) < 0.01 * len(points)
 
 
 voir(cote_wine(wine), "un programme .exe s'ouvre du cote Wine : fond lie de vin, aucune fenetre de Linux")
-voir(pareilles(linux, terminal) and boutons(linux) == [B_NORMAL, B_ACTIF] and linux(893, 742) == B_NORMAL,
+voir(pareilles(linux, terminal) and boutons(linux) == [B_NORMAL, B_ACTIF] and linux(900, 736) == B_NORMAL,
      "Ctrl+Alt+L : le cote Linux est revenu, avec ses deux fenetres")
 voir(cote_wine(wine2), "Ctrl+Alt+L encore : le cote Wine est revenu, avec le clavier")
-voir(pareilles(bouton, terminal) and bouton(893, 742) == B_NORMAL, "le bouton du cote, dans la barre, ramene du cote Linux")
-heure = [(x, y) for y in range(740, 766) for x in range(960, 1020)]
+voir(pareilles(bouton, terminal) and bouton(900, 736) == B_NORMAL, "le bouton du cote, dans la barre, ramene du cote Linux")
+heure = [(x, y) for y in range(736, 762) for x in range(966, 1022)]
 voir(sum(1 for p in heure if min(depart(*p)) > 200) > 60 and any(depart(*p) != terminal(*p) for p in heure),
      "l'heure est ecrite dans la barre, et elle avance")
 sys.exit(1 if echecs else 0)

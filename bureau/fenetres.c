@@ -7,8 +7,9 @@
  * deplace la fenetre ; tirer un bord ou un coin change sa taille. Ce que l'ICCCM demande a un gestionnaire : WM_STATE,
  * WM_DELETE_WINDOW, WM_TAKE_FOCUS, et un ConfigureNotify envoye au programme quand
  * son cadre bouge (Wine en a besoin pour savoir ou sont ses fenetres a l'ecran).
- * La barre des taches (lexos-barre, une fenetre de type DOCK) n'a pas de cadre, reste
- * devant et garde sa place en bas de l'ecran. On lui parle selon la norme EWMH :
+ * La barre des taches et le dock (lexos-barre, lexos-dock : des fenetres de type DOCK)
+ * n'ont pas de cadre, restent devant et gardent la place qu'ils reservent
+ * (_NET_WM_STRUT) : une fenetre agrandie s'arrete avant eux. On lui parle selon la norme EWMH :
  * _NET_CLIENT_LIST et _NET_ACTIVE_WINDOW sur la racine ; elle demande une fenetre par
  * un message _NET_ACTIVE_WINDOW, et la reduit par WM_CHANGE_STATE. Sans barre, rien ne
  * peut etre reduit (la fenetre ne pourrait plus revenir).
@@ -66,11 +67,13 @@ static Atom a_liste, a_active, a_type, a_type_barre, a_cote, a_cote_fen;
 static int cote_actif = COTE_LINUX;
 static KeyCode touche_cote;     /* L, avec Ctrl et Alt */
 static int touche_tenue;        /* une touche tenue ne change de cote qu'une fois */
-static Window barre;            /* la barre des taches, None sans elle */
-static int hauteur_barre;
+#define MAX_DOCKS 4
+static struct { Window w; int droite, bas; } docks[MAX_DOCKS];      /* la barre et le dock, et leur place reservee */
+static Window barre;            /* la barre des taches (celle qui est en bas), None sans elle */
+static int hauteur_barre, largeur_dock;
 static unsigned long tours;
 static int autre_gestionnaire;
-static int cascade_x = 40, cascade_y = 40;
+static int cascade_x = 60, cascade_y = 116;      /* sous le logo */
 
 /* tirer une fenetre */
 static struct client *tire;
@@ -123,6 +126,7 @@ static void lire_protocoles(struct client *c) {
 static int largeur_cadre(struct client *c) { return c->l + 2 * BORD; }
 
 static int hauteur_utile(void) { return hauteur_ecran - hauteur_barre; }
+static int largeur_utile(void) { return largeur_ecran - largeur_dock; }
 
 /* les boutons, de droite a gauche : Fermer (0), Agrandir (1), Reduire (2, avec une barre) */
 static int nb_boutons(void) { return barre ? 3 : 2; }
@@ -311,7 +315,7 @@ static void donner_focus(struct client *c) {
     if (!c) { XSetInputFocus(d, PointerRoot, RevertToPointerRoot, CurrentTime); return; }
     XUngrabButton(d, AnyButton, AnyModifier, c->fen);    /* celle qui a le clavier recoit ses clics directement */
     XRaiseWindow(d, c->cadre);
-    if (barre) XRaiseWindow(d, barre);
+    for (int i = 0; i < MAX_DOCKS; i++) if (docks[i].w) XRaiseWindow(d, docks[i].w);
     if (c->accepte_clavier) XSetInputFocus(d, c->fen, RevertToPointerRoot, CurrentTime);
     if (c->prend_focus) offrir_clavier(c);
     dessiner(c);
@@ -342,15 +346,44 @@ static void reduire(struct client *c) {
     if (actif == c) focus_suivant();
 }
 
-/* La barre arrive (w, h) ou s'en va (None, 0) : sa place, et le bouton Reduire. */
-static void changer_barre(Window w, int h) {
-    barre = w;
-    hauteur_barre = h;
+/* La barre ou le dock arrive ou s'en va : la place qui reste, et le bouton Reduire. */
+static void compter_docks(void) {
+    barre = None;
+    hauteur_barre = largeur_dock = 0;
+    for (int i = 0; i < MAX_DOCKS; i++) {
+        if (!docks[i].w) continue;
+        if (docks[i].bas > 0) barre = docks[i].w;
+        if (docks[i].bas > hauteur_barre) hauteur_barre = docks[i].bas;
+        if (docks[i].droite > largeur_dock) largeur_dock = docks[i].droite;
+    }
+    long place[8] = { 0, 0, largeur_utile(), hauteur_utile(), 0, 0, largeur_utile(), hauteur_utile() };    /* un par cote */
+    XChangeProperty(d, racine, XInternAtom(d, "_NET_WORKAREA", False), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)place, 8);
     for (struct client *c = clients; c; c = c->suivant) {
         if (!barre && c->reduit) montrer(c);        /* plus de bouton pour la ramener */
-        if (c->agrandi) { c->h = hauteur_utile() - TITRE - BORD; placer(c); }
+        if (c->agrandi) { c->l = largeur_utile() - 2 * BORD; c->h = hauteur_utile() - TITRE - BORD; placer(c); }
         dessiner(c);
     }
+}
+
+static int numero_dock(Window w) {
+    for (int i = 0; i < MAX_DOCKS; i++) if (docks[i].w == w) return i;
+    return -1;
+}
+
+static void ajouter_dock(Window w, int hauteur) {
+    Atom type; int format, i = numero_dock(None); unsigned long n, reste; unsigned char *v = NULL;
+    if (i < 0) return;
+    docks[i].w = w;
+    docks[i].droite = 0;
+    docks[i].bas = hauteur;             /* sans _NET_WM_STRUT : une barre en bas */
+    if (XGetWindowProperty(d, w, XInternAtom(d, "_NET_WM_STRUT", False), 0, 4, False, XA_CARDINAL, &type, &format, &n, &reste, &v) == Success
+        && v && type == XA_CARDINAL && format == 32 && n == 4) {
+        docks[i].droite = (int)((long *)v)[1];
+        docks[i].bas = (int)((long *)v)[3];
+    }
+    if (v) XFree(v);
+    XSelectInput(d, w, StructureNotifyMask);
+    compter_docks();
 }
 
 static void gerer(Window w, int deja_la) {
@@ -360,7 +393,7 @@ static void gerer(Window w, int deja_la) {
     if (atome_present(d, w, a_type, a_type_barre)) {
         if (!deja_la) XMapWindow(d, w);
         XRaiseWindow(d, w);
-        changer_barre(w, at.height);
+        if (numero_dock(w) < 0) ajouter_dock(w, at.height);
         return;
     }
     struct client *c = calloc(1, sizeof *c);
@@ -380,7 +413,7 @@ static void gerer(Window w, int deja_la) {
         c->x = cascade_x;
         c->y = cascade_y;
         cascade_x += 30; cascade_y += 30;
-        if (cascade_x > largeur_ecran / 2 || cascade_y > hauteur_ecran / 2) cascade_x = cascade_y = 40;
+        if (cascade_x > largeur_ecran / 2 || cascade_y > hauteur_ecran / 2) { cascade_x = 60; cascade_y = 116; }
     }
     if (c->x < 0) c->x = 0;
     if (c->y < 0) c->y = 0;
@@ -452,7 +485,7 @@ static void agrandir(struct client *c) {
     if (!c->agrandi) {
         c->ax = c->x; c->ay = c->y; c->al = c->l; c->ah = c->h;
         c->x = 0; c->y = 0;
-        c->l = largeur_ecran - 2 * BORD;
+        c->l = largeur_utile() - 2 * BORD;
         c->h = hauteur_utile() - TITRE - BORD;
         c->agrandi = 1;
     } else {
@@ -517,6 +550,8 @@ static void redimensionner(struct client *c, int x_souris, int y_souris) {
     /* ni au-dessus de l'ecran, ni sous la barre des taches */
     if ((tire_bords & HAUT) && h > tire_y + tire_h) h = tire_y + tire_h;
     if ((tire_bords & BAS) && h > hauteur_utile() - tire_y - TITRE - BORD) h = hauteur_utile() - tire_y - TITRE - BORD;
+    int droite = largeur_utile() - tire_x - 2 * BORD;       /* ni sous le dock (sauf si elle y etait deja) */
+    if ((tire_bords & DROITE) && l > droite && l > tire_l) l = droite > tire_l ? droite : tire_l;
     borner(c, &l, &h);
     if (l == c->l && h == c->h) return;
     c->l = l;
@@ -611,10 +646,10 @@ int main(void) {
     a_active = XInternAtom(d, "_NET_ACTIVE_WINDOW", False);
     a_type = XInternAtom(d, "_NET_WM_WINDOW_TYPE", False);
     a_type_barre = XInternAtom(d, "_NET_WM_WINDOW_TYPE_DOCK", False);
-    c_actif = couleur(d, "#1f4e79");          /* le bleu LexOS (le meme que twm, pour les essais) */
-    c_inactif = couleur(d, "#6b7f93");
-    c_bouton = couleur(d, "#2f6aa3");
-    c_bouton_inactif = couleur(d, "#7d91a5");
+    c_actif = couleur(d, "#b84a00");          /* l'orange de LexOS, en plus sombre */
+    c_inactif = couleur(d, "#3a3d44");
+    c_bouton = couleur(d, "#d96410");
+    c_bouton_inactif = couleur(d, "#55585f");
     c_trait = couleur(d, "#ffffff");
     police = XftFontOpenName(d, ecran, "DejaVu Sans:bold:pixelsize=13");
     if (!police) fprintf(stderr, "lexos-fenetres : police DejaVu introuvable, titres sans texte\n");
@@ -675,7 +710,11 @@ int main(void) {
             }
             break;
         case DestroyNotify:
-            if (barre && e.xdestroywindow.window == barre) { changer_barre(None, 0); break; }
+            if (e.xdestroywindow.window != None && numero_dock(e.xdestroywindow.window) >= 0) {
+                docks[numero_dock(e.xdestroywindow.window)].w = None;
+                compter_docks();
+                break;
+            }
             c = trouver(e.xdestroywindow.window);
             if (c && e.xdestroywindow.window == c->fen) oublier(c, 1);
             break;

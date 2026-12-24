@@ -78,11 +78,11 @@ until photo "$PHOTOS/depart.ppm"; python3 "$OUTILS/photo-blocnotes.py" fenetre "
     sleep 15; t=$((t + 15))
     if [ $t -ge 1200 ]; then echo "  [ECHEC] la fenetre du Bloc-notes n'est pas venue"; finir; exit 1; fi
 done
-taper "ico -geometry 270x250+745+10 > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
+taper "ico -geometry 190x250+745+10 > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
 taper "xclock -update 1 -geometry 130x130+745+305 > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
-taper "xeyes -geometry 120x100+890+305 > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
+taper "xeyes -geometry 50x100+882+305 > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
 taper "xterm -geometry 80x9+10+572 -e sh -c 'while :; do ls -R /usr/share/X11; done' > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
-taper "xterm -geometry 33x9+745+572 -e sh -c 'while :; do cat /proc/meminfo; sleep 1; done' > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
+taper "xterm -geometry 22x9+745+572 -e sh -c 'while :; do cat /proc/meminfo; sleep 1; done' > /dev/null 2>&1 & PIDS=\"\$PIDS \$!\""
 sleep 60; photo "$PHOTOS/depart.ppm"
 echo "  [ok] la charge est en place : Xorg, le bureau de LexOS, ico, xclock, xeyes, deux xterm et le Bloc-notes"
 cp "$PHOTOS/depart.ppm" "$PHOTOS/avant.ppm"
@@ -127,17 +127,19 @@ else
 fi
 # La memoire : au debut, la memoire libre baisse un peu (les xterm remplissent leur
 # historique, Wine prend ses aises), puis elle ne bouge plus. Une fuite, elle, la fait
-# baisser a chaque tour. On compare donc le milieu et la fin : sur la deuxieme moitie
-# des tours, elle ne doit pas baisser de plus de ECART_MEMOIRE Ko (1 Mo).
+# baisser a chaque tour. Les xterm lancent sans arret de petits programmes : selon l'instant,
+# il y en a un de plus ou de moins (2492 Ko, mesures). On compare donc le plus bas de chaque
+# moitie des tours : la deuxieme ne doit pas descendre de plus de ECART_MEMOIRE Ko (1 Mo) sous la premiere.
 grep -aE '^MemFree' "$JOURNAL" | awk '{print $2}' > "$TRAVAIL/memoire.txt"
 n=$(wc -l < "$TRAVAIL/memoire.txt")
 if [ "$n" -ge 4 ]; then
     milieu=$(( (n + 1) / 2 ))
-    debut=$(sed -n "${milieu}p" "$TRAVAIL/memoire.txt"); finale=$(tail -1 "$TRAVAIL/memoire.txt")
+    debut=$(head -n "$milieu" "$TRAVAIL/memoire.txt" | sort -n | head -1)
+    finale=$(tail -n +$((milieu + 1)) "$TRAVAIL/memoire.txt" | sort -n | head -1)
     if [ $((debut - finale)) -le "${ECART_MEMOIRE:-1024}" ]; then
-        echo "  [ok] la memoire libre ne baisse plus : $debut Ko au tour $milieu, $finale Ko au dernier tour ($n)"
+        echo "  [ok] la memoire libre ne baisse plus : au plus bas $debut Ko jusqu'au tour $milieu, $finale Ko ensuite ($n tours)"
     else
-        echo "  [ECHEC] la memoire libre baisse encore : $debut Ko au tour $milieu, $finale Ko au dernier tour ($n)"; echecs=$((echecs + 1))
+        echo "  [ECHEC] la memoire libre baisse encore : au plus bas $debut Ko jusqu'au tour $milieu, $finale Ko ensuite ($n tours)"; echecs=$((echecs + 1))
     fi
 else
     echo "  [ECHEC] trop peu de tours pour juger la memoire ($n)"; echecs=$((echecs + 1))

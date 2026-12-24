@@ -5,7 +5,8 @@
 #   bios : SeaBIOS ;
 #   uefi : OVMF, le micrologiciel UEFI libre ;
 #   nu   : UEFI, sans controleur PS/2 ni port serie, comme bien des PC recents.
-# Personne ne tape rien : le menu de GRUB part seul, la console s'affiche, puis le bureau.
+# Personne ne tape rien : le menu de GRUB part seul, la console s'affiche, puis le logo
+# anime (il doit changer de luminosite d'une photo a l'autre), puis le bureau.
 # Le disque de chaque PC doit rester identique, octet pour octet (sha256).
 # Usage : outils/test-iso.sh <iso> <dossier de travail>
 set -u
@@ -22,13 +23,13 @@ un() {   # nom, port du moniteur, options de QEMU
     n=$1; port=$2; shift 2
     cp "$T/pc.img" "$T/$n.img"; cp $OVMF/OVMF_VARS_4M.fd "$T/$n.vars"
     echo "aucune photo de la console" > "$T/$n.console"
-    rm -f "build/iso-$n-console.ppm" "build/iso-$n-bureau.ppm"; : > "build/test-iso-$n.txt"
+    rm -f "build/iso-$n-accueil.ppm" "build/iso-$n-console.ppm" "build/iso-$n-bureau.ppm"; : > "build/test-iso-$n.txt"
     qemu-system-x86_64 -m 1024 -display none -no-reboot -monitor tcp:127.0.0.1:$port,server,nowait \
         -drive file="$ISO",format=raw,if=none,id=cle,readonly=on -device qemu-xhci -device usb-storage,drive=cle,bootindex=0 \
         -drive file="$T/$n.img",format=raw,if=none,id=pc -device ahci,id=sata -device ide-hd,drive=pc,bus=sata.0 \
         "$@" < /dev/null > "$T/$n.qemu" 2>&1 &
     echo $! > "$T/$n.pid"
-    console=1; bureau=1; debut=$(date +%s)
+    console=1; bureau=1; rafale=0; debut=$(date +%s)
     while [ $(($(date +%s) - debut)) -lt ${ATTENTE:-240} ] && kill -0 $(cat "$T/$n.pid") 2>/dev/null; do
         vu=0; grep -aq "Pages physiques" "build/test-iso-$n.txt" && vu=1
         printf 'screendump %s\n' "$T/$n.ppm" | nc -q 1 127.0.0.1 $port > /dev/null 2>&1
@@ -40,10 +41,17 @@ un() {   # nom, port du moniteur, options de QEMU
                 console=$r; cp "$T/$n.ppm" "build/iso-$n-console.ppm"; cp "$T/$n.pas" "$T/$n.console"
             fi
         fi
+        if [ $rafale = 0 ] && python3 outils/photo-iso.py accueil "$T/$n.ppm" >> "$T/$n.accueil" 2> /dev/null; then
+            # le logo est la, pour 6 secondes : dix photos de suite, par une seule connexion
+            rafale=1; cp "$T/$n.ppm" "build/iso-$n-accueil.ppm"
+            for i in 0 1 2 3 4 5 6 7 8 9; do printf 'screendump %s\n' "$T/$n-$i.ppm"; sleep 0.3; done |
+                nc -q 1 127.0.0.1 $port > /dev/null 2>&1
+            for i in 0 1 2 3 4 5 6 7 8 9; do python3 outils/photo-iso.py accueil "$T/$n-$i.ppm" >> "$T/$n.accueil" 2> /dev/null; done
+        fi
         if python3 outils/photo-iso.py bureau "$T/$n.ppm" 2> "$T/$n.pourquoi"; then
             cp "$T/$n.ppm" "build/iso-$n-bureau.ppm"; bureau=0; break
         fi
-        sleep 1
+        sleep 0.5
     done
     echo "$console $bureau $(($(date +%s) - debut))" > "$T/$n.fait"
     printf 'quit\n' | nc -q 1 127.0.0.1 $port > /dev/null 2>&1
@@ -60,6 +68,8 @@ dire() { if [ "$1" = 0 ]; then echo "  [ok] $2"; else echo "  [ECHEC] $2"; echec
 for n in bios uefi nu; do
     read -r console bureau secondes < "$T/$n.fait"
     dire $console "$n : la console est a l'ecran"
+    vues=$(sort -un "$T/$n.accueil" | tr '\n' ' ')
+    [ "$(echo $vues | wc -w)" -ge 3 ]; dire $? "$n : le logo LexOS s'anime avant le bureau (luminosites : $vues)"
     dire $bureau "$n : le bureau est a l'ecran, tout seul, apres $secondes s"
     [ $console = 0 ] || cat "$T/$n.console"
     [ $bureau = 0 ] || cat "$T/$n.pourquoi" "$T/$n.qemu"

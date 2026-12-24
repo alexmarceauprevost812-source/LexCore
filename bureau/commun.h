@@ -5,8 +5,14 @@
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define H_BARRE 40      /* la hauteur de la barre des taches */
 
 /* Les deux cotes de LexOS (deux bureaux, au sens d'EWMH) : les programmes Linux, et les
  * programmes Windows que Wine fait rouler. Ctrl+Alt+L passe de l'un a l'autre. */
@@ -30,6 +36,27 @@ static inline unsigned long couleur(Display *d, const char *nom) {
     int ecran = DefaultScreen(d);
     if (!XAllocNamedColor(d, DefaultColormap(d, ecran), nom, &c, &exacte)) return BlackPixel(d, ecran);
     return c.pixel;
+}
+
+/* La place que w garde au bord de l'ecran (EWMH) : tant de points a droite, tant en bas. */
+static inline void reserver(Display *d, Window w, long droite, long bas) {
+    long bords[4] = { 0, droite, 0, bas };              /* gauche, droite, haut, bas */
+    XChangeProperty(d, w, XInternAtom(d, "_NET_WM_STRUT", False), XA_CARDINAL, 32, PropModeReplace, (unsigned char *)bords, 4);
+}
+
+/* Lance une commande du shell. Deux fork : l'application devient la fille d'init, on n'a pas a l'attendre. */
+static inline void lancer(const char *commande) {
+    pid_t p = fork();
+    if (p < 0) { perror("lexos : fork"); return; }
+    if (p == 0) {
+        if (fork() != 0) _exit(0);
+        setsid();
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); if (nul > 2) close(nul); }
+        execl("/bin/sh", "sh", "-c", commande, (char *)NULL);
+        _exit(127);
+    }
+    while (waitpid(p, NULL, 0) < 0 && errno == EINTR) { }
 }
 
 /* Le titre d'une fenetre, en UTF-8 : _NET_WM_NAME, sinon WM_NAME. */

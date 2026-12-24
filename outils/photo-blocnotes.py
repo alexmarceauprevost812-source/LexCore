@@ -8,7 +8,7 @@
 #         outils/photo-blocnotes.py cotes <tire> <linux> <wine>
 #         outils/photo-blocnotes.py programme <nom> <photo d'avant> <photo>
 #   avant : la fenetre du Bloc-notes est ouverte sur le fond trame de X : la barre de
-#           titre bleue du gestionnaire de fenetres, sa barre de menus (le gris des fenetres de Wine,
+#           titre orange du gestionnaire de fenetres, sa barre de menus (le gris des fenetres de Wine,
 #           212,208,200) et, dessous, la zone de texte blanche et vide ;
 #   apres : le texte tape au clavier est dessine en haut de la zone de texte ;
 #   reduit : la fenetre est partie ; revenu : elle est la, au meme endroit, avec son
@@ -21,7 +21,7 @@
 import sys
 
 GRIS = (212, 208, 200)
-BLEU = (31, 78, 121)    # la barre de titre active de bureau/fenetres.c (et de xorg/twmrc)
+CADRE = (184, 74, 0)     # la barre de titre active de bureau/fenetres.c
 
 
 def lire(chemin):
@@ -59,10 +59,10 @@ def trouver_fenetre(rvb):
     return None
 
 
-def titre_bleu(rvb, haut):
-    """La barre de titre du gestionnaire, au-dessus de la barre de menus (au moins 40 % de bleu :
+def titre_actif(rvb, haut):
+    """La barre de titre du gestionnaire, au-dessus de la barre de menus (au moins 40 % de sa couleur :
     celle de la fenetre qui a le clavier est tramee en partie)."""
-    return any(part(rvb, y, 100, 600, BLEU) > 0.4 for y in range(max(0, haut - 60), haut))
+    return any(part(rvb, y, 100, 600, CADRE) > 0.4 for y in range(max(0, haut - 60), haut))
 
 
 def sombres(rvb, x0, y0, x1, y1):
@@ -74,16 +74,16 @@ def cadre(rvb):
     haut = trouver_fenetre(rvb)
     if haut is None:
         return None
-    ligne = next((y for y in range(max(0, haut - 60), haut) if part(rvb, y, 100, 500, BLEU) > 0.95), None)
+    ligne = next((y for y in range(max(0, haut - 60), haut) if part(rvb, y, 100, 500, CADRE) > 0.95), None)
     if ligne is None:
         return None
     gauche = droite = 300
-    while gauche > 0 and rvb(gauche - 1, ligne) == BLEU:
+    while gauche > 0 and rvb(gauche - 1, ligne) == CADRE:
         gauche -= 1
-    while droite < 1023 and rvb(droite + 1, ligne) == BLEU:
+    while droite < 1023 and rvb(droite + 1, ligne) == CADRE:
         droite += 1
     bas = ligne
-    while bas < 735 and rvb(gauche + 1, bas + 1) == BLEU:
+    while bas < 727 and rvb(gauche + 1, bas + 1) == CADRE:
         bas += 1
     return gauche, ligne, droite, bas
 
@@ -112,19 +112,22 @@ def voir(ok, quoi):
         echecs += 1
 
 
+NORMAL, ALLUME, REDUIT = (0x26, 0x28, 0x2d), (0xb8, 0x4a, 0x00), (0x17, 0x18, 0x1b)
+
+
 def boutons(rvb):
     """Les boutons de fenetre de la barre des taches (bureau/barre.c), quelle que soit leur largeur."""
-    vus, dans = [], False
-    for x in range(90, 886):
-        c = rvb(x, 742)
-        if c != (0x0b, 0x1d, 0x33) and not dans:
-            vus.append(c)
-        dans = c != (0x0b, 0x1d, 0x33)
+    vus, debut = [], 160
+    for x in range(161, 891):
+        if rvb(x, 736) != rvb(debut, 736):
+            if x - debut >= 20 and rvb(debut, 736) in (NORMAL, ALLUME, REDUIT):
+                vus.append(rvb(debut, 736))
+            debut = x
     return vus
 
 
-ALLUME = (0x2f, 0x6a, 0xa3)
-TAILLES = {"winemine": (162, 229), "wordpad": (600, 301), "winefile": (768, 577), "winecfg": (418, 474)}
+# winefile prend les trois quarts de la place libre : 1024 - 80 (le dock) sur 768 - 40 (la barre)
+TAILLES = {"winemine": (162, 229), "wordpad": (600, 301), "winefile": (708, 546), "winecfg": (418, 474)}
 
 if len(sys.argv) == 5 and sys.argv[1] == "programme":
     nom = sys.argv[2]
@@ -133,8 +136,8 @@ if len(sys.argv) == 5 and sys.argv[1] == "programme":
     except (OSError, IndexError, ValueError) as e:
         print("  [ECHEC] %s : la photo manque (%s)" % (nom, e))
         sys.exit(1)
-    l = next((x for x in range(1024) if photo(x, 1) != BLEU), 1024)       # Wine ouvre tout en haut a gauche
-    h = next((y for y in range(736) if photo(1, y) != BLEU), 736)
+    l = next((x for x in range(1024) if photo(x, 1) != CADRE), 1024)       # Wine ouvre tout en haut a gauche
+    h = next((y for y in range(728) if photo(1, y) != CADRE), 728)
     n0, n = boutons(avant), boutons(photo)
     couleurs = len({photo(x, y) for y in range(26, h - 5, 2) for x in range(6, l - 6, 2)}) if l > 12 else 0
     voir(len(n) == len(n0) + 1 and n[-1] == ALLUME and abs(l - TAILLES[nom][0]) < 12 and abs(h - TAILLES[nom][1]) < 12
@@ -147,8 +150,8 @@ if len(sys.argv) == 5 and sys.argv[1] == "cotes":
     except (OSError, IndexError, ValueError) as e:
         print("  [ECHEC] les photos des deux cotes manquent (%s)" % e)
         sys.exit(1)
-    bleu = all(linux(x, y)[2] > linux(x, y)[0] + 20 for y in range(5, 300, 7) for x in range(5, 1020, 7))
-    voir(bleu and boutons(linux) == [], "Ctrl+Alt+L : le cote Linux, sans le Bloc-notes ni son bouton")
+    gris = all(abs(linux(x, y)[0] - linux(x, y)[1]) < 3 for y in range(120, 320, 7) for x in range(5, 940, 7))    # le metal du fond
+    voir(gris and boutons(linux) == [], "Ctrl+Alt+L : le cote Linux, sans le Bloc-notes ni son bouton")
     a, b = cadre(tire), cadre(wine)
     voir(a is not None and a == b and boutons(wine) == [ALLUME], "Ctrl+Alt+L encore : le Bloc-notes est revenu a sa place %s" % (b,))
     if a and b:
@@ -188,7 +191,7 @@ except (OSError, IndexError, ValueError) as e:
 haut = trouver_fenetre(avant)
 voir(haut is not None, "la fenetre du Bloc-notes est ouverte (barre de menus grise, zone de texte blanche)")
 if haut is not None:
-    voir(titre_bleu(avant, haut), "lexos-fenetres : le Bloc-notes a sa barre de titre")
+    voir(titre_actif(avant, haut), "lexos-fenetres : le Bloc-notes a sa barre de titre")
     blancs = sum(1 for y in range(haut + 30, haut + 330) for x in range(30, 600) if avant(x, y) == (255, 255, 255))
     voir(blancs > 0.98 * 300 * 570, "la zone de texte est grande (au moins 570 x 300) et vide au depart")
     n_avant, n_apres = sombres(avant, 6, haut, 400, haut + 20), sombres(apres, 6, haut, 400, haut + 20)

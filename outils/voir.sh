@@ -37,9 +37,7 @@ taper() { printf '%s\r' "$1" >&3; sleep 1; }
 attendre 'LexCore est pret'
 taper "sh -i"
 taper "export PATH=/bin:/usr/bin DISPLAY=:0 WINEDEBUG=-all"
-taper "/usr/lib/xorg/Xorg :0 -retro -logfile /tmp/xorg.log > /tmp/xorg.err 2>&1 &"
-# le serveur X est pret quand le fond se pose
-taper "until lexos-fond 2> /dev/null; do sleep 1; done; lexos-bureau > /tmp/bureau.err 2>&1 & sleep 1; echo bureau-lance"
-attendre '^bureau-lance'
+taper "lexos-demarrer &"                 # Xorg, le logo anime, puis le bureau (comme sur la cle USB)
+attendre '^Le bureau de LexOS demarre'
 echo "==> Le bureau est la. Le bouton Linux/Wine, en bas a droite, change de cote. Ferme la fenetre pour finir."
 wait $Q

@@ -160,7 +160,7 @@ REVENU=$PWD/build/blocnotes-revenu.ppm
 TIRE=$PWD/build/blocnotes-tire.ppm
 COTE_LINUX=$PWD/build/blocnotes-cote-linux.ppm
 COTE_WINE=$PWD/build/blocnotes-cote-wine.ppm
-PROGRAMMES="winemine:691 wordpad:661 winefile:631 winecfg:601"   # leur ligne dans le menu du cote Wine
+PROGRAMMES="winemine:683 wordpad:653 winefile:623 winecfg:593"   # leur ligne dans le menu du cote Wine
 X=512; Y=384                                # Xorg met le pointeur au centre
 souris() {                                  # aller en ($1, $2), par pas de 100 au plus
     while [ $X -ne "$1" ] || [ $Y -ne "$2" ]; do
@@ -180,7 +180,7 @@ if attendre 'LexCore est pret' 300; then
     taper "export DISPLAY=:0 WINEDEBUG=-all"
     taper "lexos-bureau > /tmp/bureau.err 2>&1 &"
     sleep 15
-    taper "/opt/wine/lib/wine/i386-windows/notepad.exe > /tmp/notepad.err 2>&1 &"
+    souris 988 330; clic                    # Bloc-notes, dans le dock : le .exe part par le Portail
     t=0                                     # la fenetre vient apres le demarrage de Wine sous TCG
     until photo "$AVANT"; python3 "$(dirname "$0")/photo-blocnotes.py" fenetre "$AVANT"; do
         sleep 15; t=$((t + 15)); [ $t -ge 1200 ] && break
@@ -193,7 +193,7 @@ if attendre 'LexCore est pret' 300; then
         # shellcheck disable=SC2086
         set -- $CADRE                       # gauche haut droite bas
         souris $(($3 + 1 - 4 - 3 - 9 - 42)) $(($2 + 12)); clic; sleep 10; photo "$REDUIT"
-        souris 150 752; clic; sleep 15
+        souris 567 752; clic; sleep 15
         for t in spc o k o k; do moniteur "sendkey $t"; sleep 0.5; done
         sleep 10; photo "$REVENU"
         souris $(($3 - 1)) $(($4 - 1)); moniteur "mouse_button 1"

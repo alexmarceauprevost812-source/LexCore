@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # LexCore - une photo du demarrage de la cle USB (QEMU screendump, PPM).
-# Usage : outils/photo-iso.py console|bureau <photo>
+# Usage : outils/photo-iso.py console|accueil|bureau <photo>
 #   console : du texte sur fond noir ;
-#   bureau  : le degrade bleu de lexos-fond, son titre au centre, et la barre des taches.
+#   accueil : le logo LexOS en neon, au centre d'un ecran noir ; ecrit sa luminosite ;
+#   bureau  : le fond de lexos-fond (sa courbe orange, son logo), la barre des taches et le dock.
 # Le code de sortie dit si c'est bien ca (test-iso attend le bureau en reessayant) ;
 # 2 : la console est la, mais abimee (test-iso n'essaie plus : c'est un echec).
 import sys
@@ -33,11 +34,26 @@ if quoi == "console":
         sys.exit(2)
     sys.exit(0 if noirs > 0.75 and clairs > 0.005 else
              "pas la console : %.2f noir, %.3f clair, %d cases blanches" % (noirs, clairs, blocs))
-# le fond : bleu, lisse d'un bord a l'autre, plus clair en bas qu'en haut
-haut, bas = [rvb(x, 60) for x in (40, 300, 900)], [rvb(x, h - 60) for x in (40, 300, 900)]
-bleu = all(p[2] > p[0] + 10 for p in haut + bas) and max(haut) != min(bas) and sum(bas[0]) > sum(haut[0]) + 20
-titre = sum(min(rvb(x, y)) > 200 for y in range(h // 2 - 60, h // 2 + 10) for x in range(l // 2 - 140, l // 2 + 140))
-barre = rvb(500, h - 15)
-heure = sum(min(rvb(x, y)) > 180 for y in range(h - 26, h - 6) for x in range(l - 64, l - 8))
-if not (bleu and titre > 1500 and sum(barre) < sum(bas[0]) and heure > 40):
-    sys.exit("pas le bureau : fond %s %s, titre %d, barre %s, heure %d" % (haut[0], bas[0], titre, barre, heure))
+
+
+def orange(c):
+    return c[0] > 150 and c[0] > c[1] + 50 > c[2] + 60
+
+
+if quoi == "accueil":
+    # tout est noir, sauf une bande au milieu, ou les traits du logo sont orange
+    bords = max(max(rvb(x, y)) for y in list(range(0, 180, 9)) + list(range(600, h, 9)) for x in range(0, l, 9))
+    traits = [rvb(x, y) for y in range(240, 500, 2) for x in range(160, 860, 2)]
+    traits = [c[0] for c in traits if c[0] > 30 and c[0] > c[1] > c[2]]
+    if bords > 8 or len(traits) < 1500:
+        sys.exit("pas l'accueil : bords %d, %d points du logo" % (bords, len(traits)))
+    print(max(traits))
+    sys.exit(0)
+
+courbe = sum(orange(rvb(x, y)) for y in range(h * 6 // 10, h - 60, 2) for x in range(0, l - 90, 2))
+titre = sum(min(rvb(x, y)) > 200 for y in range(18, 48) for x in range(74, 190))
+barre = sum(rvb(x, h - 40) == (0xff, 0x6a, 0) for x in range(l))
+heure = sum(min(rvb(x, y)) > 180 for y in range(h - 32, h - 6) for x in range(l - 58, l - 2))
+dock = sum(min(rvb(x, y)) > 100 for y in range(260, 276) for x in range(l - 70, l - 2))
+if not (courbe > 600 and titre > 500 and barre == l and heure > 40 and dock > 20):
+    sys.exit("pas le bureau : courbe %d, titre %d, barre %d, heure %d, dock %d" % (courbe, titre, barre, heure, dock))

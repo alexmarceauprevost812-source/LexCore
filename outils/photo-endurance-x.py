@@ -58,14 +58,14 @@ except (OSError, IndexError, ValueError) as e:
 allumes = sum(1 for k in range(0, l2 * h2 * 3, 3 * 7) if apres[k] + apres[k + 1] + apres[k + 2] > 60)
 part = allumes / (l2 * h2 / 7)
 voir(part > 0.25, "l'ecran n'est pas noir (%d %% des points allumes)" % round(part * 100))
-ico = differents(avant, apres, l, 745, 10, 1015, 260)
+ico = differents(avant, apres, l, 745, 10, 940, 260)
 voir(ico > 200, "ico tourne : %d points ont change depuis la photo d'avant" % ico)
 horloge = differents(avant, apres, l, 745, 305, 875, 435)
 voir(horloge > 10, "xclock avance : %d points ont change depuis la photo d'avant" % horloge)
 
 fenetre = subprocess.run([sys.executable, os.path.join(ICI, "photo-blocnotes.py"), "fenetre", sys.argv[3]])
 voir(fenetre.returncode == 0, "cote Wine : le Bloc-notes est toujours la")
-bleus = sum(1 for y in range(10, 435, 5) for x in range(755, 1015, 5)
+bleus = sum(1 for y in range(10, 435, 5) for x in range(755, 940, 5)
             if wine[(y * l + x) * 3] <= wine[(y * l + x) * 3 + 1])       # le lie de vin : toujours plus rouge que vert
 voir(bleus == 0, "cote Wine : ni ico ni xclock (%d points d'une autre couleur)" % bleus)
 sys.exit(1 if echecs else 0)

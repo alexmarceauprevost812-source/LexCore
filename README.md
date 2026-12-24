@@ -39,7 +39,43 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.51 (la clé USB : BIOS et UEFI)
+## État actuel : v0.52 (le bureau noir et orange, le dock, le logo animé)
+
+**Le bureau de LexOS prend le look de lexos-gamer** : métal noir brossé, courbe de lumière orange, barre des tâches aux coins en biais et dock à droite. Tout reste en C, léger, et sans aucune image de départ.
+
+![Le bureau de LexOS : le fond noir et orange, le logo, la barre et le dock](docs/v0.52-bureau.png)
+
+![Le côté Wine : le Bloc-notes, lancé d'un clic dans le dock](docs/v0.52-bloc-notes.png)
+
+- **La barre des tâches** : « Démarrer » avec le L orange, puis au centre les icônes épinglées (le L, Rechercher, Fichiers) et un bouton par fenêtre. À droite, le côté Linux ou Wine et l'heure. Tout ce que la barre faisait avant marche encore.
+- **Rechercher** ouvre un menu où l'on tape un bout du nom, avec ou sans accents ; Entrée lance le programme. Il cherche des deux côtés, Linux et Wine.
+- **Le dock** : une icône et un nom par application. Celle sous la souris s'éclaire en orange. Ses applications viennent de **`/etc/lexos/dock.conf`** (nom | icône | commande), autant qu'on veut, et il se refait tout seul quand le fichier change.
+- **La roulette fait défiler le dock** quand tout n'entre pas : une application par cran, en douceur, sans faire le tour. Une flèche orange dit de quel côté il en reste.
+- **La barre et le dock réservent leur place** (`_NET_WM_STRUT`) : une fenêtre agrandie s'arrête avant eux.
+- **Le logo LexOS en néon** s'allume et respire au centre de l'écran pendant que le bureau démarre dessous (clé USB et `make voir`). Une touche ou un clic le passe.
+- **`lexos-titres`** (nouveau) donne la liste des fenêtres ouvertes, avec leur place : les essais s'en servent pour vérifier les titres.
+
+**En règle :** aucun logo de marque. Les icônes sont dessinées pour LexOS par `outils/icones.py`, et le fond est calculé par `lexos-fond`. Les images de lexos-gamer ne sont pas reprises : son registre des composants ne dit pas d'où elles viennent. Le logo néon reprend le dessin de LexOS-pro (MIT, même auteur).
+
+**Essais :**
+- **`make test-x`** a une deuxième machine pour le dock (`outils/test-dock.sh`) : clic sur chaque application (titre vérifié), fenêtre agrandie, dock.conf de 40 applications, roulette sur le dock et à côté, bouts de liste ;
+- **`make test-wine`** lance le Bloc-notes par le dock, donc par le Portail ;
+- **`make test-iso`** doit voir le logo changer de luminosité avant le bureau.
+
+**Contre-épreuve :** cinq bureaux cassés exprès, chacun dans sa machine : le dock débranché, une mauvaise commande dans dock.conf, la place réservée oubliée, la roulette inversée, la limite de fin oubliée. Les cinq font tomber l'essai, au bon endroit. Une clé USB au logo figé tombe aussi (une seule luminosité vue, contre 5 à 7).
+
+**Trois essais corrigés en chemin** (le bureau était bon, c'est l'essai qui se trompait) :
+- l'endurance graphique jugeait la mémoire sur deux instants. Un petit programme de plus ou de moins à ce moment-là (2492 Ko, mesurés, et rendus au complet) ressemblait à une fuite. Elle compare maintenant le plus bas de chaque moitié ; trois séries avec une vraie baisse tombent encore ;
+- winefile s'ouvre en 708 x 547 au lieu de 768 x 577 : Wine prend les trois quarts de la place libre, et le dock réserve la sienne ;
+- le logo de la clé était photographié trop rarement ; l'essai prend dix photos de suite.
+
+**Limites honnêtes :**
+- « Fichiers » est le gestionnaire de Wine : il s'ouvre du côté Wine. Sans Wine (sur la clé USB), Fichiers et le Bloc-notes sont pâles et ne lancent rien ;
+- le dock montre le fond d'écran au travers, mais pas une fenêtre qu'on glisserait dessous ;
+- le fond suit la taille de l'écran, mais seul le 1024 x 768 est essayé ;
+- dock.conf est relu toutes les deux secondes : un changement n'est pas instantané.
+
+## v0.51 (la clé USB : BIOS et UEFI)
 
 **`make iso-cle` fabrique l'ISO de la clé USB : LexOS démarre en mémoire et affiche son bureau tout seul, sur un PC BIOS ou UEFI, sans rien installer.** Le fichier est `build/lexos-cle.iso` (172 Mo). **Ce n'est pas encore le moment de l'essayer sur un vrai PC** : l'horloge et le guide viennent d'abord.
 
