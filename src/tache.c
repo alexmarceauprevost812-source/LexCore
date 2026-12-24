@@ -344,6 +344,7 @@ void tache_attendre_es(uint32_t generation, const void *cle, uint32_t ms) {
 void tache_es_signaler(const void *cle) {
     uint32_t f = irq_couper();
     es_generation++;
+    if (!courante) { irq_restaurer(f); return; }   /* une touche ou la souris, avant le multitache : personne n'attend */
     struct tache *t = courante;
     do {
         if (t->attend_es && t->etat == ENDORMIE && (!cle || !t->attend_cle || t->attend_cle == cle)) {

@@ -274,6 +274,7 @@ test: all
 	$(MAKE) --no-print-directory test-verrou
 	$(MAKE) --no-print-directory test-horloge
 	$(MAKE) --no-print-directory test-materiel
+	$(MAKE) --no-print-directory test-impatient
 	$(MAKE) --no-print-directory test-iso
 	$(MAKE) --no-print-directory test-x
 
@@ -297,6 +298,10 @@ $(MEMOIRE): $(DISQUE) outils/disque-memoire.sh outils/disque.sh
 	sh outils/disque-memoire.sh $(RACINE) $@
 test-verrou: all $(MEMOIRE)
 	sh outils/test-verrou.sh $(NOYAU) $(MEMOIRE) $(dir $(RACINE))
+
+# La souris et le clavier pendant le demarrage, avant que le multitache soit pret
+test-impatient: all $(MEMOIRE)
+	sh outils/test-impatient.sh $(NOYAU) $(MEMOIRE)
 
 # Le resume du materiel, sur un PC complet et sur un PC sans disque ni PS/2
 test-materiel: all $(MEMOIRE)
@@ -388,4 +393,4 @@ test-wine: all
 clean:
 	rm -rf build
 
-.PHONY: test-materiel test-horloge voir test-verrou iso-cle test-iso all run test test-pio test-panne test-texte test-arret test-lent test-x test-endurance test-endurance-wine test-endurance-x test-wine clean
+.PHONY: test-impatient test-materiel test-horloge voir test-verrou iso-cle test-iso all run test test-pio test-panne test-texte test-arret test-lent test-x test-endurance test-endurance-wine test-endurance-x test-wine clean

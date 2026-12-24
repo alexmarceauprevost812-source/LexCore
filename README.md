@@ -39,7 +39,18 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.54 (le matériel trouvé, et le guide de la clé USB)
+## État actuel : v0.55 (bouger la souris pendant le démarrage)
+
+**Bouger la souris ou taper une touche au début du démarrage faisait planter LexCore** (« PANIQUE, faute de page »). Trouvé par Alex, du premier coup, avec `make voir`. À chaque geste, le noyau réveille les programmes qui l'attendent. Mais pendant les premières secondes, le multitâche n'est pas encore prêt, et il cherchait dans une liste qui n'existait pas. Un vrai PC aurait planté pareil.
+
+- **Corrigé** : avant le multitâche, un geste n'a personne à réveiller, et le démarrage continue.
+- **Pourquoi les essais ne l'avaient pas vu** : personne n'y touchait à rien avant « LexCore est prêt ».
+
+**Essais :** `make test-impatient` (nouveau, dans `make test`) démarre deux machines pendant que quelqu'un d'impatient bouge et clique dans l'une, et tape des lettres, Entrée et Ctrl+C dans l'autre, sans arrêt. Le démarrage complet, celui de `make voir`, a aussi été essayé comme ça à la main : 126 essais sur 126.
+
+**Contre-épreuve :** le noyau v0.54 tombe à la souris et au clavier, à la même adresse que sur la photo d'Alex.
+
+## v0.54 (le matériel trouvé, et le guide de la clé USB)
 
 **La clé USB est prête pour un premier essai sur un vieux PC.** Le guide, en mots simples : **[docs/essai-vraie-machine.md](docs/essai-vraie-machine.md)**.
 
