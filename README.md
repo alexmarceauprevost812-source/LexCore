@@ -39,7 +39,21 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.55 (bouger la souris pendant le démarrage)
+## État actuel : v0.56 (la souris marche dans la fenêtre, sans cliquer)
+
+**Dans la fenêtre de `make voir`, la souris ne bougeait pas tant qu'on n'avait pas cliqué dedans** (trouvé par Alex). Une souris PS/2 envoie des petits pas, et QEMU ne les donne qu'à une fenêtre qui a « attrapé » la souris. LexCore sait maintenant lire la **position exacte** que la fenêtre connaît : le pointeur de LexOS va où est celui de Windows, sans clic.
+
+- **`src/vmmouse.c`** (nouveau) parle à la machine virtuelle par le protocole vmmouse, que QEMU offre d'office. `/dev/input/event2` montre ces positions comme une tablette, et Xorg la lit à côté de la souris PS/2.
+- **Un vrai PC n'y touche pas** : le port n'est essayé que si le processeur se dit virtuel (CPUID), et seulement quand Xorg ouvre `event2`. La souris PS/2 y reste comme avant.
+- **Les petits pas marchent encore** dans la même machine. QEMU ajoute un faux pas à chaque geste ; il est enlevé, sinon le pointeur dériverait.
+
+**Essais :** `make test-souris` (nouveau, dans `make test`) compare des photos de deux machines, au point près. Avec vmmouse : la position, les petits pas, puis un clic qui ouvre Démarrer. Sans vmmouse, comme un vrai PC : les petits pas et le clic.
+
+**Contre-épreuves :** le faux pas laissé (le pointeur dérive d'un point), la position redite à chaque clic (le clic tombe ailleurs), vmmouse jamais allumée : les trois tombent.
+
+**Limites :** VirtualBox n'offre pas vmmouse ; il faut y choisir « Souris PS/2 » et cliquer dans la fenêtre. L'essai en fenêtre a été fait avec une souris simulée.
+
+## v0.55 (bouger la souris pendant le démarrage)
 
 **Bouger la souris ou taper une touche au début du démarrage faisait planter LexCore** (« PANIQUE, faute de page »). Trouvé par Alex, du premier coup, avec `make voir`. À chaque geste, le noyau réveille les programmes qui l'attendent. Mais pendant les premières secondes, le multitâche n'est pas encore prêt, et il cherchait dans une liste qui n'existait pas. Un vrai PC aurait planté pareil.
 

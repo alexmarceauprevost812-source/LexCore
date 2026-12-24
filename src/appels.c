@@ -190,7 +190,7 @@ static int32_t sys_write(int fd, uint32_t tampon, uint32_t taille) {
         return (int32_t)taille;
     }
     if (o->type == OBJ_PERIPH && o->peripherique == PERIPH_FB) return fb_lire_ecrire(o, tampon, taille, 1);
-    if (o->type == OBJ_PERIPH && o->peripherique == PERIPH_EVDEV) return -EINVAL;   /* pas d'evenements injectes */
+    if (o->type == OBJ_PERIPH && (o->peripherique == PERIPH_EVDEV || o->peripherique == PERIPH_ABSOLUE)) return -EINVAL;   /* pas d'evenements injectes */
     if (o->type == OBJ_PERIPH) return (int32_t)taille;        /* tout est jete */
     if (o->type == OBJ_COMPTEUR) {
         if (taille < 8) return -EINVAL;
@@ -326,6 +326,7 @@ static const struct { const char *chemin; int genre; uint32_t numero; } peripher
     { "/dev/tty1",    PERIPH_TTY,    0x0401 },
     { "/dev/ptmx",    PERIPH_PTMX,   0x0502 },     /* les pseudo-terminaux (pty.c) ; /dev/pts/N plus bas */
     { "/dev/input/event0", PERIPH_EVDEV,  0x0D40 },
+    { "/dev/input/event2", PERIPH_ABSOLUE, 0x0D42 },   /* la souris d'une fenetre : des positions */
     { "/dev/input/event1", PERIPH_TOUCHES, 0x0D41 },   /* le clavier en evdev (touches.c) */
     { "/proc/meminfo", PERIPH_MEMINFO, 0 },     /* fichiers ordinaires de taille 0, comme sous Linux */
     { "/proc/stat",    PERIPH_STAT,    0 },
@@ -343,7 +344,7 @@ static int peripherique_de(const char *chemin, uint32_t *numero);
 static int virtuel_cache(const char *chemin) {
     const struct enclos *e = enclos_courant();
     int g = e ? peripherique_de(chemin, 0) : 0;   /* l'ecran et la souris : seulement si l'enclos les nomme */
-    if ((g == PERIPH_FB || g == PERIPH_SOURIS || g == PERIPH_EVDEV || g == PERIPH_TTY || g == PERIPH_TOUCHES) && !enclos_nomme(e, chemin)) return 1;
+    if ((g == PERIPH_FB || PERIPH_EST_SOURIS(g) || g == PERIPH_TTY || g == PERIPH_TOUCHES) && !enclos_nomme(e, chemin)) return 1;
     return e && enclos_juger(e, chemin) == ENCLOS_INVISIBLE;
 }
 
@@ -485,8 +486,8 @@ static int32_t peripherique_lire(struct objet *o, uint32_t tampon, uint32_t tail
     if (o->peripherique == PERIPH_FB) return fb_lire_ecrire(o, tampon, taille, 0);
     if (o->peripherique == PERIPH_TOUCHES)
         return touches_lire(&o->position, (uint8_t *)tampon, taille, o->drapeaux & O_NONBLOCK);
-    if (o->peripherique == PERIPH_SOURIS || o->peripherique == PERIPH_EVDEV)
-        return souris_lire(o->peripherique == PERIPH_SOURIS ? SOURIS_MICE : SOURIS_EVDEV, &o->position,
+    if (PERIPH_EST_SOURIS(o->peripherique))
+        return souris_lire(PERIPH_GENRE_SOURIS(o->peripherique), &o->position,
                            (uint8_t *)tampon, taille, o->drapeaux & O_NONBLOCK);
     if (o->peripherique == PERIPH_NUL) return 0;            /* fin de fichier tout de suite */
     if (o->peripherique == PERIPH_HASARD) return sys_getrandom(tampon, taille);
@@ -505,7 +506,7 @@ static int32_t ouvrir(int dossier_fd, uint32_t chemin_u, int drapeaux, uint32_t 
     if (genre == PERIPH_VIDER_CACHE && ((drapeaux & 3) != O_WRONLY || identite_courante()->euid != 0))
         return -EACCES;                                                       /* comme Linux : 0200, root */
     if (genre == PERIPH_FB && !console_fb()) return -ENODEV;                  /* pas d'ecran graphique */
-    if ((genre == PERIPH_SOURIS || genre == PERIPH_EVDEV) && !souris_presente()) return -ENODEV;
+    if (PERIPH_EST_SOURIS(genre) && !souris_presente()) return -ENODEV;
     if (genre == PERIPH_TTY && chemin[8] == 0 && pty_de_session(tache_processus()->sid) >= 0)
         genre = PERIPH_PTS;                    /* /dev/tty sous xterm : le pseudo-terminal de la session */
     if (genre == PERIPH_PTMX || genre == PERIPH_PTS) {
@@ -530,8 +531,9 @@ static int32_t ouvrir(int dossier_fd, uint32_t chemin_u, int drapeaux, uint32_t 
         if (!o) return -ENOMEM;
         o->peripherique = genre;
         if (genre == PERIPH_TOUCHES) o->position = touches_position_depart();
-        if (genre == PERIPH_SOURIS || genre == PERIPH_EVDEV)      /* rien de vieux : a partir de maintenant */
-            o->position = souris_position_depart(genre == PERIPH_SOURIS ? SOURIS_MICE : SOURIS_EVDEV);
+        if (genre == PERIPH_ABSOLUE) souris_absolue_allumer();
+        if (PERIPH_EST_SOURIS(genre))      /* rien de vieux : a partir de maintenant */
+            o->position = souris_position_depart(PERIPH_GENRE_SOURIS(genre));
         copier_chaine(o->chemin, chemin);
         int fd = installer(o, 0, drapeaux & O_CLOEXEC);
         if (fd < 0) objet_lacher(o);
@@ -1224,7 +1226,8 @@ static int32_t sys_ioctl(int fd, uint32_t commande, uint32_t arg) {
     if (o->type == OBJ_CONSOLE) return terminal_ioctl(commande, arg);
     if (o->type == OBJ_PTY) return pty_ioctl(o, commande, arg);
     if (o->type == OBJ_PERIPH && o->peripherique == PERIPH_FB) return fb_ioctl(commande, arg);
-    if (o->type == OBJ_PERIPH && o->peripherique == PERIPH_EVDEV) return souris_ioctl(commande, arg);
+    if (o->type == OBJ_PERIPH && (o->peripherique == PERIPH_EVDEV || o->peripherique == PERIPH_ABSOLUE))
+        return souris_ioctl(PERIPH_GENRE_SOURIS(o->peripherique), commande, arg);
     if (o->type == OBJ_PERIPH && o->peripherique == PERIPH_TOUCHES) return touches_ioctl(commande, arg);
     if (commande == 0x541B && o->type == OBJ_PRISE) {  /* FIONREAD */
         if (!memoire_ok(arg, 4)) return -EFAULT;
@@ -1375,7 +1378,7 @@ static int32_t sys_epoll_ctl(int epfd, int op, int fd, uint32_t evenement) {
     if (!e || !o) return -EBADF;
     if (e->type != OBJ_VEILLE) return -EINVAL;
     if (o->type == OBJ_FICHIER || (o->type == OBJ_PERIPH && o->peripherique != PERIPH_SOURIS
-                                   && o->peripherique != PERIPH_EVDEV && o->peripherique != PERIPH_TOUCHES))
+                                   && o->peripherique != PERIPH_EVDEV && o->peripherique != PERIPH_ABSOLUE && o->peripherique != PERIPH_TOUCHES))
         return -EPERM;                         /* comme Linux : fichiers, /dev/null, /dev/fb0 n'attendent jamais */
     uint32_t quoi = 0;
     uint64_t donnee = 0;

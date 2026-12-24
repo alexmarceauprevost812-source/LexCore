@@ -6,7 +6,7 @@
 #     test-wine (s'il existe) ; il est jete a la fin : on peut tout casser sans risque ;
 #   - Xorg et le bureau partent tout seuls ;
 #   - KVM quand il est permis (bien plus vite), sinon l'emulation (TCG).
-# Dans la fenetre : Ctrl+Alt+G rend la souris a Windows. Fermer la fenetre arrete tout.
+# Dans la fenetre, la souris marche sans cliquer des que le bureau est la. Fermer la fenetre arrete tout.
 # Usage : outils/voir.sh <iso> <racine du disque> <dossier de Wine prepare>
 # VOIR_AFFICHAGE=none et VOIR_QEMU="..." : pour l'essayer sans fenetre.
 set -u
@@ -39,5 +39,5 @@ taper "sh -i"
 taper "export PATH=/bin:/usr/bin DISPLAY=:0 WINEDEBUG=-all"
 taper "lexos-demarrer &"                 # Xorg, le logo anime, puis le bureau (comme sur la cle USB)
 attendre '^Le bureau de LexOS demarre'
-echo "==> Le bureau est la. Le bouton Linux/Wine, en bas a droite, change de cote. Ferme la fenetre pour finir."
+echo "==> Le bureau est la : la souris marche sans cliquer. Le bouton Linux/Wine, en bas a droite, change de cote. Ferme la fenetre pour finir."
 wait $Q

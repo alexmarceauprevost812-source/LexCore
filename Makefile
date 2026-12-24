@@ -275,6 +275,7 @@ test: all
 	$(MAKE) --no-print-directory test-horloge
 	$(MAKE) --no-print-directory test-materiel
 	$(MAKE) --no-print-directory test-impatient
+	$(MAKE) --no-print-directory test-souris
 	$(MAKE) --no-print-directory test-iso
 	$(MAKE) --no-print-directory test-x
 
@@ -302,6 +303,10 @@ test-verrou: all $(MEMOIRE)
 # La souris et le clavier pendant le demarrage, avant que le multitache soit pret
 test-impatient: all $(MEMOIRE)
 	sh outils/test-impatient.sh $(NOYAU) $(MEMOIRE)
+
+# La souris dans une fenetre : elle suit sans clic (vmmouse) ; et comme sur un vrai PC, sans vmmouse
+test-souris: all $(CLE)
+	sh outils/test-souris.sh $(CLE)
 
 # Le resume du materiel, sur un PC complet et sur un PC sans disque ni PS/2
 test-materiel: all $(MEMOIRE)
@@ -393,4 +398,4 @@ test-wine: all
 clean:
 	rm -rf build
 
-.PHONY: test-impatient test-materiel test-horloge voir test-verrou iso-cle test-iso all run test test-pio test-panne test-texte test-arret test-lent test-x test-endurance test-endurance-wine test-endurance-x test-wine clean
+.PHONY: test-souris test-impatient test-materiel test-horloge voir test-verrou iso-cle test-iso all run test test-pio test-panne test-texte test-arret test-lent test-x test-endurance test-endurance-wine test-endurance-x test-wine clean

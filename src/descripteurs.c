@@ -45,8 +45,8 @@ uint16_t objet_etat(struct objet *o) {
     }
     case OBJ_PERIPH:                           /* la souris : pret si un evenement attend */
         if (o->peripherique == PERIPH_TOUCHES) return (touches_prete(o->position) ? 0x001 : 0) | 0x004;
-        if (o->peripherique == PERIPH_SOURIS || o->peripherique == PERIPH_EVDEV)
-            return (souris_prete(o->peripherique == PERIPH_SOURIS ? SOURIS_MICE : SOURIS_EVDEV, o->position) ? 0x001 : 0) | 0x004;
+        if (PERIPH_EST_SOURIS(o->peripherique))
+            return (souris_prete(PERIPH_GENRE_SOURIS(o->peripherique), o->position) ? 0x001 : 0) | 0x004;
         return 0x001 | 0x004;
     default:
         return 0x001 | 0x004;                  /* fichiers, /dev : toujours prets */
@@ -63,8 +63,8 @@ uint32_t objet_evenements(struct objet *o, int sortie) {
     case OBJ_VEILLE:   return sortie ? 0 : veille_evenements(o->veille);
     case OBJ_PERIPH:
         if (!sortie && o->peripherique == PERIPH_TOUCHES) return touches_evenements();
-        if (!sortie && (o->peripherique == PERIPH_SOURIS || o->peripherique == PERIPH_EVDEV))
-            return souris_evenements(o->peripherique == PERIPH_SOURIS ? SOURIS_MICE : SOURIS_EVDEV);
+        if (!sortie && PERIPH_EST_SOURIS(o->peripherique))
+            return souris_evenements(PERIPH_GENRE_SOURIS(o->peripherique));
         return 0;
     default:           return 0;
     }
