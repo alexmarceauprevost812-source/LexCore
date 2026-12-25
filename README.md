@@ -64,6 +64,21 @@ Et comme une page partagée retourne sur le disque, **un programme sans le droit
 - une course entre deux fils du même programme (l'un enlève la page pendant que le noyau y copie) n'est pas éprouvée ;
 - la même relecture a noté d'autres points, pas encore corrigés : une copie de texte sans limite dans le noyau, le serveur X lancé sans clé d'accès, ses journaux dans `/tmp`. Une deuxième faille annoncée (une panique du noyau) a été vérifiée : elle était fausse, le noyau répond EFAULT.
 
+**Après la v0.64 : deux réparations, sans changer le numéro.**
+
+*L'Atelier refuse un chemin trop long* (`bureau/atelier.c`). Pour préparer un fichier, l'Atelier collait `.neuf` au bout d'un chemin sans regarder s'il restait de la place. Il mesure maintenant avant, et n'écrit rien si le chemin ne tient pas. C'est Bébitre, l'outil d'Alex qui relit le code, qui a montré la ligne. Limite : le cas du chemin trop long lui-même n'a pas été joué.
+
+*Le pilote de secours du disque attend en vraies secondes* (`src/disque.c`). C'est le vieux pilote (ATA PIO), celui qui sert quand le PC n'a pas de carte AHCI. Pour savoir si le disque avait fini, il le regardait un million de fois, puis abandonnait. Sur une machine simulée, un million de regards passent en une fraction de seconde : un disque qui prend juste un peu de temps à vider sa mémoire se faisait traiter de disque en panne, et `fsync` répondait par une erreur. GitHub est tombé là une fois (« enfant 2 : etat 400 » dans `make test-pio`). Le pilote donne maintenant 30 vraies secondes, comptées à l'horloge du processeur ; c'est ce que la norme ATA laisse à une commande. Si l'horloge n'a pas pu être mesurée, il retombe sur un compte de regards, trente fois plus long qu'avant.
+
+**La preuve.** Un banc qui retarde le vidage du disque du côté de la machine hôte. Ancien noyau : à 300 ms de retard, le même message que GitHub ; à 1,5 s, 10 lignes tombent ; à 4 s, 17. Noyau réparé : aucune, à 0, 300, 1 500 et 4 000 ms. La commande exacte de GitHub passe ici, et GitHub est vert.
+
+**Limites honnêtes :**
+- un disque vraiment mort fait maintenant attendre 30 secondes, au lieu d'une fraction de seconde ;
+- le banc du disque lent n'est pas dans le dépôt : ce n'est pas encore un essai permanent ;
+- le pilote AHCI compte encore certaines attentes en tours (`src/ahci.c`) : pas touché ;
+- trois hoquets sont arrivés une seule fois chacun pendant ces batteries, et le passage suivant était vert ; aucun essai n'a été adouci pour eux : une sieste de 10 ms en retard de 29 ms (limite : 25), pas expliquée ; le bureau jamais venu dans l'essai de la souris, très probablement parce qu'un autre gros essai tournait en même temps ; la première lettre tapée juste après « LexCore est pret » perdue dans `test-lent`, avec une piste dans le noyau, pas prouvée ;
+- après ces deux réparations, les essais du serveur X au complet et les deux endurances n'ont pas été refaits ici ; `make test` l'a été ici et sur GitHub, `make test-wine` sur GitHub seulement, et l'essai du bureau Wine sur le banc rapide.
+
 ## v0.63 (le bureau du côté Wine, et l'Atelier)
 
 **Le côté Wine a maintenant un vrai bureau.** Ces morceaux ont été écrits par Alex avec une autre session de Claude, sur un Linux ordinaire ; ils ont été relus ici, compilés à part, puis essayés un à un sur LexCore avant d'être placés.
