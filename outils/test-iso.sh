@@ -34,7 +34,9 @@ un() {   # nom, port du moniteur, options de QEMU
         vu=0; grep -aq "Pages physiques" "build/test-iso-$n.txt" && vu=1
         printf 'screendump %s\n' "$T/$n.ppm" | nc -q 1 127.0.0.1 $port > /dev/null 2>&1
         # le journal lu avant la photo : elle montre au moins ce qui y est (et plus le menu de GRUB)
-        if [ $console != 2 ] && { [ $n = nu ] || [ $vu = 1 ]; }; then
+        # la console n'est cherchee qu'avant le logo : apres lui, elle ne revient plus, et le bureau a moitie
+        # dessine (sa grande horloge blanche sur du noir) passerait pour une console aux cases blanches
+        if [ $console != 2 ] && [ $rafale = 0 ] && { [ $n = nu ] || [ $vu = 1 ]; }; then
             python3 outils/photo-iso.py console "$T/$n.ppm" 2> "$T/$n.pas"; r=$?
             [ $n = nu ] && [ $r = 2 ] && r=1    # sans journal, le menu de GRUB peut passer pour des cases blanches
             if [ $r != 1 ] && { [ $console = 1 ] || [ $r = 2 ]; }; then
