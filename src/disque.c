@@ -7,6 +7,7 @@
 #include "interruptions.h"
 #include "io.h"
 #include "ahci.h"
+#include "compteur.h"
 #include "memoire.h"
 
 void *memcpy(void *dest, const void *src, __SIZE_TYPE__ n);     /* memfonctions.c */
@@ -79,21 +80,36 @@ static int present;
 
 static void pause_400ns(void) { for (int i = 0; i < 4; i++) inb(CONTROLE); }
 
+/* La patience se compte en temps, pas en tours de boucle : un tour ne dure pas pareil partout
+ * (dans une machine virtuelle, un million de lectures du port passent en une fraction de seconde),
+ * et un disque a le droit de prendre des secondes, surtout pour vider son cache. Abandonner trop
+ * tot, c'est dire « erreur de disque » a un disque qui marche. */
+#define PATIENCE_S    30                       /* la norme ATA laisse jusqu'a 30 s a une commande */
+#define PATIENCE_TOURS 30000000u               /* sans compteur de temps : a peu pres 1 microseconde par lecture */
+
+static int a_bout(uint64_t debut, uint32_t tours) {
+    uint32_t par_10ms = tsc_par_tic();
+    if (par_10ms) return horloge_tsc() - debut > (uint64_t)par_10ms * (100 * PATIENCE_S);
+    return tours >= PATIENCE_TOURS;
+}
+
 static int attendre_libre(void) {
-    for (uint32_t i = 0; i < 1000000; i++) {
+    uint64_t debut = horloge_tsc();
+    for (uint32_t i = 0; ; i++) {
         uint8_t e = inb(R_ETAT);
         if (!(e & ETAT_BSY)) return (e & (ETAT_ERR | ETAT_DF)) ? -1 : 0;
+        if ((i & 1023) == 1023 && a_bout(debut, i)) return -1;
     }
-    return -1;
 }
 
 static int attendre_donnees(void) {
-    for (uint32_t i = 0; i < 1000000; i++) {
+    uint64_t debut = horloge_tsc();
+    for (uint32_t i = 0; ; i++) {
         uint8_t e = inb(R_ETAT);
         if (e & (ETAT_ERR | ETAT_DF)) return -1;
         if (!(e & ETAT_BSY) && (e & ETAT_DRQ)) return 0;
+        if ((i & 1023) == 1023 && a_bout(debut, i)) return -1;
     }
-    return -1;
 }
 
 static void lire_mots(uint16_t *dest, int n) {
