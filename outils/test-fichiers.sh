@@ -31,7 +31,7 @@ souris() {
 }
 clic() { ajouter "QEMU=mouse_button 1"; ajouter "QEMU=mouse_button 0"; ajouter "PAUSE=3"; }
 photo() { ajouter "PHOTO=$S-$1.ppm"; }
-touches() { suite=""; for t in "$@"; do suite="$suite|sendkey $t"; done; ajouter "SUITE=${suite#|}"; ajouter "PAUSE=${ATTENTE:-3}"; }
+touches() { suite=""; for t in "$@"; do suite="$suite|sendkey $t"; done; ajouter "SUITE=${suite#|}"; ajouter "PAUSE=${PAUSE_TOUCHES:-3}"; }
 lire() { ajouter "echo lu-$1; $2; echo fin-$1"; }
 C=/root/.local/share/Trash
 ajouter "cd /root; echo un > notes.txt; echo deux > photo.png; echo trois > zebre.mp3; cd /"

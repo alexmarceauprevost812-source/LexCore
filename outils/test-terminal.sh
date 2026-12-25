@@ -34,7 +34,7 @@ souris() {
 }
 clic() { ajouter "QEMU=mouse_button 1"; ajouter "QEMU=mouse_button 0"; ajouter "PAUSE=3"; }
 photo() { ajouter "PHOTO=$S-$1.ppm"; }
-touches() { suite=""; for t in "$@"; do suite="$suite|sendkey $t"; done; ajouter "SUITE=${suite#|}"; ajouter "PAUSE=${ATTENTE:-3}"; }
+touches() { suite=""; for t in "$@"; do suite="$suite|sendkey $t"; done; ajouter "SUITE=${suite#|}"; ajouter "PAUSE=${PAUSE_TOUCHES:-3}"; }
 taper() {    # une touche par lettre, puis Entree (le clavier est canadien-francais : $ est Maj+4)
     # shellcheck disable=SC2046
     touches $(echo "$1" | sed 's/./& /g; s/   / spc /g; s/\$/shift-4/g; s/=/equal/g; s/\./dot/g') ret
