@@ -25,7 +25,13 @@ else
     sleep "$1"
 fi
 shift
+# Le moniteur de QEMU : au plus 5 s pour s'y brancher. S'il ne repond plus, on le dit au lieu d'attendre
+# deux minutes a chaque pas sans rien dire. Avec SORTIE, l'heure de chaque pas va dans <SORTIE>-pas.txt :
+# quand un essai fige sur une autre machine, on voit ou.
+moniteur() { nc -w 5 -q "$1" 127.0.0.1 "${MONITEUR:-15454}" > /dev/null || [ "$c" = QEMU=quit ] || echo "  [moniteur] QEMU ne repond pas ($c)" >&2; }
+PAS=""; [ -n "${SORTIE:-}" ] && PAS="${SORTIE%.txt}-pas.txt" && : > "$PAS"
 for c in "$@"; do
+    [ -n "$PAS" ] && printf '%s %.60s\n' "$(date +%T)" "$c" >> "$PAS"
     case "$c" in
         "^C") printf '\003' ;;
         "^D") printf '\004' ;;
@@ -33,12 +39,12 @@ for c in "$@"; do
         PAUSE=*) sleep "${c#PAUSE=}"; continue ;;
         BUREAU) sh "$(dirname "$0")/bureau-pret.sh" "${MONITEUR:-15454}"; continue ;;
         PHOTO=*) rm -f "${c#PHOTO=}"
-                 printf 'screendump %s\n' "${c#PHOTO=}" | nc -q 2 127.0.0.1 "${MONITEUR:-15454}" > /dev/null
+                 printf 'screendump %s\n' "${c#PHOTO=}" | moniteur 2
                  sleep 1; continue ;;
-        QEMU=*)  printf '%s\n' "${c#QEMU=}" | nc -q 1 127.0.0.1 "${MONITEUR:-15454}" > /dev/null
+        QEMU=*)  printf '%s\n' "${c#QEMU=}" | moniteur 1
                  sleep 0.5; continue ;;
         SUITE=*) printf '%s\n' "${c#SUITE=}" | tr '|' '\n' | while IFS= read -r l; do printf '%s\n' "$l"; sleep 0.2; done |
-                     nc -q 1 127.0.0.1 "${MONITEUR:-15454}" > /dev/null
+                     moniteur 1
                  continue ;;
         *) printf '%b\r' "$c" ;;
     esac

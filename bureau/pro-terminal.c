@@ -766,9 +766,10 @@ static void clavier(XKeyEvent *e) {
     if (menu_ouvert && k == XK_Escape) { ouvrir_menu(0); return; }
     if (!(e->state & ControlMask)) return;
     if (k == XK_b || k == XK_B) {
+        /* prendre tout le clavier degele aussi celui que Ctrl+B a gele ; refuse, on le degele nous-memes */
+        if (XGrabKeyboard(d, fen, False, GrabModeAsync, GrabModeAsync, e->time) != GrabSuccess) { XAllowEvents(d, AsyncKeyboard, e->time); return; }
         prefixe = 1;
         prefixe_ms = maintenant_ms() + PREFIXE_MS;
-        XGrabKeyboard(d, fen, False, GrabModeAsync, GrabModeAsync, e->time);
         dessiner_etat();
         montrer(0, hauteur - H_ETAT, largeur, H_ETAT);
     } else if (k == XK_Page_Down || k == XK_KP_Page_Down) aller((courant + 1) % nb_onglets);
@@ -872,10 +873,12 @@ static XftColor teinte(const char *nom) {
     return c;
 }
 
-static void attraper(KeySym k) {                /* Ctrl+k, meme avec VerrNum ou VerrMaj */
+/* Ctrl+k, meme avec VerrNum ou VerrMaj. Ctrl+B gele le clavier (GrabModeSync) : la touche d'apres attend
+ * dans le serveur que clavier() ait pris tout le clavier. Sans ca, sur une machine lente, elle part au volet. */
+static void attraper(KeySym k) {
     static const unsigned plus[] = { 0, LockMask, Mod2Mask, LockMask | Mod2Mask, ShiftMask, ShiftMask | Mod2Mask };
     KeyCode c = XKeysymToKeycode(d, k);
-    for (int i = 0; c && i < (k == XK_equal ? 6 : 4); i++) XGrabKey(d, c, ControlMask | plus[i], fen, False, GrabModeAsync, GrabModeAsync);
+    for (int i = 0; c && i < (k == XK_equal ? 6 : 4); i++) XGrabKey(d, c, ControlMask | plus[i], fen, False, GrabModeAsync, k == XK_b ? GrabModeSync : GrabModeAsync);
 }
 
 static void creer_fenetre(void) {
