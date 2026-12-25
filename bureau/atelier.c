@@ -73,8 +73,7 @@ static void chemin_de(char *but, size_t place, const char *nom) { snprintf(but, 
 /* Ouvre <nom>.neuf ; garder() le met a la place de l'ancien, au proprietaire du dossier. */
 static FILE *commencer(const char *nom) {
     char c[400];
-    chemin_de(c, sizeof c, nom);
-    strcat(c, ".neuf");
+    if (snprintf(c, sizeof c, "%s/%s.neuf", atelier, nom) >= (int)sizeof c) return NULL;    /* un chemin trop long : on n'ecrit pas */
     if (!vrai_dossier(atelier)) return NULL;
     unlink(c);                                          /* un reste d'une panne ; un lien s'efface sans etre suivi */
     return ouvrir_neuf(c);
