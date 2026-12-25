@@ -9,7 +9,7 @@ int partage_anonyme(uint32_t *rep, uint32_t debut, uint32_t taille);
 
 /* Un morceau de fichier, le meme pour tous les processus qui l'associent. 0 ou -12. */
 int partage_fichier(uint32_t *rep, uint32_t debut, uint32_t taille, const struct fichier_info *f,
-                    uint32_t page_fichier, int ecriture);
+                    uint32_t page_fichier, int ecriture, int peut_ecrire);
 
 void partage_synchroniser(void);       /* msync : tout reecrire dans les fichiers */
 void partage_ramasser(void);           /* liberer (et reecrire) ce que plus personne n'utilise */

@@ -83,7 +83,7 @@ static int agrandir(struct objet_partage *o, uint32_t nb) {
 }
 
 static int partage_fichier_seul(uint32_t *rep, uint32_t debut, uint32_t taille, const struct fichier_info *f,
-                    uint32_t page_fichier, int ecriture) {
+                    uint32_t page_fichier, int ecriture, int peut_ecrire) {
     struct objet_partage *o = trouver(f->inode);
     if (!o) {
         o = kmalloc(sizeof *o);
@@ -96,7 +96,10 @@ static int partage_fichier_seul(uint32_t *rep, uint32_t debut, uint32_t taille, 
     uint32_t nb = taille / TAILLE_PAGE;
     if (agrandir(o, page_fichier + nb) < 0) { partage_ramasser(); return -12; }
     if (ecriture) o->ecrit = 1;
-    uint32_t drapeaux = PAGE_UTILISATEUR | PAGE_PARTAGEE | PAGE_ECRITURE;  /* mprotect ne protege pas encore */
+    /* En lecture seule si le fichier est ouvert sans le droit d'ecrire : sinon un programme changerait,
+     * en memoire puis sur le disque, un fichier qu'il n'a pas le droit de toucher. Ouvert en ecriture, la
+     * page reste en ecriture meme avec PROT_READ seul : mprotect ne change pas encore les droits. */
+    uint32_t drapeaux = PAGE_UTILISATEUR | PAGE_PARTAGEE | (peut_ecrire ? PAGE_ECRITURE : 0);
     for (uint32_t i = 0; i < nb; i++) {
         uint32_t phys = o->pages[page_fichier + i];
         if (pages_associer_dans(rep, debut + i * TAILLE_PAGE, phys, drapeaux) < 0) return -12;
@@ -155,9 +158,9 @@ uint32_t partage_nombre(void) {
 /* Les objets partages relisent et reecrivent leur fichier en parcourant leur liste :
  * le verrou du disque les protege aussi (une tache a la fois, voir disque.c). */
 int partage_fichier(uint32_t *rep, uint32_t debut, uint32_t taille, const struct fichier_info *f,
-                    uint32_t page_fichier, int ecriture) {
+                    uint32_t page_fichier, int ecriture, int peut_ecrire) {
     disque_prendre();
-    int r = partage_fichier_seul(rep, debut, taille, f, page_fichier, ecriture);
+    int r = partage_fichier_seul(rep, debut, taille, f, page_fichier, ecriture, peut_ecrire);
     disque_rendre();
     return r;
 }

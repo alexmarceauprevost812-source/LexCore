@@ -217,11 +217,26 @@ void pages_activer(uint32_t *rep) {
     if (rep_actif() != (uint32_t)rep) __asm__ volatile ("mov %0, %%cr3" : : "r"(rep) : "memory");
 }
 
-int pages_utilisateur_valide(uint32_t *rep, uint32_t debut, uint32_t taille) {
+/* Le noyau peut-il LIRE cette memoire du programme ? Une page promise par mmap est creee ici. */
+int pages_utilisateur_lisible(uint32_t *rep, uint32_t debut, uint32_t taille) {
     if (debut < ESPACE_UTILISATEUR_DEBUT || debut + taille < debut || debut + taille > ESPACE_UTILISATEUR_FIN)
         return 0;
     for (uint32_t p = debut & ~0xFFFu; p < debut + taille; p += TAILLE_PAGE)
         if (!pages_traduire_dans(rep, p) && pages_remplir(rep, p) != 1) return 0;
+    return 1;
+}
+
+/* Le noyau peut-il y ECRIRE ? Il faut en plus que le programme lui-meme en ait le droit : le noyau,
+ * lui, ecrit partout (le bit WP de CR0 n'est pas mis), il ne doit donc pas ecrire a la place d'un
+ * programme dans une page qu'il lui a donnee en lecture seule (un fichier ouvert sans le droit
+ * d'ecrire, vu par mmap). C'est la verification par defaut : une page en lecture seule est refusee
+ * partout, sauf la ou le noyau ne fait que lire (pages_utilisateur_lisible). */
+int pages_utilisateur_valide(uint32_t *rep, uint32_t debut, uint32_t taille) {
+    if (!pages_utilisateur_lisible(rep, debut, taille)) return 0;
+    for (uint32_t p = debut & ~0xFFFu; p < debut + taille; p += TAILLE_PAGE) {
+        uint32_t *pte = entree(rep, p);
+        if (!pte || !(*pte & PAGE_ECRITURE)) return 0;
+    }
     return 1;
 }
 

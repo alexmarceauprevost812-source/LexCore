@@ -68,7 +68,8 @@ void      pages_activer(uint32_t *rep);
 int       pages_associer_dans(uint32_t *rep, uint32_t virt, uint32_t phys, uint32_t drapeaux);
 void      pages_retirer_dans(uint32_t *rep, uint32_t virt);
 uint32_t  pages_traduire_dans(uint32_t *rep, uint32_t virt);
-int       pages_utilisateur_valide(uint32_t *rep, uint32_t debut, uint32_t taille);
+int       pages_utilisateur_valide(uint32_t *rep, uint32_t debut, uint32_t taille);    /* le noyau va y ecrire */
+int       pages_utilisateur_lisible(uint32_t *rep, uint32_t debut, uint32_t taille);   /* il va seulement lire */
 void      pages_retirer_partagees(uint32_t *rep);   /* fin d'un processus : lacher ses pages partagees */
 /* Memoire a la demande : mmap anonyme ne fait que promettre les pages ; la premiere
  * lecture ou ecriture (faute de page, ou un appel systeme qui la touche) les cree. */

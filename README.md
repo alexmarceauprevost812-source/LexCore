@@ -39,7 +39,93 @@ LexCore est **un seul noyau avec deux mondes** : il fait rouler les programmes L
 - **Règle d'or : aucun code ni fichier provenant de Microsoft.** Tout le côté Windows est soit réécrit pour LexCore à partir de la documentation publique (format PE, comportement des fonctions), soit fourni par Wine sous sa licence (LGPL : avis de droits d'auteur conservés, code source indiqué). Les `.exe` d'essai sont compilés par mingw-w64, un projet libre. Pas de DLL copiée de Windows, pas de code désassemblé.
 - **Jeux avec anti-triche** (Battlefield, Call of Duty) : honnêtement, ils risquent de ne jamais marcher, même sous Linux avec Proton. LexCore ne cherchera pas à contourner un anti-triche.
 
-## État actuel : v0.61 (le terminal LexOS Pro, du côté Linux)
+## État actuel : v0.64 (une page en lecture seule l'est pour vrai)
+
+**Un trou dans le noyau est bouché.** Une relecture de sécurité, faite par une autre session de Claude, l'a trouvé et l'a prouvé avec un petit programme ; il est réparé ici, et la preuve reste dans la batterie.
+
+**Le trou.** Un programme ouvre un fichier *en lecture seule*, puis le pose dans sa mémoire (`mmap`, partagé). Il pouvait quand même le changer, de deux façons :
+- en écrivant lui-même dans la page : le noyau la marquait « écriture permise » ;
+- en demandant au noyau d'y écrire à sa place (`read()` vers cette page) : le noyau vérifiait que la page existait, pas qu'on avait le droit d'y écrire.
+
+Et comme une page partagée retourne sur le disque, **un programme sans le droit d'écrire pouvait changer un fichier du disque.**
+
+**La réparation.**
+- `src/partage.c` : la page d'un fichier ouvert sans écriture est posée sans le droit d'écrire.
+- `src/pages.c` : `pages_utilisateur_valide` exige maintenant le droit d'écrire. C'est la vérification **par défaut** : un endroit du noyau qu'on oublierait refuse, au lieu de laisser passer. `pages_utilisateur_lisible` est la version douce, pour les seuls appels où le noyau ne fait que lire la mémoire du programme (`write`, `writev`, `sendto`, `sendmsg`, les noms de fichiers).
+
+**Essais :** `/bin/partage` roule à chaque démarrage de `make test` et fait cinq vérifications de plus : on lit la page ; y écrire donne SIGSEGV et rien ne change ; `read()` vers la page est refusé (EFAULT) ; `write()` depuis la page reste permis ; le fichier sur le disque est intact. Les vrais programmes Windows (`make test-wine`) et les deux endurances passent avec la règle plus sévère.
+
+**Contre-épreuves :** deux noyaux cassés exprès. La page remise en écriture : quatre vérifications tombent, dont « le fichier sur le disque est intact ». Le noyau qui écrit sans regarder le droit : trois tombent.
+
+**Limites honnêtes :**
+- « `write()` depuis la page reste permis » n'a pas de contre-épreuve à elle ;
+- `mprotect` ne fait toujours rien : la page d'un fichier ouvert *en écriture* reste écrivable même demandée en lecture seule ;
+- le processeur laisse encore le noyau écrire partout (le bit WP n'est pas mis) : la protection repose sur la vérification faite avant chaque copie. Le faire respecter par le processeur lui-même est le prochain travail (« la soudure ») ;
+- une course entre deux fils du même programme (l'un enlève la page pendant que le noyau y copie) n'est pas éprouvée ;
+- la même relecture a noté d'autres points, pas encore corrigés : une copie de texte sans limite dans le noyau, le serveur X lancé sans clé d'accès, ses journaux dans `/tmp`. Une deuxième faille annoncée (une panique du noyau) a été vérifiée : elle était fausse, le noyau répond EFAULT.
+
+## v0.63 (le bureau du côté Wine, et l'Atelier)
+
+**Le côté Wine a maintenant un vrai bureau.** Ces morceaux ont été écrits par Alex avec une autre session de Claude, sur un Linux ordinaire ; ils ont été relus ici, compilés à part, puis essayés un à un sur LexCore avant d'être placés.
+
+![L'Atelier, ouvert par son bouton en bas à gauche](docs/v0.63-atelier.png)
+
+- **L'Atelier** (`bureau/atelier.c`) : un bouton en bas à gauche ouvre un classeur. Dedans : les fichiers du bureau et les applications au même endroit, des notes rapides, une liste « à faire », une calculatrice, une minuterie, un calendrier et le système en direct. Les notes et la liste sont gardées en texte simple dans `/home/wine/Atelier`.
+- **Les Paramètres** (`bureau/parametres.c`) : douze catégories, une recherche, un profil. Ce que LexCore ne sait pas encore faire (Wi-Fi, Bluetooth, son, imprimantes) est en gris, marqué « Pas encore dans LexCore ».
+- **Le verrou** (`bureau/veille.c`, `bureau/verrou.h`) : Ctrl+Alt+V verrouille, il faut un code pour revenir. Le code n'est jamais écrit : le fichier garde un sel et une empreinte SHA-256, lisibles par root seul.
+- **La corbeille** (`bureau/corbeille.c`) : on y jette un fichier en tirant son icône dessus. « Ramener » le remet sur le bureau ; « Vider » demande un deuxième clic.
+- **Les captures d'écran** (`bureau/capture.c`) : Ctrl+Alt+P, et l'image PNG arrive sur le bureau.
+- **Les messages** (`bureau/message.c`) glissent en bas à droite et repartent seuls.
+- **Alt+Tab**, **quatre bureaux** (Ctrl+Alt+1 à 4), l'aperçu des fenêtres au-dessus de la barre, une visionneuse d'images, les icônes du bureau, l'écran de veille et le Magasin (vide pour l'instant : aucun programme d'un tiers n'est dans ce dépôt).
+
+![Les Paramètres](docs/v0.63-parametres.png)
+
+![Un message en bas à droite, puis l'écran verrouillé](docs/v0.63-bureau-verrou.png)
+
+**Ce que la relecture a changé.** Les programmes du bureau roulent en root et écrivent dans `/home/wine`, le dossier d'un utilisateur ordinaire. Un lien posé là d'avance aurait pu leur faire écrire ailleurs. D'où `bureau/sur.h` (créer un fichier neuf sans suivre un lien, reconnaître un vrai dossier) et une vérification de plus dans `bureau/lire.h`, parce que LexCore ignore encore `O_NOFOLLOW`. Un nom de fond d'écran avec un saut de ligne est refusé.
+
+**Ce que les essais ont attrapé avant l'envoi.** Deux fois, le fond d'écran a disparu des deux côtés. La cause, en une phrase : un programme qui se branche au serveur X puis s'en débranche alors qu'il est seul le fait repartir à neuf. C'était `lexos-parametres -appliquer` lancé trop tôt, puis l'Atelier qui lisait la taille de l'écran. Les deux gardent maintenant leur passage (`RetainPermanent`), et le premier est lancé après les autres.
+
+**Essais :** `outils/test-bureau-wine.sh`, dans `make test-x`, fait 23 vérifications sur LexCore : jeter, ramener, vider en deux clics ; un message qui paraît puis repart ; une capture en vrai PNG, à l'utilisateur `wine` ; l'Atelier qui s'ouvre, une note et une chose à faire relues sur le disque ; **deux liens piégés posés d'avance, qui ne sont pas suivis** ; le code du verrou (fichier lisible par root seul, sans le code dedans) ; Alt+Tab ; un deuxième bureau ; l'écran verrouillé, un mauvais code refusé, le bon accepté. Les clics de `test-x.sh` et de `test-wine.sh` ont été recalculés : la barre garde une place à gauche pour l'Atelier.
+
+**Contre-épreuves :** onze copies cassées exprès, et chacune fait tomber l'essai : l'Atelier qui suit les liens (le fichier visé est écrasé), Ramener et le dépôt sur la corbeille qui ne font rien, Vider qui efface au premier clic, le message qui ne repart pas, la capture laissée à root, la note jamais écrite, le fichier du verrou lisible par tous, le verrou qui accepte n'importe quel code, le deuxième bureau qui ne change rien, Alt+Tab muet. La première version de la contre-épreuve des liens ne cassait que `sur.h` et l'essai restait vert : l'Atelier enlève aussi le lien lui-même. Il a fallu casser les deux protections pour la voir tomber.
+
+**Limites honnêtes :**
+- pas encore essayés sur LexCore même : changer le fond d'écran par les Paramètres, la visionneuse d'images, l'aperçu des fenêtres, l'animation de la veille, la touche Impr. écran, la souris pour gaucher. Ils ont été essayés sur un Linux ordinaire seulement ;
+- **une fenêtre reste ouverte** pour un programme piégé : le court instant entre la vérification d'un dossier et l'écriture. La fermer pour de bon demande au noyau `O_NOFOLLOW`, un `O_EXCL` qui refuse tout lien, et les appels « à partir du dossier déjà ouvert ». C'est dans la soudure ;
+- le verrou arrête quelqu'un qui passe : il n'arrête ni un redémarrage, ni un programme de root. Code oublié : redémarrer, puis effacer `/etc/lexos/verrou` ;
+- le Magasin n'installe encore rien ; LEXOS·CODEX et ia-system y sont marqués « Bientôt » ;
+- le nom du profil est celui d'Alex au départ ; il se change dans Comptes ;
+- la couleur orange est encore écrite dans les fichiers des deux côtés.
+
+## v0.62 (Fichiers, du côté Linux)
+
+**Le côté Linux a maintenant son gestionnaire de fichiers**, la page « Fichiers » de lexOS-2.0, redessinée en C (`bureau/fichiers.c`). Sa tuile est sur le bureau, et « fic » dans Chercher l'ouvre.
+
+![Fichiers : la liste, puis la vue en icônes](docs/v0.62-fichiers.png)
+
+- **Rien n'est effacé pour de bon sans qu'on le demande** : Supprimer met à la corbeille (`~/.local/share/Trash`, rangée comme sous les autres Linux, avec une fiche qui dit d'où vient le fichier et quand). Restaurer le remet à sa place. Seul « Vider la corbeille » efface, après une question où c'est Annuler qui est choisi d'avance.
+- **Copier, couper, coller** : au même endroit, la copie s'appelle « photo (2).png ». Si le nom existe déjà ailleurs, une question : garder les deux, remplacer (l'ancien va à la corbeille) ou annuler. Une grosse copie se fait dans un processus à part : la fenêtre continue de répondre.
+- **Deux vues**, en liste (nom, taille, date) ou en icônes. Une icône dit le type du fichier : la couleur donne la famille, la bande son extension.
+- **En haut** : le dossier d'avant, le dossier parent, le chemin (on peut l'écrire, Ctrl+L), chercher dans le dossier (Ctrl+F), et les dossiers de tous les jours. `/root` a maintenant Documents, Images, Musique et Téléchargements.
+- **Au clavier** : les flèches, Entrée, Retour arrière, Suppr, F2 (renommer), F5, Ctrl+C, X, V, N (nouveau dossier), H (fichiers cachés), et une lettre saute au premier nom qui commence par elle.
+- **Ouvrir** : un dossier, on y entre ; un programme se lance ; un texte s'ouvre dans l'éditeur.
+
+**Essais :** `outils/test-fichiers.sh`, dans `make test-x`, ouvre Fichiers par Chercher, jette un fichier, crée un dossier, copie, renomme, change de vue, puis ouvre la corbeille, restaure, répond Annuler et vide. Ce qui est sur le disque est relu après chaque geste, et cinq photos sont vérifiées.
+
+**Contre-épreuves :** dix copies cassées exprès : Supprimer qui efface au lieu de jeter, la fiche sans le chemin, Restaurer qui ne remet rien, Entrée qui vide la corbeille, Vider qui ne vide rien, la copie mal nommée, Renommer et Nouveau dossier qui ne font rien, la vue qui ne change pas, et « Tout effacer » choisi d'avance. Chacune fait tomber l'essai.
+
+**Limites honnêtes :**
+- Fichiers n'est pas encore dans le dock du côté Linux, seulement sur le bureau et dans Chercher ;
+- la tuile « horloge » du bureau lui a laissé sa place (l'horloge reste dans le dock et dans Chercher) ;
+- pas de glisser-déposer, pas de choix de plusieurs fichiers à la fois, pas d'aperçu des images ;
+- un fichier d'un autre disque que la corbeille ne peut pas encore être jeté ;
+- les autres types de fichiers (images, musique, PDF) n'ont pas encore de programme pour les ouvrir ;
+- une deuxième fenêtre s'ouvre 30 points plus loin et peut dépasser sous le dock : c'est le gestionnaire de fenêtres, à corriger à part.
+
+**Les essais de la v0.61 sur GitHub sont tombés, et la cause n'est pas encore connue.** Là-bas, le terminal LexOS Pro s'est figé juste après son ouverture, et Ctrl+Alt+L n'a pas suivi ; ici, tout passe, même sur une machine ralentie exprès. Plutôt que de deviner, cet envoi emporte des instruments : `outils/clavier-serie.sh` note l'heure de chaque pas et dit quand QEMU ne répond plus, et GitHub garde les photos du terminal et du serveur X. Par précaution, le terminal retient aussi le clavier entre Ctrl+B et la touche qui suit (`bureau/pro-terminal.c`) ; sans contre-épreuve, puisque la perte n'a jamais pu être refaite ici.
+
+## v0.61 (le terminal LexOS Pro, du côté Linux)
 
 **Terminal, du côté Linux, ouvre maintenant LexOS Pro Terminal**, le terminal de lexOS-2.0, l'autre système d'Alex. L'original est une page web posée sur Debian ; celui-ci est redessiné en C (`bureau/pro-terminal.c`), et un vrai xterm roule dans chaque volet. Le terminal du côté Wine (`lexterm`) ne change pas.
 

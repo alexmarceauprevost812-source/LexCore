@@ -108,14 +108,20 @@ enum { EINTR = 4, EIO = 5, EPIPE = 32, ERANGE = 34, ENAMETOOLONG = 36, ESRCH = 3
 #define CLONE_CHILD_SETTID  0x01000000
 #define WNOHANG         1
 
+/* La memoire du programme ou le noyau va ecrire : il faut que le programme ait lui-meme le droit d'y ecrire */
 static int memoire_ok(uint32_t adresse, uint32_t taille) {
     return taille == 0 || pages_utilisateur_valide(tache_repertoire(), adresse, taille);
+}
+
+/* Celle que le noyau ne fait que lire (un nom de fichier, ce que write envoie) : en lecture seule, c'est bon */
+static int memoire_lue(uint32_t adresse, uint32_t taille) {
+    return taille == 0 || pages_utilisateur_lisible(tache_repertoire(), adresse, taille);
 }
 
 /* Lit une chaine du programme (au plus max-1 caracteres) */
 static int chaine_utilisateur(uint32_t adresse, char *dest, uint32_t max) {
     for (uint32_t i = 0; i < max; i++) {
-        if (!memoire_ok(adresse + i, 1)) return -EFAULT;
+        if (!memoire_lue(adresse + i, 1)) return -EFAULT;
         dest[i] = *(const char *)(adresse + i);
         if (!dest[i]) return 0;
     }
@@ -173,7 +179,7 @@ static int32_t recevoir(int fd, uint32_t iov, uint32_t niov, uint32_t controle, 
 static int32_t sys_write(int fd, uint32_t tampon, uint32_t taille) {
     struct objet *o = descripteur(fd);
     if (!o) return -EBADF;
-    if (!memoire_ok(tampon, taille)) return -EFAULT;
+    if (!memoire_lue(tampon, taille)) return -EFAULT;
     if ((o->drapeaux & O_ACCMODE) == 0) return -EBADF;
     if (o->type == OBJ_PTY) return pty_ecrire(o, (const uint8_t *)tampon, taille);
     if (o->type == OBJ_CONSOLE) {
@@ -219,7 +225,7 @@ int appels_memoire_ok(uint32_t adresse, uint32_t taille) { return memoire_ok(adr
 int32_t appels_ecrire(int fd, uint32_t tampon, uint32_t taille) { return sys_write(fd, tampon, taille); }
 
 static int32_t sys_writev(int fd, uint32_t iov, int nombre) {
-    if (nombre < 0 || nombre > 1024 || !memoire_ok(iov, (uint32_t)nombre * 8)) return -EINVAL;
+    if (nombre < 0 || nombre > 1024 || !memoire_lue(iov, (uint32_t)nombre * 8)) return -EINVAL;
     int32_t total = 0;
     for (int i = 0; i < nombre; i++) {
         uint32_t *v = (uint32_t *)(iov + (uint32_t)i * 8);
@@ -1636,7 +1642,8 @@ static int32_t sys_mmap2(uint32_t adresse, uint32_t taille, int protection, int 
         c->debut = debut; c->fin = debut + taille; c->inode = o->fichier.inode; c->decalage = page_fichier * TAILLE_PAGE;
     }
     if (drapeaux & MAP_SHARED) {
-        int e = o ? partage_fichier(tache_repertoire(), debut, taille, &o->fichier, page_fichier, protection & PROT_WRITE)
+        int e = o ? partage_fichier(tache_repertoire(), debut, taille, &o->fichier, page_fichier, protection & PROT_WRITE,
+                                    (o->drapeaux & O_ACCMODE) != 0)
                   : partage_anonyme(tache_repertoire(), debut, taille);
         if (e < 0) {
             for (uint32_t a = debut; a < debut + taille; a += TAILLE_PAGE) pages_retirer_dans(tache_repertoire(), a);
@@ -1997,11 +2004,12 @@ static int32_t recevoir(int fd, uint32_t iov, uint32_t niov, uint32_t controle, 
     return n;
 }
 
-static int iov_ok(uint32_t iov, uint32_t niov) {
-    if (niov > 1024 || !memoire_ok(iov, niov * 8)) return 0;
+/* envoi : le noyau ne fait que lire les morceaux ; reception : il y ecrit */
+static int iov_ok(uint32_t iov, uint32_t niov, int envoi) {
+    if (niov > 1024 || !memoire_lue(iov, niov * 8)) return 0;
     for (uint32_t i = 0; i < niov; i++) {
         uint32_t *v = (uint32_t *)(iov + i * 8);
-        if (v[1] && !memoire_ok(v[0], v[1])) return 0;
+        if (v[1] && !(envoi ? memoire_lue(v[0], v[1]) : memoire_ok(v[0], v[1]))) return 0;
     }
     return 1;
 }
@@ -2009,7 +2017,7 @@ static int iov_ok(uint32_t iov, uint32_t niov) {
 static int32_t sys_sendto(int fd, uint32_t tampon, uint32_t taille, int drapeaux, uint32_t adresse) {
     if (adresse) journal_manque("sendto avec une adresse (datagrammes nommes)");
     uint32_t iov[2] = { tampon, taille };
-    if (taille && !memoire_ok(tampon, taille)) return -EFAULT;
+    if (taille && !memoire_lue(tampon, taille)) return -EFAULT;
     return envoyer(fd, (uint32_t)iov, 1, 0, 0, drapeaux);
 }
 
@@ -2023,17 +2031,17 @@ static int32_t sys_recvfrom(int fd, uint32_t tampon, uint32_t taille, int drapea
 
 /* struct msghdr i386 : nom, nom_lg, iov, niov, controle, controle_lg, drapeaux */
 static int32_t sys_sendmsg(int fd, uint32_t msg, int drapeaux) {
-    if (!memoire_ok(msg, 28)) return -EFAULT;
+    if (!memoire_lue(msg, 28)) return -EFAULT;
     uint32_t *m = (uint32_t *)msg;
-    if (!iov_ok(m[2], m[3])) return -EFAULT;
-    if (m[4] && m[5] && !memoire_ok(m[4], m[5])) return -EFAULT;
+    if (!iov_ok(m[2], m[3], 1)) return -EFAULT;
+    if (m[4] && m[5] && !memoire_lue(m[4], m[5])) return -EFAULT;
     return envoyer(fd, m[2], m[3], m[5] ? m[4] : 0, m[5], drapeaux);
 }
 
 static int32_t sys_recvmsg(int fd, uint32_t msg, int drapeaux) {
     if (!memoire_ok(msg, 28)) return -EFAULT;
     uint32_t *m = (uint32_t *)msg;
-    if (!iov_ok(m[2], m[3])) return -EFAULT;
+    if (!iov_ok(m[2], m[3], 0)) return -EFAULT;
     if (m[4] && m[5] && !memoire_ok(m[4], m[5])) return -EFAULT;
     uint32_t place = m[4] ? m[5] : 0, sortie = 0;
     int32_t n = recevoir(fd, m[2], m[3], m[4], &place, drapeaux, &sortie);

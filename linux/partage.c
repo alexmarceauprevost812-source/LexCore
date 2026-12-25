@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <unistd.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -116,6 +117,36 @@ int main(void) {
     fd = open(chemin, O_RDONLY);
     void *x = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     verifier(x == MAP_FAILED && errno == EACCES, "fichier ouvert en lecture seule : EACCES en ecriture partagee");
+
+    /* 7b. lecture seule pour vrai : la page vue par mmap(PROT_READ) ne se laisse pas ecrire, ni par le
+     * programme (SIGSEGV), ni par le noyau a sa place (read rend EFAULT). Sans ca, un programme change
+     * en memoire, puis sur le disque, un fichier qu'il n'a pas le droit de toucher. */
+    char *ro = mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, 0);
+    int rw = open(chemin, O_RDWR);                 /* un autre a le fichier en ecriture : ses pages retournent au disque */
+    char *autre = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, rw, 0);
+    verifier(ro != MAP_FAILED && autre != MAP_FAILED && strncmp(ro, "ecrit par le parent", 19) == 0,
+             "mmap(PROT_READ) d'un fichier ouvert en lecture seule : on lit");
+    if (ro != MAP_FAILED && autre != MAP_FAILED) {
+        p = fork();
+        if (p == 0) { *(volatile char *)ro = 'X'; _exit(0); }
+        int st = 0;
+        waitpid(p, &st, 0);
+        verifier(WIFSIGNALED(st) && WTERMSIG(st) == SIGSEGV && ro[0] == 'e', "y ecrire : SIGSEGV, et rien n'a change");
+        int zero = open("/dev/zero", O_RDONLY);
+        long n = read(zero, ro, 4);
+        verifier(n == -1 && errno == EFAULT && ro[0] == 'e', "read() vers cette page : le noyau refuse (EFAULT)");
+        close(zero);
+        int tube[2];
+        char relu[5] = { 0 };
+        verifier(pipe(tube) == 0 && write(tube[1], ro, 4) == 4 && read(tube[0], relu, 4) == 4 && strcmp(relu, "ecri") == 0,
+                 "write() depuis cette page : permis, le noyau ne fait que lire");
+        close(tube[0]); close(tube[1]);
+        munmap(ro, 4096); munmap(autre, 4096);
+        memset(lu, 0, sizeof lu);
+        pread(rw, lu, 19, 0);
+        verifier(strcmp(lu, "ecrit par le parent") == 0, "le fichier sur le disque est intact");
+    }
+    if (rw >= 0) close(rw);
     close(fd);
     unlink(chemin);
 
