@@ -148,9 +148,15 @@ static int bouton_x(struct client *c, int rang) {
 
 static void dessiner(struct client *c) {
     int lui = (c == actif);
-    XSetWindowBackground(d, c->cadre, lui ? c_actif : c_inactif);
-    XClearWindow(d, c->cadre);
     GC gc = DefaultGC(d, ecran);
+    int lc = largeur_cadre(c), hc = c->h + TITRE + BORD;
+    /* la barre de titre et les trois bords seulement : le cadre n'a pas de fond, pour ne pas
+     * devenir un grand rectangle orange a l'instant ou le programme retire sa fenetre */
+    XSetForeground(d, gc, lui ? c_actif : c_inactif);
+    XFillRectangle(d, c->cadre, gc, 0, 0, (unsigned)lc, TITRE);
+    XFillRectangle(d, c->cadre, gc, 0, TITRE, BORD, (unsigned)(hc - TITRE));
+    XFillRectangle(d, c->cadre, gc, lc - BORD, TITRE, BORD, (unsigned)(hc - TITRE));
+    XFillRectangle(d, c->cadre, gc, 0, hc - BORD, (unsigned)lc, BORD);
     int y0 = (TITRE - BOUTON) / 2;
     for (int rang = 0; rang < nb_boutons(c); rang++) {
         int bx = bouton_x(c, rang);
@@ -477,6 +483,10 @@ static void gerer(Window w, int deja_la) {
         c->y = cascade_y;
         cascade_x += 30; cascade_y += 30;
         if (cascade_x > largeur_ecran / 2 || cascade_y > hauteur_ecran / 2) { cascade_x = 60; cascade_y = 116; }
+        /* elle reste dans la place libre : le programme pas sous le dock, le cadre pas plus bas que l'ecran */
+        int trop_x = c->x + BORD + c->l - largeur_utile(), trop_y = c->y + TITRE + c->h + BORD - hauteur_utile(c->cote);
+        if (trop_x > 0) c->x -= trop_x;
+        if (trop_y > 0) c->y -= trop_y;
     }
     if (c->x < 0) c->x = 0;
     if (c->y < 0) c->y = 0;
@@ -484,11 +494,11 @@ static void gerer(Window w, int deja_la) {
     lire_protocoles(c);
 
     XSetWindowAttributes sa = { 0 };
-    sa.background_pixel = c_inactif;
+    sa.background_pixmap = None;           /* pas de fond : dessiner() peint la barre et les bords */
     sa.event_mask = SubstructureRedirectMask | SubstructureNotifyMask | ButtonPressMask | ButtonReleaseMask |
                     ExposureMask | PointerMotionMask | LeaveWindowMask;
     c->cadre = XCreateWindow(d, racine, c->x, c->y, (unsigned)largeur_cadre(c), (unsigned)(c->h + TITRE + BORD), 0,
-                             CopyFromParent, InputOutput, CopyFromParent, CWBackPixel | CWEventMask, &sa);
+                             CopyFromParent, InputOutput, CopyFromParent, CWBackPixmap | CWEventMask, &sa);
     c->dessin = XftDrawCreate(d, c->cadre, DefaultVisual(d, ecran), DefaultColormap(d, ecran));
     XSelectInput(d, w, PropertyChangeMask);
     XAddToSaveSet(d, w);

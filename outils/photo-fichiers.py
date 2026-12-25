@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # LexCore - verifie les photos de Fichiers (outils/test-fichiers.sh).
-# Sa fenetre est en (64, 140), 880 x 600 (bureau/fichiers.c).
+# Sa fenetre est en (64, 140), 880 x 600 (bureau/fichiers.c) ; la 2e, celle de la corbeille, en (64, 164) :
+# lexos-fenetres la garde a gauche du dock et au-dessus du bas de l'ecran.
 # Usage : outils/photo-fichiers.py <debut du nom des photos>
 import sys
 
@@ -64,9 +65,9 @@ dossiers = [compter(icones, 121 + 108 * k, 303, 163 + 108 * k, 345, orange) for 
 en_liste = [compter(liste, 121 + 108 * k, 303, 163 + 108 * k, 345, orange) for k in range(5)]
 voir(all(n > 500 for n in dossiers[:5]) and max(en_liste) < 200 and len(rangees(icones, 90, 900, 352, 372)) == 1,
      "la vue en icones : cinq grands dossiers orange, cote a cote, leur nom dessous %s (en liste : %s)" % (dossiers, en_liste))
-jetes = rangees(corbeille, 151, 330, 335, 690)
-voir(len(jetes) == 2 and compter(corbeille, 728, 276, 804, 304, orange) > 100,
+jetes = rangees(corbeille, 121, 300, 329, 684)
+voir(len(jetes) == 2 and compter(corbeille, 698, 270, 774, 298, orange) > 100,
      "la corbeille : les deux fichiers jetes, et « Corbeille » allume en haut %s" % jetes)
-voir(orange(vider(560, 514)) and not orange(vider(535, 514)) and not orange(vider(660, 514)) and vider(500, 480) == PANNEAU,
+voir(orange(vider(530, 508)) and not orange(vider(505, 508)) and not orange(vider(630, 508)) and vider(470, 474) == PANNEAU,
      "Vider la corbeille : la question, et c'est Annuler, le bouton court, qui est en orange")
 sys.exit(1 if echecs else 0)

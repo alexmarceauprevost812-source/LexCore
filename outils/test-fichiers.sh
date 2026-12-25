@@ -51,11 +51,11 @@ souris 931 128; clic; ajouter "PAUSE=5"                          # Fermer
 lire ferme "lexos-titres"
 ajouter "lexos-fichiers --corbeille > /dev/null 2>&1 &"; ajouter "PAUSE=10"
 photo corbeille
-souris 300 354; clic; souris 152 723; clic                       # notes.txt, puis Restaurer (la 2e fenetre est 30 points plus loin)
+souris 270 348; clic; souris 122 717; clic                       # notes.txt, puis Restaurer (la 2e fenetre : a gauche comme la 1re, 24 points plus bas)
 lire restaure "ls /root; echo --; ls $C/files $C/info"
-souris 360 723; clic; photo vider; touches ret                   # Vider la corbeille : Entree, c'est Annuler
+souris 330 717; clic; photo vider; touches ret                   # Vider la corbeille : Entree, c'est Annuler
 lire annule "ls $C/files"
-souris 360 723; clic; souris 690 514; clic  ; ajouter "PAUSE=4"
+souris 330 717; clic; souris 660 508; clic  ; ajouter "PAUSE=4"
 lire vide "ls $C/files $C/info; echo corbeille-lue"
 ajouter "cat /tmp/bureau.err; echo fin des erreurs"
 IFS='
