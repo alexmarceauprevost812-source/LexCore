@@ -948,8 +948,10 @@ static void evenement(XEvent *e) {
         if ((v = volet_de(e->xdestroywindow.window, &o)) && e->xdestroywindow.window == v->term) { v->term = None; fermer_volet(o, v); }
         break;
     case PropertyNotify: propriete(&e->xproperty); break;
-    case FocusIn:           /* lexos-fenetres nous donne le clavier : il va au volet actif */
-        if (e->xfocus.window == fen && e->xfocus.mode == NotifyNormal && (e->xfocus.detail == NotifyNonlinear || e->xfocus.detail == NotifyAncestor
+    case FocusIn:           /* lexos-fenetres nous donne le clavier : il va au volet actif. Apres Ctrl+Alt+L, il le
+                             * donne pendant que la touche est encore tenue (NotifyWhileGrabbed), ou juste quand elle
+                             * est lachee (NotifyUngrab) : ces deux-la comptent aussi, sinon le clavier reste a la porte. */
+        if (e->xfocus.window == fen && e->xfocus.mode != NotifyGrab && (e->xfocus.detail == NotifyNonlinear || e->xfocus.detail == NotifyAncestor
             || e->xfocus.detail == NotifyInferior)) donner_clavier();
         break;
     case KeyPress: clavier(&e->xkey); break;
