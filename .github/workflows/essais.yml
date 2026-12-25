@@ -114,5 +114,8 @@ jobs:
             build/*.txt
             build/blocnotes-avant.ppm
             build/blocnotes-apres.ppm
+            build/terminal-*.ppm
+            build/x-*.ppm
+            build/bureau-wine-*.ppm
             build-make.txt
           if-no-files-found: ignore

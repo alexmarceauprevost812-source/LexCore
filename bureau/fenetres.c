@@ -41,6 +41,7 @@
 #define MARGE   3
 
 struct client {
+    int bureau;             /* du cote Wine : celui ou elle est nee */
     Window fen, cadre;
     int x, y;               /* le cadre, sur l'ecran */
     int l, h;               /* le programme (sans le cadre) */
@@ -67,6 +68,11 @@ static unsigned long c_actif, c_inactif, c_bouton, c_bouton_inactif, c_trait;
 static Atom a_protocoles, a_fermer, a_focus, a_etat, a_nom_net, a_changer_etat;
 static Atom a_liste, a_active, a_type, a_type_barre, a_cote, a_cote_fen;
 static int cote_actif = COTE_LINUX;
+/* Les bureaux du cote Wine (le cote Linux n'en a qu'un). _LEXOS_BUREAU_WINE sur la racine : celui qu'on
+ * voit, ecrit par lexos-barre ; sur une fenetre : le sien, ecrit ici ; en message a la racine : « range
+ * cette fenetre la ». _LEXOS_NB_BUREAUX_WINE : combien il y en a. _NET_CURRENT_DESKTOP reste aux deux mondes. */
+static Atom a_bureau, a_nb_bureaux;
+static int bureau_actif;
 static KeyCode touche_cote, touche_wine;        /* L et W, avec Ctrl et Alt */
 static int touche_tenue;        /* une touche tenue ne change de cote qu'une fois */
 #define MAX_DOCKS 4
@@ -214,10 +220,13 @@ static void publier_liste(void) {
     free(liste);
 }
 
+/* Est-elle a l'ecran en ce moment ? Du bon cote et, pour Wine, du bon bureau. */
+static int est_ici(const struct client *c) { return c->cote == cote_actif && (c->cote != COTE_WINE || c->bureau == bureau_actif); }
+
 static void montrer(struct client *c) {        /* une fenetre reduite revient */
     c->reduit = 0;
     XMapWindow(d, c->fen);
-    if (c->cote == cote_actif) XMapWindow(d, c->cadre);
+    if (est_ici(c)) XMapWindow(d, c->cadre);
     etat_wm(c, NormalState);
 }
 
@@ -227,15 +236,20 @@ static void publier_nombre(Window w, Atom prop, unsigned long n) {
 
 /* Montrer l'autre cote : seuls les cadres bougent. Les programmes ne sont pas reduits, et
  * Wine n'a donc rien a refaire au retour. Le clavier est donne ensuite, par l'appelant. */
-static void montrer_cote(int cote) {
+/* Les cadres de ce cote et de ce bureau paraissent, les autres se cachent. */
+static void montrer_fenetres(void) {
     if (tire) { tire = NULL; XUngrabPointer(d, CurrentTime); }
+    for (struct client *c = clients; c; c = c->suivant) {
+        if (est_ici(c) && !c->reduit) XMapWindow(d, c->cadre);
+        else XUnmapWindow(d, c->cadre);
+    }
+}
+
+static void montrer_cote(int cote) {
     cote_actif = cote;
     Pixmap image = lire_nombre(d, racine, XInternAtom(d, cote == COTE_WINE ? FOND_WINE : FOND_LINUX, False), XA_PIXMAP, None);
     if (image != None) XSetWindowBackgroundPixmap(d, racine, image);
-    for (struct client *c = clients; c; c = c->suivant) {
-        if (c->cote == cote && !c->reduit) XMapWindow(d, c->cadre);
-        else XUnmapWindow(d, c->cadre);
-    }
+    montrer_fenetres();
     XClearWindow(d, racine);
     publier_nombre(racine, a_cote, (unsigned long)cote);
 }
@@ -306,6 +320,11 @@ static void evenement_suivant(XEvent *e) {
 static void donner_focus(struct client *c) {
     struct client *avant = actif;
     Window w = c ? c->fen : None;
+    if (c && c->cote == COTE_WINE && c->bureau != bureau_actif) {       /* on va la voir dans son bureau */
+        bureau_actif = c->bureau;
+        publier_nombre(racine, a_bureau, (unsigned long)bureau_actif);
+        if (c->cote == cote_actif) montrer_fenetres();
+    }
     if (c && c->cote != cote_actif) montrer_cote(c->cote);
     actif = c;
     XChangeProperty(d, racine, a_active, XA_WINDOW, 32, PropModeReplace, (unsigned char *)&w, 1);
@@ -330,7 +349,7 @@ static void donner_focus(struct client *c) {
 static void focus_suivant(void) {
     struct client *choix = NULL;
     for (struct client *c = clients; c; c = c->suivant)
-        if (!c->reduit && c->cote == cote_actif && (!choix || c->tour > choix->tour)) choix = c;
+        if (!c->reduit && est_ici(c) && (!choix || c->tour > choix->tour)) choix = c;
     donner_focus(choix);
 }
 
@@ -338,6 +357,34 @@ static void changer_cote(int cote) {
     if (cote == cote_actif || (cote != COTE_LINUX && cote != COTE_WINE)) return;
     montrer_cote(cote);
     focus_suivant();
+}
+
+static int bureau_valide(unsigned long n) {
+    unsigned long nb = lire_nombre(d, racine, a_nb_bureaux, XA_CARDINAL, 4);
+    return n < (nb < 1 || nb > 32 ? 4 : nb);
+}
+
+/* La barre a change de bureau. Un numero qui n'existe pas : on remet le notre, pour qu'elle voie comme nous. */
+static void changer_bureau(unsigned long n) {
+    if (n == (unsigned long)bureau_actif) return;
+    if (!bureau_valide(n)) { publier_nombre(racine, a_bureau, (unsigned long)bureau_actif); return; }
+    bureau_actif = (int)n;
+    if (cote_actif != COTE_WINE) return;
+    montrer_fenetres();
+    focus_suivant();
+}
+
+/* La barre range une fenetre dans un autre bureau ; ses boites de dialogue la suivent. */
+static void ranger(struct client *c, unsigned long n) {
+    if (c->cote != COTE_WINE || !bureau_valide(n) || n == (unsigned long)c->bureau) return;
+    for (struct client *b = clients; b; b = b->suivant) {
+        Window pour = None;
+        if (b != c && !(b->cote == COTE_WINE && XGetTransientForHint(d, b->fen, &pour) && pour == c->fen)) continue;
+        b->bureau = (int)n;
+        publier_nombre(b->fen, a_bureau, n);
+    }
+    if (cote_actif == COTE_WINE) montrer_fenetres();
+    if (actif && !est_ici(actif)) focus_suivant();
 }
 
 static void reduire(struct client *c) {
@@ -408,6 +455,15 @@ static void gerer(Window w, int deja_la) {
     c->fen = w;
     c->cote = lire_cote(w);
     publier_nombre(w, a_cote_fen, (unsigned long)c->cote);
+    c->bureau = bureau_actif;
+    if (c->cote == COTE_WINE) {         /* deja la (on redemarre) : elle garde le sien ; une boite de dialogue : celui de sa fenetre */
+        unsigned long garde = deja_la ? lire_nombre(d, w, a_bureau, XA_CARDINAL, (unsigned long)bureau_actif) : (unsigned long)bureau_actif;
+        Window pour = None;
+        struct client *mere = !deja_la && XGetTransientForHint(d, w, &pour) ? trouver(pour) : NULL;
+        if (mere && mere->cote == COTE_WINE) garde = (unsigned long)mere->bureau;
+        if (bureau_valide(garde)) c->bureau = (int)garde;
+        publier_nombre(w, a_bureau, (unsigned long)c->bureau);
+    }
     c->l = at.width;
     c->h = at.height;
     XSizeHints taille; long fournis = 0;
@@ -444,7 +500,7 @@ static void gerer(Window w, int deja_la) {
     publier_liste();
     attraper_clics(c);
     XMapWindow(d, w);
-    if (c->cote == cote_actif) XMapWindow(d, c->cadre);     /* sinon, donner_focus change de cote */
+    if (est_ici(c)) XMapWindow(d, c->cadre);     /* sinon, donner_focus change de cote */
     etat_wm(c, NormalState);
     envoyer_configure(c);
     if (!deja_la) donner_focus(c);
@@ -635,7 +691,7 @@ int main(void) {
     hauteur_ecran = DisplayHeight(d, ecran);
 
     XSetErrorHandler(erreur_depart);
-    XSelectInput(d, racine, SubstructureRedirectMask | SubstructureNotifyMask | ButtonPressMask);
+    XSelectInput(d, racine, PropertyChangeMask | SubstructureRedirectMask | SubstructureNotifyMask | ButtonPressMask);
     XSync(d, False);
     if (autre_gestionnaire) {
         fprintf(stderr, "lexos-fenetres : un autre gestionnaire de fenetres tourne deja\n");
@@ -673,6 +729,10 @@ int main(void) {
 
     a_cote = XInternAtom(d, "_NET_CURRENT_DESKTOP", False);
     a_cote_fen = XInternAtom(d, "_NET_WM_DESKTOP", False);
+    a_bureau = XInternAtom(d, "_LEXOS_BUREAU_WINE", False);
+    a_nb_bureaux = XInternAtom(d, "_LEXOS_NB_BUREAUX_WINE", False);
+    unsigned long vu = lire_nombre(d, racine, a_bureau, XA_CARDINAL, 0);
+    bureau_actif = bureau_valide(vu) ? (int)vu : 0;
     publier_nombre(racine, XInternAtom(d, "_NET_NUMBER_OF_DESKTOPS", False), 2);
     publier_nombre(racine, a_cote, (unsigned long)cote_actif);
     XkbSetDetectableAutoRepeat(d, True, NULL);      /* tenue, la touche ne se "relache" pas */
@@ -710,6 +770,7 @@ int main(void) {
             if (e.xclient.window == racine && e.xclient.message_type == a_cote) { changer_cote((int)e.xclient.data.l[0]); break; }
             if (!(c = trouver(e.xclient.window))) break;
             if (e.xclient.message_type == a_active) donner_focus(c);
+            else if (e.xclient.message_type == a_bureau) ranger(c, (unsigned long)e.xclient.data.l[0]);
             else if (e.xclient.message_type == a_changer_etat && e.xclient.data.l[0] == IconicState) reduire(c);
             break;
         case UnmapNotify:
@@ -729,6 +790,10 @@ int main(void) {
             if (c && e.xdestroywindow.window == c->fen) oublier(c, 1);
             break;
         case PropertyNotify:
+            if (e.xproperty.window == racine) {
+                if (e.xproperty.atom == a_bureau) changer_bureau(lire_nombre(d, racine, a_bureau, XA_CARDINAL, 0));
+                break;
+            }
             c = trouver(e.xproperty.window);
             if (c && (e.xproperty.atom == XA_WM_NAME || e.xproperty.atom == a_nom_net)) { lire_titre(d, c->fen, c->titre, sizeof c->titre); dessiner(c); }
             else if (c && (e.xproperty.atom == XA_WM_HINTS || e.xproperty.atom == a_protocoles)) lire_protocoles(c);

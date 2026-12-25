@@ -190,6 +190,13 @@ $(DISQUE): $(shell find racine -type f) $(PROGS) $(LINUX) $(BUSYBOX) $(WINDOWS) 
 	  cp $(WINE_SOURCES)/LICENSE $(WINE_SOURCES)/COPYING.LIB $(WINE_SOURCES)/AUTHORS $(RACINE)/opt/wine/share/doc/wine/ && \
 	  mkdir -p $(RACINE)/home/wine/.wine && cp racine/etc/wine/user.reg $(RACINE)/home/wine/.wine/; fi
 	mkdir -p $(RACINE)/root $(RACINE)/home/wine
+	# Les dossiers de tous les jours, que Fichiers montre en haut
+	mkdir -p $(RACINE)/root/Documents $(RACINE)/root/Images $(RACINE)/root/Musique $(RACINE)/root/Téléchargements
+	# Du cote Wine : le bureau et la corbeille de l'utilisateur wine (outils/disque.sh les lui donne), l'image de
+	# la veille, et les installateurs du Magasin : ceux de magasin/, un dossier local que git ne suit pas
+	mkdir -p $(RACINE)/home/wine/Bureau $(RACINE)/home/wine/Corbeille $(RACINE)/usr/share/lexos/magasin
+	cp bureau/fonds/lexos-pro.png $(RACINE)/usr/share/lexos/veille.png
+	if ls magasin/*.exe > /dev/null 2>&1; then cp magasin/*.exe $(RACINE)/usr/share/lexos/magasin/; fi
 	# Des modes normaux (sous WSL, ce qui vient de C: est en 777) ; /opt/wine garde les siens
 	find $(RACINE) -path $(RACINE)/opt -prune -o -path $(RACINE)/usr -prune -o -type d -exec chmod 755 {} +
 	find $(RACINE) -path $(RACINE)/opt -prune -o -path $(RACINE)/usr -prune -o -type f -exec chmod 644 {} +
@@ -333,12 +340,12 @@ test-iso: all $(CLE)
 voir: all
 	sh outils/voir.sh $(ISO) $(RACINE) $(dir $(RACINE))prefixe-wine
 
-# Le serveur X (Xorg de Debian) : xterm, la souris, le clavier ; le dock puis le terminal, et le bureau, dans deux autres machines
+# Le serveur X (Xorg de Debian) : xterm, la souris, le clavier ; le dock, le terminal puis Fichiers, et le bureau, dans deux autres machines
 test-x: all
 	(sh outils/test-ecran.sh $(DISQUE) 15458; echo $$? > build/ecran.code) > build/ecran-essai.txt 2>&1 & \
-	(sh outils/test-dock.sh $(DISQUE) 15456; echo $$? > build/dock.code; sh outils/test-terminal.sh $(DISQUE) 15456; echo $$? > build/terminal.code) > build/dock-essai.txt 2>&1 & \
+	(sh outils/test-dock.sh $(DISQUE) 15456; echo $$? > build/dock.code; sh outils/test-terminal.sh $(DISQUE) 15456; echo $$? > build/terminal.code; sh outils/test-fichiers.sh $(DISQUE) 15456; echo $$? > build/fichiers.code; sh outils/test-bureau-wine.sh $(DISQUE) 15456; echo $$? > build/bureau-wine.code) > build/dock-essai.txt 2>&1 & \
 	sh outils/test-x.sh $(DISQUE) $(MONITEUR); x=$$?; wait; cat build/dock-essai.txt build/ecran-essai.txt; \
-	[ $$x = 0 ] && [ "$$(cat build/dock.code)" = 0 ] && [ "$$(cat build/ecran.code)" = 0 ] && [ "$$(cat build/terminal.code)" = 0 ]
+	[ $$x = 0 ] && [ "$$(cat build/dock.code)" = 0 ] && [ "$$(cat build/ecran.code)" = 0 ] && [ "$$(cat build/terminal.code)" = 0 ] && [ "$$(cat build/fichiers.code)" = 0 ] && [ "$$(cat build/bureau-wine.code)" = 0 ]
 
 # Le disque refuse une ecriture : ext2 doit passer en lecture seule (sur une copie du disque)
 test-panne: all

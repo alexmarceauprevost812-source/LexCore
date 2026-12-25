@@ -5,6 +5,8 @@
  *     glisse vers le haut, une lentille s'allume et projette sa lumiere, l'horloge grandit
  *     dedans, et ses aiguilles tournent de midi jusqu'a l'heure qu'il est :
  *     l'heure en chiffres au centre, les aiguilles orange autour, la date et le mois dessous ;
+ *   - les deux fleches, au bout de la date, montrent le mois d'avant et le mois d'apres ; un
+ *     clic sur le nom du mois ramene a aujourd'hui ;
  *   - elle se referme si on reclique sur l'heure ou sur elle, si une autre fenetre devient
  *     active, ou si on change de cote.
  * Elle laisse LIBRE points au bord droit de l'ecran : c'est la que sortent les favoris.
@@ -42,6 +44,8 @@
 #define Y_DATE   300
 #define Y_MOIS   324
 #define H_JOUR   26
+#define L_FLECHE 44      /* au debut et au bout de la ligne de la date : ou cliquer */
+#define LOIN     1200    /* le calendrier va jusqu'a cent ans d'ici, en mois */
 #define H_MAX    (Y_MOIS + 7 * H_JOUR + 10)
 #define DUREE    1850    /* la projection, en millisecondes */
 #define IMAGE_MS 16      /* 60 images par seconde, si le PC suit */
@@ -57,14 +61,15 @@ static int ecran, largeur, hauteur;
 static Window racine, petite, grande;
 static Pixmap im_petite, im_grande;     /* on dessine ici, puis on copie : rien ne clignote */
 static XftDraw *d_petite, *d_grande;
-static XftFont *f_barre, *f_date, *f_chiffre, *f_heure;
+static XftFont *f_barre, *f_date, *f_chiffre, *f_heure, *f_fleche;
 static XftColor blanc, noir, dore;
 static unsigned long c_fond, c_survol, c_orange;
-static Atom a_cote, a_active;
+static Atom a_cote, a_active, a_veille;     /* a_veille : lexos-veille cache tout l'ecran */
 static int partout, visible, survol, ouverte, projette;
 static int haut;                        /* la hauteur de la fenetre ouverte : 4 a 6 semaines */
 static long debut;                      /* de la projection */
 static struct tm montre;                /* l'heure affichee */
+static int decale;                      /* le mois affiche : 0, celui d'aujourd'hui ; -1, celui d'avant... */
 /* derriere : l'ecran sous la fenetre ; vide : la fenetre sans l'horloge ; socle : avec le
  * cadran, sans aiguilles ; plein : avec les chiffres, ce que la projection agrandit ; vue : l'envoi */
 static unsigned char derriere[L * H_MAX * 3], vide[L * H_MAX * 3], socle[L * H_MAX * 3], plein[L * H_MAX * 3], vue[L * H_MAX * 3];
@@ -191,34 +196,53 @@ static void montrer(int lignes) {
     XCopyArea(d, im_grande, grande, DefaultGC(d, ecran), 0, 0, L, (unsigned)lignes, 0, 0);
 }
 
-static int premier_jour(void) { return (montre.tm_wday - montre.tm_mday + 1 + 35) % 7; }     /* du mois ; 0 : dimanche */
-
-static int jours_du_mois(void) {
-    int a = montre.tm_year + 1900;
-    if (montre.tm_mon == 1) return (a % 4 == 0 && a % 100 != 0) || a % 400 == 0 ? 29 : 28;
-    return montre.tm_mon == 3 || montre.tm_mon == 5 || montre.tm_mon == 8 || montre.tm_mon == 10 ? 30 : 31;
+/* L'annee et le mois (0 a 11) que le calendrier montre. */
+static void mois_affiche(int *a, int *m) {
+    int n = (montre.tm_year + 1900) * 12 + montre.tm_mon + decale;
+    *a = n / 12;
+    *m = n % 12;
 }
+
+static int jours_du_mois(int a, int m) {
+    if (m == 1) return (a % 4 == 0 && a % 100 != 0) || a % 400 == 0 ? 29 : 28;
+    return m == 3 || m == 5 || m == 8 || m == 10 ? 30 : 31;
+}
+
+/* Le jour de la semaine du premier du mois ; 0 : dimanche. */
+static int premier_jour(int a, int m) {
+    static const int avance[] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
+    if (m < 2) a--;                                     /* le 29 fevrier compte a partir de mars */
+    return (a + a / 4 - a / 100 + a / 400 + avance[m] + 1) % 7;
+}
+
+static int semaines(int a, int m) { return (premier_jour(a, m) + jours_du_mois(a, m) + 6) / 7; }
 
 /* Tout ce qui ne change pas avant demain : la fenetre, la date, le mois, le cadran. */
 static void preparer(void) {
     static const char *const lettres[] = { "D", "L", "M", "M", "J", "V", "S" };
     struct toile t = { L, haut, vide };
     char texte[64];
-    int p = premier_jour(), n = jours_du_mois();
+    int a, m;
+    mois_affiche(&a, &m);
+    int p = premier_jour(a, m), n = jours_du_mois(a, m);
     float pas = (L - 30) / 7.f;
+    /* la fenetre garde sa hauteur : un mois qui a plus de semaines serre ses lignes */
+    float ligne = fminf(H_JOUR, (float)(haut - 10 - Y_MOIS) / (float)(1 + semaines(a, m)));
     silhouette(vide);
     int ici = p + montre.tm_mday - 1;
-    rond(vide, 15 + pas * ((float)(ici % 7) + .5f), Y_MOIS + H_JOUR * ((float)(ici / 7) + 1.5f), 12.5f, 0, ORANGE, 1);
+    if (!decale) rond(vide, 15 + pas * ((float)(ici % 7) + .5f), Y_MOIS + ligne * ((float)(ici / 7) + 1.5f), 12.5f, 0, ORANGE, 1);
     envoyer(vide, haut);
-    snprintf(texte, sizeof texte, "%s %d%s %s %d", jours[montre.tm_wday], montre.tm_mday, montre.tm_mday == 1 ? "er" : "",
-             mois[montre.tm_mon], montre.tm_year + 1900);
+    if (decale) snprintf(texte, sizeof texte, "%s %d", mois[m], a);
+    else snprintf(texte, sizeof texte, "%s %d%s %s %d", jours[montre.tm_wday], montre.tm_mday, montre.tm_mday == 1 ? "er" : "", mois[m], a);
     ecrire(d_grande, f_date, &blanc, CX, Y_DATE + 11, texte);
-    for (int i = 0; i < 7; i++) ecrire(d_grande, f_date, &dore, 15 + pas * ((float)i + .5f), Y_MOIS + H_JOUR / 2, lettres[i]);
+    if (decale > -LOIN) ecrire(d_grande, f_fleche, &dore, L_FLECHE / 2, Y_DATE + 9, "\u2039");
+    if (decale < LOIN) ecrire(d_grande, f_fleche, &dore, L - L_FLECHE / 2, Y_DATE + 9, "\u203a");
+    for (int i = 0; i < 7; i++) ecrire(d_grande, f_date, &dore, 15 + pas * ((float)i + .5f), Y_MOIS + ligne / 2, lettres[i]);
     for (int j = 1; j <= n; j++) {
         int k = p + j - 1;
         snprintf(texte, sizeof texte, "%d", j);
-        ecrire(d_grande, f_date, j == montre.tm_mday ? &noir : &blanc, 15 + pas * ((float)(k % 7) + .5f),
-               Y_MOIS + H_JOUR * ((float)(k / 7) + 1.5f), texte);
+        ecrire(d_grande, f_date, !decale && j == montre.tm_mday ? &noir : &blanc, 15 + pas * ((float)(k % 7) + .5f),
+               Y_MOIS + ligne * ((float)(k / 7) + 1.5f), texte);
     }
     if (!recevoir_toile(d, &t, im_grande, 0, 0)) silhouette(vide);
 
@@ -330,7 +354,8 @@ static void ouvrir(void) {
     GC gc = DefaultGC(d, ecran);
     struct toile t = { L, 0, derriere }, fini = { L, 0, plein };
     lire_heure(&montre);
-    haut = Y_MOIS + H_JOUR * (1 + (premier_jour() + jours_du_mois() + 6) / 7) + 10;
+    decale = 0;
+    haut = Y_MOIS + H_JOUR * (1 + semaines(montre.tm_year + 1900, montre.tm_mon)) + 10;
     t.h = fini.h = haut;
     int x = largeur - LIBRE - L, y = hauteur - H_BARRE - ECART - haut;
     if (x < 0) x = 0;
@@ -359,6 +384,26 @@ static void fermer(void) {
     ouverte = projette = 0;
     XUnmapWindow(d, grande);
     dessiner_petite();
+}
+
+/* Montre un autre mois, sans attendre la fin de la projection. */
+static void changer_mois(int voulu) {
+    if (voulu < -LOIN || voulu > LOIN || voulu == decale) return;
+    decale = voulu;
+    if (projette) dessiner_petite();
+    projette = 0;
+    lire_heure(&montre);
+    preparer();
+    dessiner_heure(1);
+    montrer(haut);
+}
+
+/* Un clic dans la grande : sur la ligne de la date, le calendrier ; ailleurs, elle se ferme. */
+static void cliquer(int x, int y) {
+    if (y < Y_DATE - 2 || y >= Y_MOIS || (projette && millisecondes() - debut < GLISSE)) fermer();
+    else if (x < L_FLECHE) changer_mois(decale - 1);
+    else if (x >= L - L_FLECHE) changer_mois(decale + 1);
+    else changer_mois(0);
 }
 
 /* Le cote a peut-etre change : l'horloge n'est la que du cote Wine. */
@@ -418,6 +463,7 @@ int main(int nb, char **mots) {
     largeur = DisplayWidth(d, ecran);
     hauteur = DisplayHeight(d, ecran);
     a_cote = XInternAtom(d, "_NET_CURRENT_DESKTOP", False);
+    a_veille = XInternAtom(d, "_LEXOS_VEILLE_OUVERTE", False);
     a_active = XInternAtom(d, "_NET_ACTIVE_WINDOW", False);
     c_fond = couleur(d, "#0c0d0f");
     c_survol = couleur(d, "#26282d");
@@ -430,7 +476,8 @@ int main(int nb, char **mots) {
     f_date = XftFontOpenName(d, ecran, "DejaVu Sans:pixelsize=13");
     f_chiffre = XftFontOpenName(d, ecran, "DejaVu Sans:bold:pixelsize=16");
     f_heure = XftFontOpenName(d, ecran, "DejaVu Sans:bold:pixelsize=29");
-    if (!f_barre || !f_date || !f_chiffre || !f_heure) fprintf(stderr, "lexos-horloge : police DejaVu introuvable\n");
+    f_fleche = XftFontOpenName(d, ecran, "DejaVu Sans:bold:pixelsize=22");
+    if (!f_barre || !f_date || !f_chiffre || !f_heure || !f_fleche) fprintf(stderr, "lexos-horloge : police DejaVu introuvable\n");
     XftColorAllocName(d, visuel, cmap, "#ffffff", &blanc);
     XftColorAllocName(d, visuel, cmap, "#000000", &noir);
     XftColorAllocName(d, visuel, cmap, "#ff8a33", &dore);
@@ -458,7 +505,7 @@ int main(int nb, char **mots) {
                 else if (ouverte) montrer(haut);
                 break;
             case VisibilityNotify:                      /* la barre est passee devant : on revient dessus */
-                if (visible && e.xvisibility.state != VisibilityUnobscured) XRaiseWindow(d, petite);
+                if (visible && e.xvisibility.state != VisibilityUnobscured && !lire_nombre(d, racine, a_veille, XA_CARDINAL, 0)) XRaiseWindow(d, petite);
                 break;
             case EnterNotify:
             case LeaveNotify:
@@ -467,12 +514,14 @@ int main(int nb, char **mots) {
                 break;
             case ButtonPress:
                 if (e.xbutton.button != Button1) break;
-                if (ouverte) fermer();
+                if (ouverte && e.xbutton.window == grande) cliquer(e.xbutton.x, e.xbutton.y);
+                else if (ouverte) fermer();
                 else if (e.xbutton.window == petite) ouvrir();
                 break;
             case PropertyNotify:
                 if (e.xproperty.atom == a_cote) suivre_cote();
                 if (e.xproperty.atom == a_active) fermer();
+                if (e.xproperty.atom == a_veille && visible && !lire_nombre(d, racine, a_veille, XA_CARDINAL, 0)) XRaiseWindow(d, petite);
                 break;
             default:
                 break;

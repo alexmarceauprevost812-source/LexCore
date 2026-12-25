@@ -147,7 +147,7 @@ voir(sombre > 0.99 * 77 * 315 and fond(depart, h, 20, 600, 300, 725),
 # bureau/fonds/lexos-pro.png, 1024 x 575 points, posee sur la barre : "Lex" en blanc, "OS Pro" en orange
 lex = sum(1 for y in range(325, 425) for x in range(400, 612) if min(WINE(x, y)) > 190)
 pro = sum(1 for y in range(325, 425) for x in range(612, 985) if WINE(x, y)[0] > 200 and WINE(x, y)[2] < 90)
-voir(lex > 5000 and pro > 10000 and max(max(WINE(x, y)) for y in range(0, 140, 5) for x in range(0, 1024, 5)) < 12,
+voir(lex > 5000 and pro > 10000 and max(max(WINE(x, y)) for y in range(0, 140, 5) for x in range(340, 1024, 5)) < 12,      # a gauche : les icones du bureau
      "le fond du cote Wine : l'image LexOS Pro, en entier, et le noir au-dessus (%d points blancs, %d oranges)" % (lex, pro))
 voir(sum(1 for y in range(22, 96) for x in range(31, 392) if min(depart(x, y)) > 200) > 5000, "la grande horloge est en haut a gauche")
 blancs = sum(1 for y in range(180, 270) for x in range(104, 454) if min(depart(x, y)) > 200)
@@ -303,7 +303,7 @@ def image_vue(rvb, x0, y0, c, souris):
 
 
 # le menu : Fichiers est la 2e case ; les favoris : le 2e rond, son icone a 38 points
-m0, m1 = (image_vue(p, 392, 389, 40, s) for p, s in ((menu_wine, (399, 748)), (vie_menu, (370, 440))))
+m0, m1 = (image_vue(p, 392, 389, 40, s) for p, s in ((menu_wine, (380, 748)), (vie_menu, (370, 440))))
 autres = [(262 + 100 * k + 30 + x, 389 + y) for k in (0, 2, 3, 4) for x in range(40) for y in range(-4, 40)]
 voir(m0 == [0] and m1 == [15] and all(menu_wine(*p) == vie_menu(*p) for p in autres),
      "dans le menu, l'icone Fichiers s'ouvre sous la souris (image %s, puis %s sur 15), et elle seule" % (m0, m1))

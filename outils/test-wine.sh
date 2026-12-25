@@ -162,7 +162,7 @@ COTE_LINUX=$PWD/build/blocnotes-cote-linux.ppm
 COTE_WINE=$PWD/build/blocnotes-cote-wine.ppm
 # Le menu du cote Wine (lexos-menu) : le L, qui recule a gauche a chaque fenetre de plus, puis la
 # place de l'application dans le menu (bureau/menu.conf, 5 par ligne)
-PROGRAMMES="winemine:399:712:425 wordpad:324:612:425 winefile:161:412:425 winecfg:63:512:517"
+PROGRAMMES="winemine:380:712:425 wordpad:271:612:425 winefile:175:412:425 winecfg:175:512:517"
 X=512; Y=384                                # Xorg met le pointeur au centre
 souris() {                                  # aller en ($1, $2), par pas de 100 au plus
     while [ $X -ne "$1" ] || [ $Y -ne "$2" ]; do
@@ -179,7 +179,7 @@ if attendre 'LexCore est pret' 300; then
     taper "export PATH=/bin:/usr/bin"
     taper "/usr/lib/xorg/Xorg :0 -retro -logfile /tmp/xorg.log > /tmp/xorg.err 2>&1 &"
     sleep 60
-    taper "export DISPLAY=:0 WINEDEBUG=-all"
+    taper "export DISPLAY=:0 WINEDEBUG=-all LEXOS_VEILLE=0"
     taper "lexos-bureau > /tmp/bureau.err 2>&1 &"
     sh "$(dirname "$0")/bureau-pret.sh" "$MONITEUR" || echecs=$((echecs + 1))
     moniteur "sendkey ctrl-alt-l"; sleep 5      # du cote Wine : les favoris sortent quand la souris approche

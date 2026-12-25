@@ -17,6 +17,7 @@
 #include <X11/cursorfont.h>
 #include <X11/keysym.h>
 #include <X11/Xft/Xft.h>
+#include <X11/extensions/shape.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +34,7 @@
 #define L_OUTILS 230
 #define L_PETIT  290
 #define BORD     18
+#define RAYON    14      /* les coins ronds du panneau */
 #define H_LIGNE  30
 #define Y_GRILLE 102
 #define H_GRILLE 276
@@ -91,6 +93,35 @@ static void rectangle(int x, int y, int l, int h, int couleur, int alpha, int ha
 static void contour(int x, int y, int l, int h, int couleur) {
     rectangle(x, y, l, 1, couleur, 255, 0, hp); rectangle(x, y + h - 1, l, 1, couleur, 255, 0, hp);
     rectangle(x, y, 1, h, couleur, 255, 0, hp); rectangle(x + l - 1, y, 1, h, couleur, 255, 0, hp);
+}
+
+/* Le tour du panneau, aux coins ronds : un trait lisse, et rien de dessine au-dela. */
+static void tour_rond(int couleur) {
+    for (int y = 0; y < hp; y++)
+        for (int x = 0; x < lp; x++) {
+            if (y >= RAYON && y < hp - RAYON && x > 0 && x < lp - 1) { x = lp - 2; continue; }      /* le milieu : rien a faire */
+            int dehors = dans_arrondi(x, y, lp, hp, RAYON), dedans = dans_arrondi(x - 1, y - 1, lp - 2, hp - 2, RAYON - 1);
+            if (dehors > dedans) melanger(toile.rvb + (y * lp + x) * 3, couleur >> 16 & 255, couleur >> 8 & 255, couleur & 255, dehors - dedans);
+        }
+}
+
+/* La fenetre prend la forme du panneau (extension SHAPE) : on voit le fond dans les coins. Sans elle, les coins restent carres. */
+static void arrondir_fenetre(void) {
+    int base, err;
+    if (!XShapeQueryExtension(d, &base, &err)) return;
+    Pixmap forme = XCreatePixmap(d, fen, (unsigned)lp, (unsigned)hp, 1);
+    GC g = XCreateGC(d, forme, 0, NULL);
+    XSetForeground(d, g, 0);
+    XFillRectangle(d, forme, g, 0, 0, (unsigned)lp, (unsigned)hp);
+    XSetForeground(d, g, 1);
+    for (int y = 0; y < hp; y++) {              /* une ligne par rangee, de la meme forme que le trait */
+        int a = 0;
+        while (a < RAYON && dans_arrondi(a, y, lp, hp, RAYON) < 128) a++;
+        XFillRectangle(d, forme, g, a, y, (unsigned)(lp - 2 * a), 1);
+    }
+    XShapeCombineMask(d, fen, ShapeBounding, 0, 0, forme, ShapeSet);
+    XFreeGC(d, g);
+    XFreePixmap(d, forme);
 }
 
 static int large(XftFont *f, const char *t) {
@@ -333,7 +364,7 @@ static void dessiner(void) {
     else if (mode == OUTILS) dessiner_outils();
     else dessiner_etats();
     if (survol >= nb_zones) survol = -1;
-    contour(0, 0, lp, hp, 0x5a3a22);
+    tour_rond(0x5a3a22);
     envoyer_toile(d, &toile, image, gc);
     for (int i = 0; i < nb_textes; i++) {
         XftFont *f = textes[i].f;
@@ -431,6 +462,7 @@ static void ouvrir(int m, Time quand) {
     image = XCreatePixmap(d, racine, (unsigned)lp, (unsigned)hp, (unsigned)DefaultDepth(d, ecran));
     dessin = XftDrawCreate(d, image, DefaultVisual(d, ecran), DefaultColormap(d, ecran));
     XMoveResizeWindow(d, fen, m == ETATS ? largeur - lp - 8 : (largeur - lp) / 2, hauteur - H_BARRE - hp - 4, (unsigned)lp, (unsigned)hp);
+    arrondir_fenetre();
     XMapRaised(d, fen);
     /* tous les clics viennent ici : un clic a cote ferme le panneau */
     if (XGrabPointer(d, fen, False, ButtonPressMask | PointerMotionMask, GrabModeAsync, GrabModeAsync, None, None, quand) != GrabSuccess) {

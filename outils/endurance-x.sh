@@ -67,7 +67,7 @@ taper "sh -i"
 taper "export PATH=/bin:/usr/bin"
 taper "/usr/lib/xorg/Xorg :0 -retro -logfile /tmp/xorg.log > /tmp/xorg.err 2>&1 & XORG=\$!"
 sleep 60
-taper "export DISPLAY=:0 WINEDEBUG=-all"
+taper "export DISPLAY=:0 WINEDEBUG=-all LEXOS_VEILLE=0"
 taper "lexos-bureau > /tmp/bureau.err 2>&1 & PIDS=\"\$PIDS \$!\""
 sh "$OUTILS/bureau-pret.sh" "$MONITEUR" || { finir; exit 1; }
 # Le Bloc-notes d'abord, la charge ensuite : Wine n'attend son explorateur que 10 secondes

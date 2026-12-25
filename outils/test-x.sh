@@ -94,7 +94,7 @@ ajouter "SUITE=sendkey ctrl-alt-l"; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-li
 clavier "touch retour"; ajouter "PAUSE=3"
 ajouter "SUITE=sendkey ctrl-alt-l"; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-wine2.ppm"
 clavier "touch encore"; ajouter "PAUSE=3"
-souris 399 748; clic; ajouter "PAUSE=3"; ajouter "PHOTO=build/x-menu-wine.ppm"  # le L du centre : (1024 - 284) / 2 + 10 + 19
+souris 380 748; clic; ajouter "PAUSE=3"; ajouter "PHOTO=build/x-menu-wine.ppm"  # le L du centre : une fenetre ouverte : (1024 - 322) / 2 + 10 + 19
 souris 370 440; ajouter "PAUSE=18"; ajouter "PHOTO=build/x-vie-menu.ppm"         # Fichiers, dans le menu
 ajouter "SUITE=sendkey esc"; ajouter "PAUSE=3"
 souris 1023 300; ajouter "PAUSE=3"; suite=""                                # collee au bord
