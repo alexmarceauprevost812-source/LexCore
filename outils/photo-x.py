@@ -95,14 +95,14 @@ B_FOND, B_NORMAL, B_ACTIF, B_REDUIT = (0x0c, 0x0d, 0x0f), (0x26, 0x28, 0x2d), (0
 
 
 def dock(rvb):
-    """Ce que dit le dock de chaque fenetre du cote Linux (bureau/dock-linux.c), sous ses 4 applications :
+    """Ce que dit le dock de chaque fenetre du cote Linux (bureau/dock-linux.c), sous ses 5 applications :
     "active" (contour orange), "reduite" (icone pale) ou "la"."""
     haut = [y for y in range(0, 384) if rvb(984, y) == (0x2c, 0x2c, 0x2c)]
     if not haut:
         return None
     n = (768 - 2 * haut[0] - 32) // 60
     vus = []
-    for i in range(4, n):
+    for i in range(5, n):
         y = haut[0] + 16 + 60 * i + 30                          # le centre de la tuile
         eclat = max(rvb(a, b)[0] for a in range(972, 997) for b in range(y - 12, y + 13))
         vus.append("active" if rvb(984, y - 25) == (0xff, 0x6a, 0x1a) else "reduite" if eclat < 150 else "la")
@@ -183,8 +183,8 @@ voir(fond(reduit, h, 165, 100, 460, 315) and dock(reduit) == ["reduite"],
      "le bouton Reduire : A est cachee, sa tuile reste dans le dock, pale")
 voir(barre_titre(revenu, 132, 96, ACTIF) and dock(revenu) == ["active"],
      "un clic dans le dock : A est revenue a sa place, avec le clavier")
-bulle = [x for x in range(700, 940) if menu(x, 264) == (0x14, 0x14, 0x14)]
-clairs = sum(1 for y in range(252, 278) for x in range(840, 940) if min(menu(x, y)) > 200)
+bulle = [x for x in range(700, 940) if menu(x, 234) == (0x14, 0x14, 0x14)]
+clairs = sum(1 for y in range(222, 248) for x in range(840, 940) if min(menu(x, y)) > 200)
 voir(len(bulle) > 20 and clairs > 60, "la souris sur Terminal, dans le dock : son nom s'ecrit a cote, par-dessus A (%d points clairs)" % clairs)
 voir(dock(terminal) == ["la", "active"], "Terminal : une fenetre de plus, sa tuile est dans le dock %s" % dock(terminal))
 SOMBRE = (0x7a, 0x2a, 0x06)
@@ -207,7 +207,7 @@ def cote_wine(rvb):
 def pareilles(a, b):
     """Le meme bureau, au texte des fenetres, a l'heure et a la tuile sous la souris pres :
     les memes bords, barres et boutons."""
-    points = [(x, y) for y in range(0, 24) for x in range(0, 1024, 3)] + [(x, y) for y in [*range(100, 205, 3), *range(262, 700, 3)] for x in range(946, 1022)]
+    points = [(x, y) for y in range(0, 24) for x in range(0, 1024, 3)] + [(x, y) for y in [*range(100, 175, 3), *range(232, 700, 3)] for x in range(946, 1022)]
     return sum(1 for p in points if a(*p) != b(*p)) < 0.01 * len(points)
 
 

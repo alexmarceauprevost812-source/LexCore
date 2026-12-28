@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # LexCore - le dock du cote Linux (lexos-dock-linux), dans une machine a lui, en meme temps que test-x.sh :
-#   1. le bureau nu : photo (le dock et ses 4 applications, pas de barre) ;
+#   1. le bureau nu : photo (le dock et ses 5 applications, pas de barre) ;
 #   2. la souris sur Terminal : photo (la tuile s'eclaire, et son nom s'ecrit) ; un clic : lexos-titres lit le titre ;
 #   3. ce Terminal agrandi : photo (le dock n'est pas recouvert), et sa taille ;
 #   4. un clic sur Horloge, un sur Yeux : leurs fenetres (Bloc-notes : test-wine.sh) ;
@@ -43,11 +43,11 @@ photo() { ajouter "PHOTO=$S-$1.ppm"; }
 titres() { ajouter "echo titres-$1; lexos-titres; echo fin-$1"; }
 
 photo nu
-souris 984 294; ajouter "PAUSE=3"; photo survol                 # Terminal
+souris 984 264; ajouter "PAUSE=3"; photo survol                 # Terminal
 clic; ajouter "PAUSE=25"; titres terminal
 souris 890 128; clic; ajouter "PAUSE=8"; photo agrandi; titres agrandi    # le bouton Agrandir du Terminal
-souris 984 384; clic; ajouter "PAUSE=12"; titres horloge       # 5 tuiles : tout a monte de 30
-souris 984 414; clic; ajouter "PAUSE=12"; titres yeux          # 6 tuiles
+souris 984 414; clic; ajouter "PAUSE=12"; titres horloge       # 6 tuiles : tout a monte de 30 ; Horloge est la 4e
+souris 984 444; clic; ajouter "PAUSE=12"; titres yeux          # 7 tuiles ; Yeux est la 5e
 souris 900 600; ajouter "PAUSE=2"; photo fenetres
 ajouter "cp /etc/lexos/dock-linux.conf /tmp/dock.court"
 ajouter "i=0; while [ \$i -lt 40 ]; do printf 'App %d | #%02x%02x78 | /usr/bin/xclock -title app%d\\\\n' \$((i+1)) \$((40+5*i)) \$((200-4*i)) \$((i+1)); i=\$((i+1)); done > /etc/lexos/dock-linux.conf"

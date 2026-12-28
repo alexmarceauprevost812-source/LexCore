@@ -43,7 +43,7 @@ lire() { ajouter "echo lu-$1; $2; echo fin-$1"; }
 P="for n in 0 1 2 3; do [ -e /dev/pts/\$n ] && stty -F /dev/pts/\$n size; done"
 
 lire avant "$P"
-souris 984 294; clic; ajouter "PAUSE=20"                         # Terminal, dans le dock
+souris 984 264; clic; ajouter "PAUSE=20"                         # Terminal, dans le dock
 lire ouvert "lexos-titres; $P"
 taper "v=a"; taper "touch maison"; taper "zorglub"; photo erreur
 taper "cd .."; taper "cd etc"

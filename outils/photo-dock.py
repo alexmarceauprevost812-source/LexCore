@@ -73,16 +73,16 @@ def pareil(a, b, x0, y0, x1, y1):
 
 
 voir(not any(nu(x, 728) == ORANGE for x in range(1024)), "plus de barre en bas, du cote Linux")
-voir(bornes(nu) == (248, 520), "le dock est a droite, centre en hauteur (de %d a %d)" % bornes(nu))
-voir(len(tuiles(nu)) == 4 and all(compter(nu, 970, y, 998, y + 28, orange) > 60 for y in (280, 400, 460)),
-     "il a ses 4 applications, avec leur dessin orange (%d)" % len(tuiles(nu)))
-bulle = compter(survol, 850, 282, 936, 308, lambda c: min(c) > 200)
-voir(tuiles(survol) == [ECLAIRE] + tuiles(nu)[1:] and bulle > 60 and pareil(nu, survol, G, 330, 1024, 520),
+voir(bornes(nu) == (218, 550), "le dock est a droite, centre en hauteur (de %d a %d)" % bornes(nu))
+voir(len(tuiles(nu)) == 5 and all(compter(nu, 970, y, 998, y + 28, orange) > 60 for y in (250, 310, 430, 490)),
+     "il a ses 5 applications, avec leur dessin orange (%d)" % len(tuiles(nu)))
+bulle = compter(survol, 850, 252, 936, 278, lambda c: min(c) > 200)
+voir(tuiles(survol) == [ECLAIRE] + tuiles(nu)[1:] and bulle > 60 and pareil(nu, survol, G, 300, 1024, 550),
      "sous la souris, la tuile s'eclaire, elle seule, et son nom s'ecrit a cote (%d points)" % bulle)
 voir(all(agrandi(943, y) == CADRE for y in range(40, 760)) and agrandi(400, 767) == CADRE and pareil(agrandi, nu, 944, 0, 947, 768),
      "une fenetre agrandie touche la bande du dock et le bas de l'ecran, sans recouvrir le dock")
-voir(bornes(fenetres) == (158, 610) and tuiles(fenetres)[4:6] == [TUILE and (0x26,) * 3] * 2 and tuiles(fenetres)[6] == VIF
-     and compter(fenetres, 966, 158 + 16 + 240, 1002, 158 + 16 + 241, orange) + compter(fenetres, 966, 158 + 15 + 240, 1002, 158 + 16 + 240, orange) > 20,
+voir(bornes(fenetres) == (128, 640) and tuiles(fenetres)[5:7] == [TUILE and (0x26,) * 3] * 2 and tuiles(fenetres)[7] == VIF
+     and compter(fenetres, 966, 128 + 16 + 300, 1002, 128 + 16 + 301, orange) + compter(fenetres, 966, 128 + 15 + 300, 1002, 128 + 16 + 300, orange) > 20,
      "trois fenetres : trois tuiles de plus, sous un trait ; seule la derniere, qui a le clavier, est allumee")
 voir(bornes(quarante) == (8, 760), "40 applications : le dock prend toute sa hauteur, sans redemarrer (%d a %d)" % bornes(quarante))
 voir(premiere(quarante) == 1 and fleches(quarante) == (False, True), "la premiere est en haut (%s), et la fleche du bas dit qu'il en reste" % premiere(quarante))
@@ -96,5 +96,5 @@ voir(premiere(fin) == 33 and fleches(fin) == (True, False), "au bout : la 33e en
 voir(pareil(fin, fin2, G, 0, 1024, 768), "un cran de plus ne bouge rien")
 voir(premiere(debut) == 1 and fleches(debut) == (False, True) and pareil(debut, debut2, G, 0, 1024, 768),
      "de retour au debut (%s), un cran de plus ne bouge rien non plus" % premiere(debut))
-voir(bornes(court) == (98, 670), "dock-linux.conf redevenu court : le dock aussi (%d a %d)" % bornes(court))
+voir(bornes(court) == (68, 700), "dock-linux.conf redevenu court : le dock aussi (%d a %d)" % bornes(court))
 sys.exit(1 if echecs else 0)

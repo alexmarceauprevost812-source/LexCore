@@ -81,10 +81,10 @@ souris 157 250; ajouter "QEMU=mouse_button 1"; souris 127 250; ajouter "QEMU=mou
 souris 700 200; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-tire.ppm"            # A va de (132,96) a (560,400)
 ajouter "stty -F /dev/pts/0 size; stty -F /dev/pts/1 size; echo fin de taille"
 souris 502 108; clic; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-reduit.ppm"    # Reduire de A
-souris 984 504; clic; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-revenu.ppm"    # A dans le dock (la 5e tuile sur 5)
+souris 984 534; clic; ajouter "PAUSE=5"; ajouter "PHOTO=build/x-revenu.ppm"    # A dans le dock (la 6e tuile sur 6)
 clavier "touch gamma"; ajouter "PAUSE=5"
 souris 523 108; clic; ajouter "PAUSE=8"; ajouter "PHOTO=build/x-agrandi.ppm"   # Agrandir de A
-souris 984 264; ajouter "PAUSE=3"; ajouter "PHOTO=build/x-menu.ppm"            # Terminal, dans le dock : son nom
+souris 984 234; ajouter "PAUSE=3"; ajouter "PHOTO=build/x-menu.ppm"            # Terminal, dans le dock : son nom
 clic; ajouter "PAUSE=40"; ajouter "PHOTO=build/x-terminal.ppm"
 clavier "touch delta"; ajouter "PAUSE=5"
 ajouter "xterm -name essai.exe -geometry 44x13+300+200 -e sh -c 'cd /tmp/c; exec sh' > /dev/null 2>&1 &"
