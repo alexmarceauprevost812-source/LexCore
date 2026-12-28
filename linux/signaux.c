@@ -143,6 +143,7 @@ int main(void) {
     sa.sa_flags = SA_RESTART;
     sigaction(SIGUSR1, &sa, NULL);
     pipe(t);
+    recu = 0;                 /* avant le fork : sur une machine tres lente, le signal de l'enfant peut arriver avant la ligne d'apres */
     p = fork();
     if (p == 0) {
         close(t[0]);
@@ -152,10 +153,11 @@ int main(void) {
     }
     close(t[1]);
     char tampon[8] = {0};
-    recu = 0;
     r = read(t[0], tampon, sizeof tampon);
+    e = errno;
     waitpid(p, NULL, 0);
     verifier(r == 2 && recu == SIGUSR1 && strcmp(tampon, "ok") == 0, "SA_RESTART : read() reprend apres le gestionnaire");
+    if (r != 2 || recu != SIGUSR1) printf("    (read a rendu %d, errno %d, signal recu %d)\n", r, e, (int)recu);
     close(t[0]);
 
     /* 11. abort() : SIGABRT */
