@@ -10,7 +10,9 @@
 #   5. Ctrl+Alt+L : le bureau n'est pas du cote Wine, et il revient ; l'horloge a avance ;
 #   6. bureau.conf passe a 20 tuiles : la 2e page, a la roulette, puis la 1re, par sa pastille ;
 #   7. la fenetre du passage : elle est la, un 2e Ctrl+Alt+L ne l'attend pas, puis elle s'en va ;
-#   8. le bouton d'arret : son menu, puis Echap.
+#   8. le bouton d'arret : son menu, puis Echap ;
+#   9. la capture d'ecran : Impr. ecran, puis la tuile Capture ; deux photos dans /root/Images, aucune
+#      sur le bureau du cote Wine, et le message se montre de ce cote-ci (photo).
 # Le disque est en -snapshot : rien n'est ecrit sur le vrai.
 # Usage : outils/test-ecran.sh <disque> <port du moniteur QEMU> [<iso>]
 DISQUE=$1
@@ -43,6 +45,11 @@ ajouter "cp /etc/lexos/bureau.conf /tmp/bureau.avant"
 ajouter "printf 'Verte | #28c878 | /usr/bin/xclock\\\\nabsente | l-info | /usr/bin/nulle-part\\\\n' > /etc/lexos/bureau.conf"
 ajouter "PAUSE=8"; photo deux
 ajouter "cp /tmp/bureau.avant /etc/lexos/bureau.conf"; ajouter "PAUSE=8"
+# la souris ou le message va venir : il reste tant qu'elle est dessus, la photo ne peut pas le manquer
+souris 900 650; ajouter "SUITE=sendkey print"; ajouter "PAUSE=12"; photo capture
+souris 132 436; clic; ajouter "PAUSE=12"            # la 9e tuile : la 1re de la 3e rangee
+ajouter "echo titres-photos; ls -ln /root/Images; echo --; ls /home/wine/Bureau; echo --; head -c 4 /root/Images/Capture*.png; echo; echo fin-photos"
+ajouter "PAUSE=8"
 souris 570 214; ajouter "PAUSE=3"; photo survol
 clic; ajouter "PAUSE=20"; titres calcul
 souris 300 700; clic; ajouter "PAUSE=3"; photo ouvert
@@ -85,6 +92,10 @@ entre calcul | grep -qE '^0 .* \* (xcalc|Calculator)$'; dire $? "un clic sur la 
 entre horloge | grep -qE '^0 .* \* xclock$'; dire $? "chercher : \"hor\" puis Entree ouvre l'horloge ($(entre horloge | tr '\n' ' '))"
 entre editeur | grep -qE '^0 .* \* xedit$'; dire $? "\"te\", la fleche du bas et Entree : le deuxieme, l'editeur ($(entre editeur | tr '\n' ' '))"
 [ "$(entre rien)" = "$(entre editeur)" ]; dire $? "Echap, puis un clic a cote : rien n'est lance"
+f=$(entre photos)
+[ "$(echo "$f" | grep -cE -- "^-rw-r--r-- +1 0 +0 +[0-9]{5,} .* Capture [0-9-]+ [0-9hm]+( \(2\))?\.png$")" = 2 ] && echo "$f" | grep -aq "PNG" \
+    && ! echo "$f" | grep -q "\.capture" && ! echo "$f" | sed -n '/^--$/,/^--$/p' | grep -q "Capture"
+dire $? "Impr. ecran, puis la tuile Capture : deux images PNG dans /root/Images, aucune du cote Wine ($(echo "$f" | grep -ao "Capture[^/]*png" | tr '\n' ' '))"
 sed -n '/cat \/tmp\/bureau.err/,/^fin des erreurs/p' "$S-net.txt" | grep -aq "^lexos-"; [ $? -ne 0 ]; dire $? "le bureau n'a rien eu a redire"
 python3 outils/photo-ecran.py "$S" || echecs=$((echecs + 1))
 if [ $echecs -ne 0 ]; then echo "ECHEC : le bureau du cote Linux ($echecs)"; exit 1; fi

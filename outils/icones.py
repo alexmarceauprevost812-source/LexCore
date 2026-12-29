@@ -169,6 +169,7 @@ TRAITS = {
     "arret": [lambda x, y: max(abs(math.hypot(x - 12 * K, y - 13 * K) - 7.5 * K) - E, min(0.55 * (13 * K - y) - abs(x - 12 * K), 9))]
              + ligne((12, 3), (12, 12)),
     "fichiers": contour(3, 7, 21, 19.5, 2) + ligne((4, 7), (4, 5), (9.5, 5), (11.5, 7)),
+    "photo": contour(3, 7, 21, 19.5, 2.5) + ligne((8.5, 7), (10, 4.5), (14, 4.5), (15.5, 7)) + rond(12, 13.2, 3.4),
     "fleche": ligne((5, 12), (19, 12)) + ligne((13, 6), (19, 12), (13, 18)),
 }
 for nom, formes in TRAITS.items():

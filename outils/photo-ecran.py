@@ -29,8 +29,8 @@ def lire(nom):
 
 
 try:
-    nu, script, deux, survol, ouvert, cherche, echap, dehors, question, wine, retour, pages, page2, page2b, page1, arret, arret2, vers_wine, vers_linux, fini = (
-        lire(n) for n in "nu script deux survol ouvert cherche echap dehors question wine retour pages page2 page2b page1 arret arret2 passe-wine passe-linux passe-fini".split())
+    nu, script, deux, capture, survol, ouvert, cherche, echap, dehors, question, wine, retour, pages, page2, page2b, page1, arret, arret2, vers_wine, vers_linux, fini = (
+        lire(n) for n in "nu script deux capture survol ouvert cherche echap dehors question wine retour pages page2 page2b page1 arret arret2 passe-wine passe-linux passe-fini".split())
 except (OSError, ValueError, IndexError) as e:
     print("  [ECHEC] les photos du bureau manquent (%s)" % e)
     sys.exit(1)
@@ -75,6 +75,14 @@ voir(nu(60, CHERCHER) == (0x26, 0x26, 0x26) and nu(845, CHERCHER + 27) == SOMBRE
 voir(deux(XS[0] + 36, YS[0] + 22) == (0x28, 0xc8, 0x78) and deux(XS[1] + 10, YS[0] + 36) == TUILE
      and compter(deux, XS[1] + 16, YS[0] + 16, XS[1] + 56, YS[0] + 56, vif) < 20 and deux(XS[2] + 10, YS[0] + 36) != TUILE and tuiles(deux) == [0, 0],
      "bureau.conf change : 2 tuiles, l'application absente est pale")
+voir(nu(XS[0] + 10, 400 + 36) == TUILE and compter(nu, XS[0] + 16, 416, XS[0] + 56, 456, vif) > 100,
+     "la 9e tuile, Capture, commence la 3e rangee, avec son dessin orange")
+# le message : 318 x 72, a (622, 590), entre les tuiles et la barre ; son bord orange, son dessin au trait, ses lettres
+ORANGE = (0xff, 0x6a, 0)
+voir(all(capture(x, y) == ORANGE for x, y in ((623, 626), (939, 600), (780, 590), (780, 661))) and capture(930, 600) == (0x13, 0x14, 0x18)
+     and compter(capture, 638, 606, 678, 650, vif) > 60 and compter(capture, 692, 600, 930, 622, blanc) > 60
+     and all(nu(x, y) != ORANGE for x, y in ((623, 626), (780, 590))),
+     "Impr. ecran du cote Linux : le message se montre de ce cote-ci, avec son dessin au trait (%d points)" % compter(capture, 638, 606, 678, 650, vif))
 bord = [p(XS[2] + 36, YS[0]) for p in (nu, survol)]
 voir(tuiles(survol) == [4, 4] and bord[1] == (0x9a, 0x4a, 0x1e) != bord[0] and survol(XS[3] + 36, YS[0]) == bord[0],
      "bureau.conf remis : 8 tuiles ; celle sous la souris s'eclaire, elle seule")

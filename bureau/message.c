@@ -5,7 +5,9 @@
  *                                            n'est la pour le montrer.
  * Un message glisse du bord droit, en bas ; son icone bouge (vie.h) ; il repart tout seul
  * apres 5 secondes. Il attend si la souris est dessus, et un clic le renvoie. Trois a la fois,
- * les autres attendent leur tour. Du cote Linux, ils attendent qu'on revienne.
+ * les autres attendent leur tour. Du cote Linux, ils attendent qu'on revienne ; sauf ceux
+ * envoyes avec -ici (lexos-message -ici <icone> <titre> [texte]) : ceux-la se montrent du cote
+ * ou l'on est, et du cote Linux ils se placent entre les tuiles et la barre "chercher".
  * Il ne prend ni le clavier ni la souris ailleurs que chez lui. Au repos, il dort.
  * Le chemin : la propriete _LEXOS_MESSAGE de la racine. On y ajoute une ligne (icone, titre et
  * texte, separes par des tabulations) ; le lecteur la prend et l'efface d'un seul geste. */
@@ -27,6 +29,8 @@
 #define H        72
 #define LIBRE    72      /* au bord droit : la place des favoris */
 #define BAS      (H_BARRE + 12)          /* au-dessus de la barre ; les icones du bureau sont en haut */
+#define LIBRE_LINUX 84                   /* du cote Linux : la place du dock */
+#define BAS_LINUX   106                  /* et au-dessus de la barre "chercher" */
 #define ECART    8
 #define ICONE    40
 #define PLACES   3
@@ -35,7 +39,7 @@
 #define RESTE    5000
 #define LIRE_MAX 65536   /* de quoi lire, en mots de 4 octets */
 
-struct message { char icone[64], titre[96], texte[192]; };
+struct message { char icone[64], titre[96], texte[192]; int partout; };     /* partout : envoye avec -ici */
 static struct message file[MAX_FILE];
 static int nb_file;
 
@@ -62,12 +66,12 @@ static int erreur(Display *dd, XErrorEvent *e) { (void)dd; (void)e; return 0; }
 
 /* ---- envoyer ---- */
 
-static int envoyer(const char *icone, const char *titre, const char *texte) {
+static int envoyer(int partout, const char *icone, const char *titre, const char *texte) {
     char ligne[400];
     XWindowAttributes at;
     Window lecteur = (Window)lire_nombre(d, racine, a_lecteur, XA_WINDOW, None);
     if (lecteur == None || !XGetWindowAttributes(d, lecteur, &at)) return 1;
-    int n = snprintf(ligne, sizeof ligne - 1, "%.60s\t%.90s\t%.180s", icone, titre, texte);
+    int n = snprintf(ligne, sizeof ligne - 1, "%s%.60s\t%.90s\t%.180s", partout ? "!" : "", icone, titre, texte);
     int tabs = 0;
     for (char *p = ligne; *p; p++) {                    /* rien d'autre que nos deux tabulations */
         if (*p == '\t' && ++tabs <= 2) continue;
@@ -100,6 +104,8 @@ static void recevoir(void) {
             *titre++ = 0;
             *texte++ = 0;
             struct message *m = &file[nb_file++];
+            m->partout = *l == '!';
+            if (m->partout) l++;
             copier(m->icone, sizeof m->icone, strchr(l, '/') ? "" : l);      /* un nom, pas un chemin */
             copier(m->titre, sizeof m->titre, titre);
             copier(m->texte, sizeof m->texte, texte);
@@ -165,11 +171,16 @@ static void dessiner(struct place *p) {
 
 /* ---- la vie d'un message ---- */
 
-static int y_de(int i) { return hauteur - BAS - H - i * (H + ECART); }     /* le premier en bas */
+static int visible(const struct message *m) { return montree || m->partout; }
+static int prochain(void) {             /* le premier de la file qu'on peut montrer de ce cote ; -1 : aucun */
+    for (int k = 0; k < nb_file; k++) if (visible(&file[k])) return k;
+    return -1;
+}
+static int y_de(int i) { return hauteur - (montree ? BAS : BAS_LINUX) - H - i * (H + ECART); }     /* le premier en bas */
 
 static void placer(int i, long t) {
     struct place *p = &places[i];
-    int fin = largeur - LIBRE - L, x = fin;
+    int fin = largeur - (montree ? LIBRE : LIBRE_LINUX) - L, x = fin;
     if (p->etat != LA) {
         long passe = t - p->debut;
         int k = passe >= GLISSE ? 0 : 256 - (int)(passe * 256 / GLISSE);            /* 256 au depart, 0 a la fin */
@@ -179,11 +190,12 @@ static void placer(int i, long t) {
     XMoveWindow(d, p->w, x, y_de(i));
 }
 
-static void commencer(int i, long t) {
+static void commencer(int i, long t, int k) {
     struct place *p = &places[i];
     char chemin[160];
-    p->m = file[0];
-    memmove(file, file + 1, (size_t)(--nb_file) * sizeof *file);
+    p->m = file[k];
+    nb_file--;
+    memmove(file + k, file + k + 1, (size_t)(nb_file - k) * sizeof *file);
     free(p->icone.rvba);
     p->icone.rvba = NULL;
     oublier_vie(&p->vie);
@@ -210,10 +222,11 @@ static void renvoyer(struct place *p, long t) {
 /* Fait avancer tout le monde de `ms` ; rend dans combien de temps revenir (-1 : jamais). */
 static int avancer(long t, long ms) {
     int dormir = -1;
-    for (int i = 0; montree && i < PLACES; i++) {
+    for (int i = 0; i < PLACES; i++) {
         struct place *p = &places[i];
-        if (p->etat == VIDE && nb_file) commencer(i, t);
-        if (p->etat == VIDE) continue;
+        int k = p->etat == VIDE ? prochain() : -1;
+        if (k >= 0) commencer(i, t, k);
+        if (p->etat == VIDE || !visible(&p->m)) continue;
         if (p->etat == ARRIVE || p->etat == REPART) {
             placer(i, t);
             if (t - p->debut >= GLISSE) {
@@ -221,7 +234,7 @@ static int avancer(long t, long ms) {
                 else {
                     p->etat = VIDE;
                     XUnmapWindow(d, p->w);
-                    if (nb_file) dormir = 1;
+                    if (prochain() >= 0) dormir = 1;
                     continue;
                 }
             }
@@ -245,6 +258,7 @@ static void suivre_cote(void) {
     montree = ici;
     for (int i = 0; i < PLACES; i++) {
         if (places[i].etat == VIDE) continue;
+        if (places[i].m.partout) { placer(i, vie_heure()); continue; }      /* il reste, a sa place de ce cote-ci */
         if (!ici) { XUnmapWindow(d, places[i].w); places[i].dessus = 0; }
         else { places[i].debut = vie_heure(); placer(i, places[i].debut); XMapRaised(d, places[i].w); }
     }
@@ -267,8 +281,10 @@ int main(int nb, char **mots) {
     a_lecteur = XInternAtom(d, "_LEXOS_MESSAGE_LECTEUR", False);
     a_cote = XInternAtom(d, "_NET_CURRENT_DESKTOP", False);
     a_utf8 = XInternAtom(d, "UTF8_STRING", False);
-    if (nb == 2) { fprintf(stderr, "Usage : lexos-message [<icone> <titre> [texte]]\n"); return 2; }
-    if (nb > 2) return envoyer(mots[1], mots[2], nb > 3 ? mots[3] : "");
+    int partout = nb > 1 && !strcmp(mots[1], "-ici");
+    if (partout) { mots++; nb--; }
+    if (nb == 2 || (partout && nb < 3)) { fprintf(stderr, "Usage : lexos-message [[-ici] <icone> <titre> [texte]]\n"); return 2; }
+    if (nb > 2) return envoyer(partout, mots[1], mots[2], nb > 3 ? mots[3] : "");
 
     XWindowAttributes at;
     Window autre = (Window)lire_nombre(d, racine, a_lecteur, XA_WINDOW, None);

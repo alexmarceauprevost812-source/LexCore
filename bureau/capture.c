@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* LexOS - la capture d'ecran du cote Wine (lexos-capture) :
+/* LexOS - la capture d'ecran, des deux cotes (lexos-capture) :
  *   - Impr. ecran (ou Ctrl+Alt+P) : tout l'ecran ; avec Alt (ou Maj, pour Ctrl+Alt+P) : la
  *     fenetre qui a le clavier ;
- *   - la photo arrive sur le bureau (/home/wine/Bureau), en PNG, et lexos-message le dit.
+ *   - la photo arrive en PNG, la ou on la cherche de ce cote-la : sur le bureau du cote Wine
+ *     (/home/wine/Bureau), dans Images du cote Linux (/root/Images) ; lexos-message le dit.
  * Le fichier est ecrit sous un nom cache, puis renomme : on ne voit jamais une moitie de photo.
  * Usage : lexos-capture [-une]     (-une : une photo tout de suite, puis s'arrete)
- * LEXOS_BUREAU change le dossier (pour les essais). */
+ * LEXOS_BUREAU et LEXOS_IMAGES changent les dossiers (pour les essais). */
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
@@ -26,14 +27,15 @@ static Window racine;
 static int largeur, hauteur;
 static Atom a_cote;
 static KeyCode t_impr, t_p;
-static const char *dossier = "/home/wine/Bureau";
+static const char *d_wine = "/home/wine/Bureau", *d_linux = "/root/Images";
 
 static int erreur(Display *dd, XErrorEvent *e) { (void)dd; (void)e; return 0; }
 
-static void annoncer(const char *icone, const char *titre, const char *texte) {
+/* Du cote Linux, le message se montre tout de suite (-ici), avec le dessin au trait. */
+static void annoncer(int wine, const char *titre, const char *texte) {
     char commande[512];                 /* nos propres textes : aucune apostrophe droite dedans */
     if (access("/usr/bin/lexos-message", X_OK) != 0) return;
-    snprintf(commande, sizeof commande, "exec /usr/bin/lexos-message '%s' '%s' '%s'", icone, titre, texte);
+    snprintf(commande, sizeof commande, "exec /usr/bin/lexos-message %s '%s' '%s'", wine ? "image" : "-ici l-photo", titre, texte);
     lancer(commande);
 }
 
@@ -61,6 +63,8 @@ static int photographier(int fenetre) {
     struct stat s, deja;
     struct tm t;
     time_t maintenant = time(NULL);
+    int wine = lire_nombre(d, racine, a_cote, XA_CARDINAL, COTE_LINUX) == COTE_WINE;
+    const char *dossier = wine ? d_wine : d_linux;
     if (fenetre) zone_fenetre(&x, &y, &l, &h);
     if (l < 1 || h < 1) return 0;
     struct toile im = { l, h, malloc((size_t)l * (size_t)h * 3) };
@@ -86,12 +90,14 @@ static int photographier(int fenetre) {
     XFreeGC(d, gc);
     XFreePixmap(d, copie);
     free(im.rvb);
-    if (ok) annoncer("image", "Capture d’écran prise", "Elle est sur ton bureau.");
-    else annoncer("image", "La capture n’a pas marché", "Le dossier Bureau manque, ou le disque est plein.");
+    if (ok) annoncer(wine, "Capture d’écran prise", wine ? "Elle est sur ton bureau." : "Elle est dans Images.");
+    else annoncer(wine, "La capture n’a pas marché", wine ? "Le dossier Bureau manque, ou le disque est plein." : "Le dossier Images manque, ou le disque est plein.");
     return ok;
 }
 
-/* Les touches sont a nous du cote Wine seulement. */
+/* Les touches sont a nous, des deux cotes. Leur numero peut changer : le serveur X ne donne le vrai
+ * plan du clavier qu'a la premiere touche (MappingNotify). Avant, Impr. ecran y porte le numero que
+ * la fleche du haut aura ensuite : on lache donc tout, et on reprend avec les bons numeros. */
 static void prendre_touches(int oui) {
     static const unsigned verrous[] = { 0, LockMask, Mod2Mask, LockMask | Mod2Mask };
     for (int i = 0; i < 4; i++) {
@@ -105,25 +111,30 @@ static void prendre_touches(int oui) {
 }
 
 int main(int nb, char **mots) {
-    int la = 0;
-    if (getenv("LEXOS_BUREAU")) dossier = getenv("LEXOS_BUREAU");
+    if (getenv("LEXOS_BUREAU")) d_wine = getenv("LEXOS_BUREAU");
+    if (getenv("LEXOS_IMAGES")) d_linux = getenv("LEXOS_IMAGES");
     d = XOpenDisplay(NULL);
     if (!d) { fprintf(stderr, "lexos-capture : pas de serveur X (DISPLAY ?)\n"); return 1; }
     XSetErrorHandler(erreur);
     racine = DefaultRootWindow(d);
     largeur = DisplayWidth(d, DefaultScreen(d));
     hauteur = DisplayHeight(d, DefaultScreen(d));
-    if (nb > 1 && !strcmp(mots[1], "-une")) return !photographier(0);
     a_cote = XInternAtom(d, "_NET_CURRENT_DESKTOP", False);
+    if (nb > 1 && !strcmp(mots[1], "-une")) return !photographier(0);
     t_impr = XKeysymToKeycode(d, XK_Print);
     t_p = XKeysymToKeycode(d, XK_p);
-    XSelectInput(d, racine, PropertyChangeMask);
+    prendre_touches(1);
     for (;;) {
-        int ici = lire_nombre(d, racine, a_cote, XA_CARDINAL, COTE_LINUX) == COTE_WINE;
-        if (ici != la) prendre_touches(la = ici);
         XEvent e;
-        do XNextEvent(d, &e); while (e.type != KeyPress && (e.type != PropertyNotify || e.xproperty.atom != a_cote));
-        if (e.type != KeyPress) continue;
+        do {
+            XNextEvent(d, &e);
+            if (e.type != MappingNotify) continue;
+            XRefreshKeyboardMapping(&e.xmapping);
+            prendre_touches(0);
+            t_impr = XKeysymToKeycode(d, XK_Print);
+            t_p = XKeysymToKeycode(d, XK_p);
+            prendre_touches(1);
+        } while (e.type != KeyPress);
         photographier(e.xkey.keycode == t_impr ? !!(e.xkey.state & Mod1Mask) : !!(e.xkey.state & ShiftMask));
         while (XCheckTypedEvent(d, KeyPress, &e)) { }   /* une touche tenue ne remplit pas le disque */
     }
